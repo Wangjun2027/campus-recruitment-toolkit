@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+
+# 运行产物
+index.html
+data.json
+run.log
+failed.json
+宣讲会汇总.csv
+
+# 调试目录
+debug/
+
+# 编辑器
+.vscode/
+.idea/
+*.swp
+.DS_Store
+
+# 备份
+*.bak
+*.bak_before_refactor
