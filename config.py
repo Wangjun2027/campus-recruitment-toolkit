@@ -72,7 +72,8 @@ SCHOOLS = [
     {"name": "华中科技大学(空中)", "base": "https://job.hust.edu.cn",
      "list_path": "/searchJob.do?type=5&fbsj=0", "engine": "hust"},
     {"name": "华中科技大学(基层)", "base": "https://job.hust.edu.cn",
-     "list_path": "/searchJob.do?type=7&fbsj=0", "engine": "hust"},
+     "list_path": "/searchJob.do?type=7&fbsj=0", "engine": "hust",
+     "allow_empty": True},
 
     # 4 武汉理工大学（移动接口，auth 取自 sessionStorage，宣讲会+双选会一次取回）
     {"name": "武汉理工大学", "base": "https://scc.whut.edu.cn",

@@ -32,6 +32,13 @@ Windows 可双击 `一键刷新.bat`。
 
 `SITE_URL` 留空时只生成不带 sitemap 的 `dist/robots.txt`，不会写 `example.com` 占位；填写真实域名后才会生成 `dist/sitemap.xml`。
 
+## 数据源约定
+
+- `allow_empty: True`：站点已确认当前没有记录，抓取结果记为 `empty` 而不是 `suspect`，不输出 WARNING、不保留旧行。目前用于 `华中科技大学(基层)`（`type=7` 页面正文为“共0条记录”）。
+- `zuel`：详情链接按接口 `type` 拼接，`1` 为 `/home/career/preachmore?id=<id>`，`2` 为 `/home/career/cloudmore?id=<id>`。
+- `whut`：宣讲会详情为 `/#/preachMeeting/<id>/1`，双选会为 `/#/doubleElection/<id>`，`id` 取自移动端接口，不自行拼接其它路径。
+- `中国地质大学(武汉)` 两个来源当前没有未来场次属于站点现状：`careers` 的 500 条均已结束，`jobfairs` 的未开始场次都在外校并被校名过滤；日志按“无未来场次”记录，不是选择器失效。
+
 ## 文件
 
 ```text

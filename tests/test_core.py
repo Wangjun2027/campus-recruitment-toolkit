@@ -79,6 +79,16 @@ class TestParseRecords(unittest.TestCase):
         self.assertIn("线上", row["tags"])
         self.assertTrue(row["url"].startswith("https://x.bysjy.com.cn/detail/"))
 
+    def test_hash_route_url(self):
+        school = {"name": "武汉理工大学", "base": "https://scc.whut.edu.cn",
+                  "list_path": "/", "engine": "whut"}
+        rows = C.parse_records([{
+            "name": "测试科技有限公司2027届校园招聘", "ymd": future_md()[1],
+            "tm": "09:30", "loc": "", "href": "/#/preachMeeting/abc/1", "box": "",
+        }], school)
+        self.assertEqual(rows[0]["url"],
+                         "https://scc.whut.edu.cn/#/preachMeeting/abc/1")
+
     def test_short_company_kept(self):
         rows = self._one(name="华为2027届宣讲会")
         self.assertEqual(len(rows), 1)
@@ -247,6 +257,22 @@ class TestHelpers(unittest.TestCase):
             C.DIST_DIR = old
             C.SITE_URL = old_site
             shutil.rmtree(tmpdir)
+
+
+class TestResultStatus(unittest.TestCase):
+    def test_allow_empty_source_is_empty(self):
+        status, reason = C._classify_result({"name": "空列表来源", "allow_empty": True}, [], 0)
+        self.assertEqual(status, "empty")
+        self.assertIn("allow_empty", reason)
+
+    def test_unknown_empty_source_is_suspect(self):
+        status, _ = C._classify_result({"name": "普通来源"}, [], 0)
+        self.assertEqual(status, "suspect")
+
+    def test_nonzero_raw_without_future_is_empty(self):
+        status, reason = C._classify_result({"name": "普通来源"}, [], 12)
+        self.assertEqual(status, "empty")
+        self.assertIn("12", reason)
 
 
 if __name__ == "__main__":

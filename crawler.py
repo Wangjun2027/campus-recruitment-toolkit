@@ -505,10 +505,21 @@ def _crawl_once(school, engine, url):
     return rows, raw_total, pages
 
 
+def _classify_result(school, rows, raw_total):
+    """把单校抓取结果归类。抽到 0 条时，只有显式 allow_empty 的来源才视为正常空列表。"""
+    if rows:
+        return "ok", ""
+    if raw_total == 0:
+        if school.get("allow_empty"):
+            return "empty", "该来源当前没有记录（allow_empty）"
+        return "suspect", "一条都没抽取到（可能是空列表，也可能页面改版/选择器失效/需要登录）"
+    return "empty", f"抽取 {raw_total} 条，0 条落在未来 {MAX_DAYS_FUTURE} 天窗口内"
+
+
 def crawl_school(school):
     """爬一所学校。返回 dict，不向外抛异常，保证单校失败不影响整批。
 
-    status: ok（有数据）/ empty（抽到条目但都不在未来窗口）/ suspect（一条都没抽到）/ error（异常）
+    status: ok（有数据）/ empty（无未来场次或确认空列表）/ suspect（一条都没抽到）/ error（异常）
     """
     _attach_file_handler()
     _attach_console_handler()
@@ -546,14 +557,7 @@ def crawl_school(school):
             continue
 
         elapsed = time.time() - t0
-        if rows:
-            status, reason = "ok", ""
-        elif raw_total == 0:
-            status = "suspect"
-            reason = "一条都没抽取到（可能是空列表，也可能页面改版/选择器失效/需要登录）"
-        else:
-            status = "empty"
-            reason = f"抽取 {raw_total} 条，0 条落在未来 {MAX_DAYS_FUTURE} 天窗口内"
+        status, reason = _classify_result(school, rows, raw_total)
         log.info(f"  {name} 完成: {len(rows)} 条 / 原始 {raw_total} 条 / {pages} 页, {elapsed:.1f}s")
         return {"rows": rows, "status": status, "error": "",
                 "raw_total": raw_total, "pages": pages, "empty_reason": reason}
@@ -908,7 +912,7 @@ def main():
         log.warning(f"一条都没抽到 {len(suspect_now)} 所（疑似空列表或选择器失效，已保留旧数据）: "
                     f"{', '.join(suspect_now.keys())}")
     if empty_now:
-        log.info(f"抽到条目但无未来场次 {len(empty_now)} 所: {', '.join(empty_now.keys())}")
+        log.info(f"无未来场次 {len(empty_now)} 所: {', '.join(empty_now.keys())}")
     other_failed = set(failed_out) - set(failed_now)
     if other_failed:
         log.info(f"failed.json 里另有 {len(other_failed)} 所历史失败学校本次未重试")

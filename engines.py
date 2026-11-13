@@ -460,13 +460,18 @@ def engine_zuel_extract(page):
                             const title = (it.title || '').trim();
                             if (!title || title.length < 4) continue;
                             const kind = /双选会|供需见面会|招聘会/.test(title) ? '双选会' : '宣讲会';
+                            const href = it.id
+                                ? (String(it.type) === '2'
+                                    ? `/home/career/cloudmore?id=${it.id}`
+                                    : `/home/career/preachmore?id=${it.id}`)
+                                : '';
                             out.push({
                                 name: title,
                                 ymd: `${mm[1]}-${String(mm[2]).padStart(2,'0')}-${String(mm[3]).padStart(2,'0')}`,
                                 tm: mm[4] || '',
                                 loc: (it.holdAddress || '').trim(),
                                 kind: kind,
-                                href: '', box: title + ' ' + (it.holdAddress || '')
+                                href: href, box: title + ' ' + (it.holdAddress || '')
                             });
                         }
                     }
@@ -512,7 +517,7 @@ def engine_whut_extract(page):
                     if (!name || name.length < 4) continue;
                     out.push({name, ymd, tm: (it.hold_starttime || '').slice(0, 5),
                               loc: (it.address || '').trim(), kind: '宣讲会',
-                              href: '', box: name + ' ' + (it.address || '')});
+                              href: it.id ? `/#/preachMeeting/${it.id}/1` : '', box: name + ' ' + (it.address || '')});
                 }
                 for (const it of (day.jobfair_list || [])) {
                     const name = (it.title || '').trim();
@@ -523,7 +528,7 @@ def engine_whut_extract(page):
                         tm = String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0');
                     }
                     out.push({name, ymd, tm, loc: (it.address || '').trim(), kind: '双选会',
-                              href: '', box: name + ' ' + (it.address || '')});
+                              href: it.id ? `/#/doubleElection/${it.id}` : '', box: name + ' ' + (it.address || '')});
                 }
             }
         }
