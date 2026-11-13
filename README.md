@@ -28,7 +28,7 @@ Windows 可双击 `一键刷新.bat`。
 - 中南财经政法大学（`zuel`）
 - 中国地质大学(武汉)（`bysjy` / `bysjy_jobfair`）
 
-新增平台时在 `engines.py` 里实现 `extract` / `next`，再在 `ENGINES` 注册即可。
+新增平台时在 `crawler_engines/` 下按平台新建模块，实现 `extract(page)` / `next(page)`，再在 `crawler_engines/__init__.py` 的 `ENGINES` 注册；`engines.py` 只保留兼容入口。
 
 `SITE_URL` 留空时只生成不带 sitemap 的 `dist/robots.txt`，不会写 `example.com` 占位；填写真实域名后才会生成 `dist/sitemap.xml`。
 
@@ -43,11 +43,13 @@ Windows 可双击 `一键刷新.bat`。
 
 ```text
 project/
-├── crawler.py          # 主程序（调度、并发、数据清洗、页面生成）
+├── crawler.py          # 主程序（浏览器调度、并发、CLI）
+├── crawler_core/       # 纯逻辑核心（记录解析、原子存储、页面生成、合并）
+├── crawler_engines/    # 按平台拆分的引擎（bysjy / cailifang / whu / hust / zuel / whut）
 ├── templates/
 │   └── index.html      # 页面模板（含 __DATA__ / __UPDATED_AT__ / __PER_PAGE__ 占位符）
 ├── config.py           # 学校清单与参数
-├── engines.py          # 平台引擎
+├── engines.py          # 引擎兼容入口（from crawler_engines import ENGINES）
 ├── detector.py         # 单站探测脚本
 ├── tests/              # 不联网回归测试
 ├── requirements.txt
@@ -70,10 +72,23 @@ project/
 - 退出码：`0` 正常 / `1` 全部目标无有效结果 / `2` 配置错误 / `3` 已有实例
 - 日志轮转：启动时把上一轮 `run.log` 备份成 `run.log.1`
 
+## 代码分层
+
+- `crawler.py`：只负责浏览器生命周期、并发调度、CLI 和配置装配。
+- `crawler_core/`：不启动浏览器的逻辑，包括 `records.py`（标题/日期/链接清洗）、`storage.py`（原子写）、`render.py`（页面注入与 `dist/`）、`merge.py`（历史数据合并）。
+- `crawler_engines/`：一平台一模块，只依赖 Playwright `Page`；新增学校优先复用已有平台，确实不适配再新增引擎。
+
 ## 测试
 
 ```bash
 python -m unittest discover -s tests -v
+```
+
+开发依赖（ruff）：
+
+```bash
+pip install -r requirements-dev.txt
+python -m ruff check .
 ```
 
 ## 说明

@@ -9,8 +9,6 @@ import os
 import re
 import sys
 import csv
-import html
-import json
 import time
 import shutil
 import random
@@ -18,8 +16,7 @@ import atexit
 import logging
 import argparse
 import traceback
-from datetime import datetime, timedelta
-from urllib.parse import urljoin
+from datetime import datetime
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from multiprocessing import cpu_count
 
@@ -29,6 +26,11 @@ from config import (SCHOOLS, MAX_PAGES, MAX_DAYS_FUTURE, RETRY_ON_ERROR,
                     CONCURRENCY, REQUEST_DELAY, DEBUG_DUMP, HEADLESS,
                     PAGE_WAIT_MS, ITEMS_PER_PAGE, SITE_URL)
 from engines import ENGINES
+from crawler_core.merge import merge_failed, merge_rows
+from crawler_core.records import _norm_time, clean_name, guess_year, parse_records
+from crawler_core.render import build_dist as _build_dist
+from crawler_core.render import gen_html as _gen_html
+from crawler_core.storage import _load_json, _write_json, _write_text
 
 # ---------------- 路径（跨平台，不写死盘符） ----------------
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -39,11 +41,6 @@ if DEBUG_DUMP:
     except OSError:
         # debug/ 被同名文件占用时不让整个程序在导入阶段崩掉
         pass
-
-# ---------------- 时间常量 ----------------
-TODAY = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
-CUTOFF = TODAY
-MAX_DATE = TODAY + timedelta(days=MAX_DAYS_FUTURE)
 
 # ---------------- UA 池 ----------------
 UA_POOL = [
@@ -146,244 +143,7 @@ def _release_lock():
 atexit.register(_release_lock)
 
 
-# ---------------- 原子写入 ----------------
-# 直接 open(path, "w") 时若进程被杀（关机、任务管理器、断电），data.json / index.html
-# 会留下半截内容，页面直接白屏。先写 .tmp 再 os.replace，保证读到的永远是完整文件。
-def _write_text(path, text):
-    tmp = path + ".tmp"
-    for attempt in range(3):
-        try:
-            with open(tmp, "w", encoding="utf-8", newline="\n") as f:
-                f.write(text)
-            os.replace(tmp, path)
-            return
-        except OSError:
-            if attempt < 2:
-                time.sleep(0.2)
-    # 目标文件被其它程序占用（Windows 不允许替换）时退回直接覆盖，至少有内容
-    with open(path, "w", encoding="utf-8", newline="\n") as f:
-        f.write(text)
-    try:
-        os.remove(tmp)
-    except OSError:
-        pass
-
-
-def _write_json(path, obj):
-    _write_text(path, json.dumps(obj, ensure_ascii=False, indent=2))
-
-
-# ---------------- 工具函数 ----------------
-# 只剥离“事件类型”尾词，不再剥「校园招聘 / 招聘 / 秋招 / 春招」这类内容词。
-# 原因：剥离“校园招聘”会得到半截标题（剧星传媒2026年校园招聘 → 剧星传媒2026年）。
-SUFFIX_WORDS = [
-    "空中双选会", "线下双选会", "线上双选会", "校园双选会", "供需见面会",
-    "专场宣讲会", "空中宣讲会", "校园宣讲会", "线上宣讲会", "云宣讲会",
-    "专场招聘会", "校园招聘会", "双选会", "宣讲会", "招聘会",
-]
-BRACKET_TAGS = ("线上", "专场", "研究生", "硕士", "博士", "校外", "空中")
-# 页面表单的占位文字，不该当成地点写进数据（例：华科列表里的“请选择”）
-PLACEHOLDER_LOC = {"请选择", "暂无", "无", "-", "—"}
-# 卡片上的通用 UI 词，不是企业名
-JUNK_NAMES = {"招聘", "宣讲", "双选", "详情", "更多", "查看", "报名", "职位", "首页", "登录",
-              "周一", "周二", "周三", "周四", "周五", "周六", "周日",
-              "星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"}
-
-
-def _norm_time(raw):
-    """把 9:5 / 09:30 / 14:00-16:00 归一成 HH:MM；24:00、25:70 这类非法值返回空。"""
-    m = re.match(r"^\s*(\d{1,2}):(\d{2})", raw or "")
-    if not m:
-        return ""
-    hh, mi = int(m.group(1)), int(m.group(2))
-    if not (0 <= hh <= 23 and 0 <= mi <= 59):
-        return ""
-    return f"{hh:02d}:{mi:02d}"
-
-
-def clean_name(raw):
-    """清理企业名：提取【】标签、去日期前缀和尾部冗余词，循环剥离直到稳定。"""
-    tags = []
-    name = raw
-    for m in re.finditer(r"【([^】]+)】", name):
-        t = m.group(1).strip()
-        if t in BRACKET_TAGS and t not in tags:
-            tags.append(t)
-    name = re.sub(r"【[^】]*】", "", name).strip()
-    name = re.sub(r"^\d{1,2}[月/\-]\d{1,2}[日]?\s*", "", name).strip()
-    name = re.sub(r"\d{4}[-年]\d{1,2}[-月]\d{1,2}[日]?\s*", "", name).strip()
-
-    prev = None
-    while prev != name:
-        prev = name
-        for w in SUFFIX_WORDS:
-            if name.endswith(w):
-                name = name[: -len(w)].strip()
-                break
-        # 尾部年份 / 届次残留（含“2026年”“2027届”“第3届”），(?<!\d) 防止把 2027 截成 20
-        name = re.sub(r"[\s\-_·|（(]*(?<!\d)(?:(?:19|20)\d{2}\s*(?:年|届)?|第?\d{1,2}\s*届)[)）]?\s*$", "", name).strip()
-        # 尾部悬空的季节/场次修饰词
-        for w in ("年秋季", "年春季", "秋季", "春季", "秋招", "春招", "空宣",
-                  "空中", "线上", "线下", "专场", "校园"):
-            if name.endswith(w) and len(name) - len(w) >= 3:
-                name = name[: -len(w)].strip()
-                break
-        name = re.sub(r"[\s丨丨|·—\-：:，,、]+$", "", name).strip()
-    name = re.sub(r"\s+", " ", name).strip()
-    return name, tags
-
-
-def guess_year(mm, dd):
-    """根据月日猜测年份（跨年处理，45 天回看窗口）。"""
-    lo = CUTOFF - timedelta(days=45)
-    try:
-        d = datetime(TODAY.year, mm, dd)
-        if d >= lo:
-            return TODAY.year
-    except ValueError:
-        pass
-    return TODAY.year + 1
-
-
-def parse_records(raw_items, school):
-    """把原始提取项转成标准记录，做归属、日期、地点过滤。"""
-    results = []
-    short = school["name"].replace("(双选会)", "").strip()
-
-    for item in raw_items:
-        raw_name = html.unescape(item.get("name", "") or "").strip()
-        # 原来要求 >=4 字，会把“华为 / 京东 / 小米”这类两字企业整条丢掉。
-        if not raw_name or len(raw_name) < 2:
-            continue
-
-        name, tags = clean_name(raw_name)
-        if len(name) < 2:
-            fallback = re.sub(r"【[^】]*】", "", raw_name).strip()
-            name, tags = clean_name(fallback)
-        if not name or name in JUNK_NAMES or not re.search(r"[\u4e00-\u9fa5A-Za-z]", name):
-            continue
-
-        md = (item.get("md", "") or "").strip()
-        tm = (item.get("tm", "") or "").strip()
-        box = item.get("box", "") or ""
-        loc = html.unescape(item.get("loc", "") or "").strip()
-        if loc in PLACEHOLDER_LOC:
-            loc = ""
-        host = html.unescape(item.get("host", "") or "").strip()
-
-        # 引擎直接给出活动类型时（才立方、华科等“宣讲会+双选会”同页的来源），以引擎为准；
-        # 没有显式类型时才按来源名判断，避免同一来源里的双选会被误标成宣讲会。
-        explicit_kind = (item.get("kind") or "").strip()
-
-        # 双选会归属过滤：
-        # 1) 有主办方：本校名出现在主办方，或“云校招”巡回场且标题/地点带本校名；
-        # 2) 无主办方（teachin 独立站等）：标题或地点必须含本校名，否则视为外校场次剔除。
-        if "双选会" in school["name"] and not explicit_kind:
-            if host:
-                own = short in host
-                if not own and host.strip() == "云校招":
-                    own = short in raw_name or short in loc
-            else:
-                own = short in raw_name or short in loc
-            if not own:
-                continue
-
-        dt = None
-        date_str = ""
-        time_str = ""
-
-        # 引擎给出完整 YYYY-MM-DD 时直接使用，不按 MM/DD 猜年份（跨年更稳）
-        ymd = (item.get("ymd") or "").strip()
-        if ymd:
-            m = re.match(r"(\d{4})-(\d{1,2})-(\d{1,2})", ymd)
-            if m:
-                try:
-                    dt = datetime(int(m.group(1)), int(m.group(2)), int(m.group(3)))
-                    date_str = f"{m.group(1)}-{int(m.group(2)):02d}-{int(m.group(3)):02d}"
-                except ValueError:
-                    dt = None
-
-        if not dt and md:
-            parts = md.split("/")
-            if len(parts) == 2:
-                try:
-                    mm, dd = int(parts[0]), int(parts[1])
-                    year = guess_year(mm, dd)
-                    dt = datetime(year, mm, dd)
-                    date_str = f"{year}-{mm:02d}-{dd:02d}"
-                except ValueError:
-                    pass
-
-        if not dt:
-            m = re.search(r"(\d{4})[-年/](\d{1,2})[-月/](\d{1,2})", box)
-            if m:
-                try:
-                    dt = datetime(int(m.group(1)), int(m.group(2)), int(m.group(3)))
-                    date_str = f"{m.group(1)}-{int(m.group(2)):02d}-{int(m.group(3)):02d}"
-                except ValueError:
-                    pass
-
-        if not dt or dt < CUTOFF or dt > MAX_DATE:
-            continue
-
-        if tm and re.match(r"^\d{1,2}:\d{2}", tm):
-            time_str = _norm_time(tm)
-        if not time_str:
-            tm_m = re.search(r"(\d{1,2}:\d{2})", box)
-            if tm_m:
-                time_str = _norm_time(tm_m.group(1))
-
-        if not loc:
-            for line in box.split("\n"):
-                line = line.strip()
-                if not line or name in line:
-                    continue
-                if any(k in line for k in ("校区", "厅", "楼", "馆", "教室", "报告厅", "礼堂",
-                                            "活动中心", "腾讯会议", "ZOOM", "zoom")):
-                    loc = line[:60]
-                    break
-
-        # 当天已结束场次剔除：只按日期截断会把“今天上午已开完”的场次继续挂在列表上
-        if time_str and dt.date() == datetime.now().date():
-            try:
-                hh, mi = time_str.split(":")
-                start = dt.replace(hour=int(hh), minute=int(mi))
-                if start < datetime.now() - timedelta(minutes=30):
-                    continue
-            except ValueError:
-                pass
-
-        # 线上识别：地点或卡片文本含线上/空中宣讲/云宣讲，补线上标签
-        online_text = f"{loc} {box}"
-        if re.search(r"线上|空中宣讲|云宣讲|空中宣讲会", online_text) and "线上" not in tags:
-            tags.append("线上")
-        if "专场" in raw_name and "专场" not in tags:
-            tags.append("专场")
-
-        href = html.unescape((item.get("href", "") or "").strip())
-        if href:
-            # 相对链接正确拼到站点根；javascript: / mailto: 这类非网页链接直接丢弃
-            href = urljoin(school["base"].rstrip("/") + "/", href)
-            if not href.startswith(("http://", "https://")):
-                href = ""
-
-        kind = explicit_kind or ("双选会" if "双选会" in school["name"] else "宣讲会")
-
-        results.append({
-            "name": name,
-            "date": date_str,
-            "time": time_str,
-            "loc": loc,
-            "tags": tags,
-            "kind": kind,
-            "source": school["name"],
-            "url": href,
-        })
-
-    return results
-
-
-# ---------------- worker 内的浏览器（每个进程只启动一次） ----------------
+# ---------------- 单校爬取（worker 进程内调用） ----------------
 _WORKER_STATE = {"pw": None, "browser": None, "launch_error": ""}
 
 
@@ -583,91 +343,18 @@ HTML_TEMPLATE = _load_template()
 
 
 def gen_html(rows, updated_at):
-    data_js = json.dumps(rows, ensure_ascii=False, separators=(",", ":"))
-    # 企业名里若出现 </script>（大小写都算）会提前闭合脚本块，把后面的 JSON 当 HTML 解析。
-    # JSON 允许 \/ 转义，替换成 <\/script 既能保留原字符又不会终止 <script>。
-    data_js = re.sub(r"</(script)", r"<\\/\1", data_js, flags=re.I)
-    # U+2028 / U+2029 在旧浏览器里是字符串字面量的换行，转义后才安全
-    data_js = data_js.replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
-    # 先替换其它占位符、最后注入数据：否则抓来的标题里若恰好含 "__TODAY__"
-    # 之类的字样，会被后续 replace 二次替换成日期。
-    return (HTML_TEMPLATE
-            .replace("__UPDATED_AT__", updated_at)
-            .replace("__PER_PAGE__", str(ITEMS_PER_PAGE))
-            .replace("__DATA__", data_js))
+    return _gen_html(rows, updated_at, HTML_TEMPLATE, ITEMS_PER_PAGE)
 
 
 # ---------------- 公开静态部署产物（dist/） ----------------
 DIST_DIR = os.path.join(BASE_DIR, "dist")
 
 
-def _ensure_dir(path):
-    """创建目录；被同名文件占用时只告警，不让整个发布流程崩掉。"""
-    try:
-        os.makedirs(path, exist_ok=True)
-        return True
-    except OSError as e:
-        log.warning(f"无法创建目录 {path}: {e}")
-        return False
-
-
 def build_dist(html, rows, updated_iso):
-    """把页面、外置 data.json、素材和 SEO 文件打包到 dist/，整个目录上传静态托管即可。
-
-    这里不再 shutil.rmtree(dist)：Windows 上只要有一个文件被资源管理器预览 / 静态服务器
-    占用，rmtree 就会抛异常，导致已经爬完的数据在最后一步报错；而且整目录删除会带走
-    用户在 dist 里放的其它文件（CNAME、验证文件等）。改为按文件覆盖，多余旧文件保留。
-    """
-    if not _ensure_dir(DIST_DIR) or not _ensure_dir(os.path.join(DIST_DIR, "assets")):
-        return
-
-    _write_text(os.path.join(DIST_DIR, "index.html"), html)
-    _write_text(os.path.join(DIST_DIR, "data.json"),
-                json.dumps({"updated_at": updated_iso, "count": len(rows), "data": rows},
-                           ensure_ascii=False, indent=2))
-
-    src_img = os.path.join(BASE_DIR, "assets", "xianyu.jpg")
-    if os.path.exists(src_img):
-        try:
-            shutil.copy2(src_img, os.path.join(DIST_DIR, "assets", "xianyu.jpg"))
-        except OSError as e:
-            log.warning(f"复制页面素材失败（不影响数据）: {e}")
-
-    site = (SITE_URL or "").strip().rstrip("/")
-    if site:
-        _write_text(os.path.join(DIST_DIR, "robots.txt"),
-                    f"User-agent: *\nAllow: /\nSitemap: {site}/sitemap.xml\n")
-        _write_text(os.path.join(DIST_DIR, "sitemap.xml"),
-                    '<?xml version="1.0" encoding="UTF-8"?>\n'
-                    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
-                    '  <url>\n'
-                    f'    <loc>{site}/</loc>\n'
-                    f'    <lastmod>{datetime.now().strftime("%Y-%m-%d")}</lastmod>\n'
-                    '    <changefreq>daily</changefreq>\n'
-                    '    <priority>1.0</priority>\n'
-                    '  </url>\n'
-                    '</urlset>\n')
-    else:
-        # 没填域名时不写 example.com 占位，也不留下过期的 sitemap
-        _write_text(os.path.join(DIST_DIR, "robots.txt"),
-                    "User-agent: *\nAllow: /\n")
-        stale_sitemap = os.path.join(DIST_DIR, "sitemap.xml")
-        if os.path.exists(stale_sitemap):
-            try:
-                os.remove(stale_sitemap)
-            except OSError as e:
-                log.warning(f"删除过期 sitemap.xml 失败: {e}")
-    log.info(f"静态部署目录: {DIST_DIR}")
+    return _build_dist(html, rows, updated_iso, DIST_DIR, SITE_URL, BASE_DIR)
 
 
 # ---------------- 主流程 ----------------
-def _load_json(path, default):
-    try:
-        with open(path, encoding="utf-8") as f:
-            value = json.load(f)
-        return value if isinstance(value, type(default)) else default
-    except Exception:
-        return default
 
 
 def validate_settings():
@@ -709,59 +396,6 @@ def validate_schools(schools):
         if s["engine"] not in ENGINES:
             problems.append(f"{name}: 未知引擎 {s['engine']}，可选: {sorted(ENGINES)}")
     return problems
-
-
-def merge_rows(prev_rows, fresh_rows, target_names, keep_old_for, full_run):
-    """合并历史数据，做全局过期过滤、去重与排序。
-
-    - 本次跑过且成功的学校：旧记录全部丢弃，以新结果为准
-    - 本次跑过但失败 / 一条没抽到的学校：沿用旧记录（keep_old_for）
-    - 没跑到的学校（--only / --retry-failed 场景）：沿用旧记录
-    - 全量运行时，已从 SCHOOLS 删除的学校，其旧记录一并清掉
-    """
-    merged = []
-    for r in prev_rows:
-        if not isinstance(r, dict):
-            continue
-        src = r.get("source")
-        if full_run:
-            if src not in target_names or src not in keep_old_for:
-                continue
-        elif src in target_names and src not in keep_old_for:
-            continue
-        merged.append(r)
-    merged.extend(fresh_rows)
-
-    seen = set()
-    out = []
-    for r in merged:
-        if not r.get("source") or not r.get("name"):
-            continue
-        try:
-            d = datetime.strptime(str(r.get("date", "")), "%Y-%m-%d")
-        except (ValueError, TypeError):
-            continue
-        if d < CUTOFF or d > MAX_DATE:
-            continue
-        key = (r.get("source"), r.get("name"), r.get("date"), r.get("time"))
-        if key in seen:
-            continue
-        seen.add(key)
-        if not isinstance(r.get("tags"), list):
-            r["tags"] = []
-        out.append(r)
-    out.sort(key=lambda r: (r.get("date", ""), r.get("time") or ""))
-    return out
-
-
-def merge_failed(prev_failed, failed_now, target_names, active_names):
-    """failed.json 合并：本次跑过的学校以本次结果为准，没跑到的保留，已删配置的丢弃。"""
-    out = {}
-    for name, reason in prev_failed.items():
-        if name in active_names and name not in target_names:
-            out[name] = reason
-    out.update(failed_now)
-    return out
 
 
 def main():

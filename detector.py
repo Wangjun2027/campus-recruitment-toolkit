@@ -5,7 +5,6 @@
 """
 
 import sys
-import re
 from urllib.parse import urlparse
 
 from playwright.sync_api import sync_playwright
@@ -51,6 +50,8 @@ def detect(url):
             guess += ["bysjy", "bysjy_jobfair", "bysjy_table", "bysjy_table_jobfair"]
         if "csu.edu.cn" in host or "usc.edu.cn" in host:
             guess += ["teachin", "teachin_jobfair"]
+        # 湖北项目只注册实际用到的引擎；猜到的键不存在时不能直接 ENGINES[key]。
+        guess = [k for k in guess if k in ENGINES]
 
         # 按猜测顺序试，再试全部
         order = guess + [k for k in ENGINES if k not in guess]
@@ -83,7 +84,7 @@ def detect(url):
     else:
         print("没探测到合适的引擎，可能原因：")
         print("  1. 页面需要登录")
-        print("  2. 是一种新的布局，需要在 engines.py 里新加一个引擎")
+        print("  2. 是一种新的布局，需要在 crawler_engines/ 里新加一个引擎")
         print("  3. 页面加载太慢，把 wait_for_timeout 调大再试")
 
 

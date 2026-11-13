@@ -89,6 +89,16 @@ class TestParseRecords(unittest.TestCase):
         self.assertEqual(rows[0]["url"],
                          "https://scc.whut.edu.cn/#/preachMeeting/abc/1")
 
+    def test_zuel_relative_detail_url(self):
+        school = {"name": "中南财经政法大学", "base": "https://jyzx.zuel.edu.cn",
+                  "list_path": "/", "engine": "zuel"}
+        rows = C.parse_records([{
+            "name": "测试科技有限公司2027届校园招聘", "ymd": future_md()[1],
+            "tm": "09:30", "loc": "", "href": "/home/career/preachmore?id=6781", "box": "",
+        }], school)
+        self.assertEqual(rows[0]["url"],
+                         "https://jyzx.zuel.edu.cn/home/career/preachmore?id=6781")
+
     def test_short_company_kept(self):
         rows = self._one(name="华为2027届宣讲会")
         self.assertEqual(len(rows), 1)
