@@ -16,15 +16,28 @@ import time
 def make_bysjy_engine(card_prefix="career"):
     sel_card = f"li.{card_prefix}-card"
     sel_name_a = f".{card_prefix}-name a"
-    sel_loc = f'span[title="宣讲地点"]'
+    sel_loc = 'span[title="宣讲地点"], span[title="举办地址"], span[title="地点"]'
+    sel_host = 'span[title="主办方"]'
     sel_md = f".{card_prefix}-date-md"
     sel_tm = f".{card_prefix}-date-time"
     detail_href = f"/detail/{card_prefix}"
 
     def extract(page):
-        return page.evaluate(r"""([selCard, selNameA, selLoc, selMd, selTm, detailHref]) => {
+        return page.evaluate(r"""([selCard, selNameA, selLoc, selHost, selMd, selTm, detailHref]) => {
             const out = [];
             for (const card of document.querySelectorAll(selCard)) {
+                if (card.querySelector('.careers-status--ended')) continue;
+                const st = card.querySelector('[class*="status"]');
+                if (st && /已结束|已过期|已截止/.test(st.innerText)) continue;
+                let ended = false;
+                for (const badge of card.querySelectorAll("span[class*='tag'], span[class*='status']")) {
+                    const cls = badge.className || '';
+                    if ((cls.includes('gray') || cls.includes('status')) &&
+                        ['已结束','已过期','过','已截止','报名截止'].includes(badge.innerText.trim())) {
+                        ended = true; break;
+                    }
+                }
+                if (ended) continue;
                 const a = card.querySelector(selNameA);
                 if (!a) continue;
                 const name = (a.getAttribute('title') || a.innerText || '').trim();
@@ -32,6 +45,7 @@ def make_bysjy_engine(card_prefix="career"):
                 out.push({
                     name,
                     loc: (card.querySelector(selLoc)?.innerText || '').trim(),
+                    host: (card.querySelector(selHost)?.innerText || '').trim(),
                     md: (card.querySelector(selMd)?.innerText || '').trim(),
                     tm: (card.querySelector(selTm)?.innerText || '').trim(),
                     box: card.innerText,
@@ -44,14 +58,14 @@ def make_bysjy_engine(card_prefix="career"):
                     const name = (a.getAttribute('title') || a.innerText || '').trim();
                     if (!name) continue;
                     out.push({
-                        name, loc: '', md: '', tm: '',
+                        name, loc: '', host: '', md: '', tm: '',
                         box: a.closest('tr, li, dd, div')?.innerText || a.innerText,
                         href: a.getAttribute('href') || '',
                     });
                 }
             }
             return out;
-        }""", [sel_card, sel_name_a, sel_loc, sel_md, sel_tm, detail_href])
+        }""", [sel_card, sel_name_a, sel_loc, sel_host, sel_md, sel_tm, detail_href])
 
     def next_page(page):
         first_before = page.evaluate(r"""(selNameA) => {
@@ -96,14 +110,12 @@ def engine_teachin_extract(page):
             const name = (a.getAttribute('title') || a.innerText || '').trim();
             if (!name || name.length < 3) continue;
             const href = a.getAttribute('href') || '';
-            // 从不含链接的 li 里找日期和地点（含 a 的 li 是企业名本身，跳过）
             const lis = Array.from(ul.querySelectorAll('li'))
                 .filter(li => !li.querySelector('a'))
                 .map(li => li.innerText.trim());
             let md = '', tm = '', loc = '';
-            // 检测是否线上宣讲
             const allText = ul.innerText;
-            if (/线上/.test(allText) && !/线下|校区|楼|厅|教室|馆/.test(allText)) {
+            if (/线上|空中宣讲|云宣讲/.test(allText) && !/线下|校区|楼|厅|教室|馆/.test(allText)) {
                 loc = '线上';
             }
             for (const t of lis) {
@@ -112,15 +124,11 @@ def engine_teachin_extract(page):
                     md = dm[1] + '-' + dm[2].padStart(2,'0') + '-' + dm[3].padStart(2,'0');
                     if (dm[4]) tm = dm[4];
                 }
-                // 地点：不是日期、不是纯标签、不是"线上宣讲"这种类型描述
                 if (t && !dm && !/^(线上|线下|宣讲|招聘|双选|第.场)/.test(t) && t.length > 2) {
                     if (!loc) loc = t;
                 }
             }
-            out.push({
-                name, loc, md, tm,
-                box: ul.innerText, href,
-            });
+            out.push({ name, loc, md, tm, box: ul.innerText, href });
         }
         return out;
     }""")
@@ -149,9 +157,58 @@ def engine_teachin_next(page):
     return False
 
 
+# ---------------- teachin 双选会（中南大学/南华大学 /jobfair 列表） ----------------
+def engine_teachin_jobfair_extract(page):
+    return page.evaluate(r"""() => {
+        const out = [];
+        for (const ul of document.querySelectorAll('ul.infoList')) {
+            const a = ul.querySelector("a[href*='/jobfair/view']");
+            if (!a) continue;
+            const name = (a.getAttribute('title') || a.innerText || '').trim();
+            if (!name || name.length < 3) continue;
+
+            let md = '', tm = '', loc = '';
+            const lis = Array.from(ul.querySelectorAll('li'))
+                .filter(li => !li.querySelector('a'))
+                .map(li => ({ cls: li.className, text: li.innerText.trim() }));
+
+            for (const li of lis) {
+                const dm = li.text.match(/(\d{4})[-/](\d{1,2})[-/](\d{1,2})\s+(\d{1,2}:\d{2})?/);
+                if (dm && !md) {
+                    md = dm[1] + '-' + dm[2].padStart(2,'0') + '-' + dm[3].padStart(2,'0');
+                    if (dm[4]) tm = dm[4];
+                }
+            }
+
+            const span3 = ul.querySelector('li.span3');
+            if (span3) loc = span3.innerText.trim();
+            if (!loc) {
+                const span4 = ul.querySelector('li.span4');
+                if (span4) {
+                    const t = span4.innerText.trim();
+                    if (!/招聘会|双选会|供需见面会/.test(t)) loc = t;
+                }
+            }
+            if (!loc) {
+                for (const li of lis) {
+                    const t = li.text;
+                    if (!t) continue;
+                    if (/^\d{4}[-/]/.test(t)) continue;
+                    if (/^(现场|线上|线下)/.test(t)) continue;
+                    if (/^[\u4e00-\u9fa5]+省\s*-\s*[\u4e00-\u9fa5]+市$/.test(t)) continue;
+                    if (/招聘会|双选会|供需见面会|专场|组团/.test(t)) continue;
+                    loc = t.slice(0, 60);
+                    break;
+                }
+            }
+
+            out.push({ name, loc, md, tm, box: ul.innerText, href: a.getAttribute('href') || '' });
+        }
+        return out;
+    }""")
+
+
 # ---------------- bysjy 旧版表格布局（湖南师范大学同款） ----------------
-# 表格 table.tb-pub-list，tbody #data_html，每行 tr[data-id]
-# 企业名在 div.text-eps 的 title 属性，日期在 td.pub-orange-text
 def engine_bysjy_table_extract(page):
     return page.evaluate(r"""() => {
         const out = [];
@@ -163,7 +220,6 @@ def engine_bysjy_table_extract(page):
             if (!nameDiv) continue;
             const name = (nameDiv.getAttribute('title') || nameDiv.innerText || '').trim();
             if (!name) continue;
-            // 日期格式: "2026-10-28<br>14:30"
             let md = '', tm = '';
             if (dateTd) {
                 const dt = dateTd.innerText.trim().split('\n');
@@ -172,12 +228,10 @@ def engine_bysjy_table_extract(page):
             }
             const loc = (locDiv?.getAttribute('title') || locDiv?.innerText || '').trim();
             out.push({
-                name,
-                loc,
+                name, loc,
                 md: md.replace(/^\d{4}[-年]/, '').replace(/[-月]/, '/').replace(/日$/, ''),
-                tm,
-                box: tr.innerText,
-                href: '/detail/career?career_talk_id=' + id,
+                tm, box: tr.innerText,
+                href: '/detail/career?id=' + id,
                 fullDate: md,
             });
         }
@@ -208,11 +262,42 @@ def engine_bysjy_table_next(page):
     return False
 
 
+# ---------------- bysjy 旧版表格布局 · 双选会（湖南师范大学同款 jobfairs 表格） ----------------
+def engine_bysjy_table_jobfair_extract(page):
+    return page.evaluate(r"""() => {
+        const out = [];
+        for (const tr of document.querySelectorAll('#data_html tr[data-id]')) {
+            const id = tr.getAttribute('data-id');
+            const nameDiv = tr.querySelector('div.text-eps.w240');
+            const hostDiv = tr.querySelector('div.text-eps.w180');
+            const locDiv = tr.querySelector('div.text-eps.w140');
+            const dateTd = tr.querySelector('td:nth-child(2)');
+            if (!nameDiv) continue;
+            const name = (nameDiv.getAttribute('title') || nameDiv.innerText || '').trim();
+            if (!name) continue;
+            let tm = '';
+            if (dateTd) {
+                const t = dateTd.innerText.replace(/\u00a0/g, ' ').trim();
+                const m = t.match(/(\d{1,2}:\d{2})/);
+                if (m) tm = m[1];
+            }
+            const host = (hostDiv?.getAttribute('title') || hostDiv?.innerText || '').trim();
+            const loc = (locDiv?.getAttribute('title') || locDiv?.innerText || '').trim();
+            out.push({
+                name, host, loc, md: '', tm, box: tr.innerText,
+                href: '/detail/jobfair?id=' + id,
+            });
+        }
+        return out;
+    }""")
+
+
 # ---------------- 引擎注册表 ----------------
-# config.py 里 school["engine"] 填这里的 key
 ENGINES = {
     "bysjy": make_bysjy_engine("career"),
     "bysjy_jobfair": make_bysjy_engine("jobfair"),
     "bysjy_table": {"extract": engine_bysjy_table_extract, "next": engine_bysjy_table_next},
+    "bysjy_table_jobfair": {"extract": engine_bysjy_table_jobfair_extract, "next": engine_bysjy_table_next},
     "teachin": {"extract": engine_teachin_extract, "next": engine_teachin_next},
+    "teachin_jobfair": {"extract": engine_teachin_jobfair_extract, "next": engine_teachin_next},
 }

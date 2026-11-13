@@ -5,7 +5,6 @@
 """
 
 import sys
-import re
 from urllib.parse import urlparse
 
 from playwright.sync_api import sync_playwright
@@ -38,16 +37,19 @@ def detect(url):
         ctx = browser.new_context(user_agent=UA, viewport={"width": 1366, "height": 900})
         page = ctx.new_page()
         page.goto(url, wait_until="domcontentloaded", timeout=20000)
-        page.wait_for_timeout(4000)
+        try:
+            page.wait_for_load_state("networkidle", timeout=6000)
+        except Exception:
+            pass
+        page.wait_for_timeout(3000)
 
         # 先猜域名类型
         host = parsed.netloc
         guess = []
-        if "bysjy.com.cn" in host:
-            guess.append("bysjy")
-            guess.append("bysjy_jobfair")
+        if "bysjy.com.cn" in host or "bibibi.net" in host:
+            guess += ["bysjy", "bysjy_jobfair", "bysjy_table", "bysjy_table_jobfair"]
         if "csu.edu.cn" in host or "usc.edu.cn" in host:
-            guess.append("teachin")
+            guess += ["teachin", "teachin_jobfair"]
 
         # 按猜测顺序试，再试全部
         order = guess + [k for k in ENGINES if k not in guess]
@@ -71,11 +73,12 @@ def detect(url):
 
     print()
     if best and best_count >= 2:
+        list_path = parsed.path + (f"?{parsed.query}" if parsed.query else "")
         print(f"推荐 engine: {best}")
         print()
         print("在 config.py 的 SCHOOLS 里加一行：")
         print(f'    {{"name": "你的大学", "base": "{base}",')
-        print(f'     "list_path": "{parsed.path}", "engine": "{best}"}},')
+        print(f'     "list_path": "{list_path}", "engine": "{best}"}},')
     else:
         print("没探测到合适的引擎，可能原因：")
         print("  1. 页面需要登录")
