@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+
+# 运行产物（只忽略项目根目录，templates/index.html 必须保留）
+/index.html
+/data.json
+/dist/
+/run.log
+/run.log.1
+/failed.json
+/.crawler.lock
+*.tmp
+/校招场次汇总.csv
+
+# 调试目录
+debug/
+
+# 编辑器
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+
+# 备份
+*.bak
+*.bak_before_refactor

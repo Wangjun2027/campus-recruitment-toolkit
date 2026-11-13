@@ -1,0 +1,72 @@
+# 湖北高校校招宣讲会 / 双选会聚合
+
+采集湖北省有推免资格高校的宣讲会与双选会，生成可筛选的 `index.html`，同时打包 `dist/` 供静态托管。
+
+## 运行
+
+```bash
+pip install -r requirements.txt
+python -m playwright install chromium   # 或 playwright install chromium
+python crawler.py
+```
+
+Windows 可双击 `一键刷新.bat`。
+
+- 全量抓取：`python crawler.py`
+- 只重试上次真失败的学校：`python crawler.py --retry-failed`
+- 只跑名称含关键词的学校：`python crawler.py --only 武汉大学`
+- 导出 CSV：`python crawler.py --export-csv`
+
+## 配置
+
+学校清单与全局参数都在 `config.py`。当前 15 个来源，覆盖：
+
+- 才立方平台（`cailifang`）：华中农业大学、华中师范大学、湖北大学、武汉科技大学、中南民族大学、长江大学、三峡大学
+- 武汉大学（`whu` / `whu_jobfair`）
+- 华中科技大学 4 个列表（`hust`）
+- 武汉理工大学（`whut`）
+- 中南财经政法大学（`zuel`）
+- 中国地质大学(武汉)（`bysjy` / `bysjy_jobfair`）
+
+新增平台时在 `engines.py` 里实现 `extract` / `next`，再在 `ENGINES` 注册即可。
+
+## 文件
+
+```text
+project/
+├── crawler.py          # 主程序（调度、并发、数据清洗、页面生成）
+├── templates/
+│   └── index.html      # 页面模板（含 __DATA__ / __UPDATED_AT__ / __PER_PAGE__ 占位符）
+├── config.py           # 学校清单与参数
+├── engines.py          # 平台引擎
+├── detector.py         # 单站探测脚本
+├── tests/              # 不联网回归测试
+├── requirements.txt
+├── assets/             # 页面素材
+├── dist/               # 静态部署产物（自动生成）
+├── index.html          # 本地页面（自动生成）
+├── data.json           # 数据（自动生成）
+├── failed.json         # 真失败学校（自动生成）
+├── run.log             # 本次日志（自动生成）
+├── run.log.1           # 上次日志（自动生成）
+└── .crawler.lock       # 单实例锁（自动生成）
+```
+
+## 稳定性约定
+
+- 同一目录只允许一个实例：第二个实例退出码 `3`，不会清空 `run.log`
+- `data.json` / `index.html` / `failed.json` 原子写入，进程被杀不会留下半截文件
+- 全量运行会清理已经从 `SCHOOLS` 删除的来源；单校 / 重试模式保留其它来源
+- `failed.json` 合并：本次跑过的学校以本次为准，未跑到的保留
+- 退出码：`0` 正常 / `1` 全部目标无有效结果 / `2` 配置错误 / `3` 已有实例
+- 日志轮转：启动时把上一轮 `run.log` 备份成 `run.log.1`
+
+## 测试
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+## 说明
+
+`data.json` 同时内嵌到页面作为兜底；线上 http/https 会优先同源加载 `data.json`，本地 `file://` 双击时自动回退到内置快照。
