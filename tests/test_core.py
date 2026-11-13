@@ -204,18 +204,48 @@ class TestHelpers(unittest.TestCase):
 
     def test_build_dist_is_incremental(self):
         old = C.DIST_DIR
+        old_site = C.SITE_URL
         tmpdir = tempfile.mkdtemp()
         marker = os.path.join(tmpdir, "CNAME")
         with open(marker, "w", encoding="utf-8") as f:
             f.write("keep-me")
         try:
             C.DIST_DIR = tmpdir
+            C.SITE_URL = "https://example.org"
             C.build_dist(C.gen_html([], "STAMP"), [], "2026-01-01T00:00:00")
             self.assertTrue(os.path.exists(marker))
             for name in ("index.html", "data.json", "robots.txt", "sitemap.xml"):
                 self.assertTrue(os.path.exists(os.path.join(tmpdir, name)), name)
+            with open(os.path.join(tmpdir, "sitemap.xml"), encoding="utf-8") as f:
+                self.assertIn("https://example.org/", f.read())
         finally:
             C.DIST_DIR = old
+            C.SITE_URL = old_site
+            shutil.rmtree(tmpdir)
+
+    def test_build_dist_without_site_url_removes_stale_sitemap(self):
+        old = C.DIST_DIR
+        old_site = C.SITE_URL
+        tmpdir = tempfile.mkdtemp()
+        marker = os.path.join(tmpdir, "CNAME")
+        with open(marker, "w", encoding="utf-8") as f:
+            f.write("keep-me")
+        try:
+            C.DIST_DIR = tmpdir
+            C.SITE_URL = ""
+            for name in ("robots.txt", "sitemap.xml"):
+                with open(os.path.join(tmpdir, name), "w", encoding="utf-8") as f:
+                    f.write("https://example.com\n")
+            C.build_dist(C.gen_html([], "STAMP"), [], "2026-01-01T00:00:00")
+            self.assertTrue(os.path.exists(marker))
+            self.assertFalse(os.path.exists(os.path.join(tmpdir, "sitemap.xml")))
+            with open(os.path.join(tmpdir, "robots.txt"), encoding="utf-8") as f:
+                robots = f.read()
+            self.assertNotIn("example.com", robots)
+            self.assertIn("Allow: /", robots)
+        finally:
+            C.DIST_DIR = old
+            C.SITE_URL = old_site
             shutil.rmtree(tmpdir)
 
 

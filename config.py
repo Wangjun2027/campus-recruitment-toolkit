@@ -20,6 +20,8 @@ DEBUG_DUMP = False             # True = 把每校第一页 HTML 存到 debug/
 HEADLESS = True
 PAGE_WAIT_MS = 1200
 ITEMS_PER_PAGE = 30            # 前端每页卡片数
+# 公开部署后填写站点域名（带 https://，结尾不要斜杠），用于生成 sitemap.xml；
+# 留空时只生成不带 sitemap 的 robots.txt，不写 example.com 占位。
 SITE_URL = ""                  # 先不上线，留空
 
 # ---------------- 学校列表 ----------------

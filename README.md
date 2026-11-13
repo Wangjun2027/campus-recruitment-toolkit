@@ -30,6 +30,8 @@ Windows 可双击 `一键刷新.bat`。
 
 新增平台时在 `engines.py` 里实现 `extract` / `next`，再在 `ENGINES` 注册即可。
 
+`SITE_URL` 留空时只生成不带 sitemap 的 `dist/robots.txt`，不会写 `example.com` 占位；填写真实域名后才会生成 `dist/sitemap.xml`。
+
 ## 文件
 
 ```text
