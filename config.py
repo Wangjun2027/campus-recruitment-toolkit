@@ -17,7 +17,8 @@ PAGE_WAIT_MS = 1500             # 页面网络空闲后再固定等待多少毫�
 ITEMS_PER_PAGE = 30             # 前端每页加载多少张卡片（加载更多）
 
 # 公开部署后填写你的站点域名（带 https://，结尾不要斜杠），用于生成 sitemap.xml；
-# 例如 SITE_URL = "https://campus.example.com"。留空时 sitemap 会写占位地址，不影响本地使用。
+# 例如 SITE_URL = "https://campus.example.com"。留空时只生成不带 sitemap 的 robots.txt，
+# 不写 example.com 占位地址。
 SITE_URL = ""
 
 # ---------------- 学校列表 ----------------

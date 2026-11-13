@@ -33,11 +33,12 @@ from engines import ENGINES
 # ---------------- 路径（跨平台，不写死盘符） ----------------
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DEBUG_DIR = os.path.join(BASE_DIR, "debug")
-try:
-    os.makedirs(DEBUG_DIR, exist_ok=True)
-except OSError:
-    # debug/ 被同名文件占用时不让整个程序在导入阶段崩掉；DEBUG_DUMP=False 时本来也用不到
-    pass
+if DEBUG_DUMP:
+    try:
+        os.makedirs(DEBUG_DIR, exist_ok=True)
+    except OSError:
+        # debug/ 被同名文件占用时不让整个程序在导入阶段崩掉
+        pass
 
 # ---------------- 时间常量 ----------------
 TODAY = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
@@ -628,19 +629,30 @@ def build_dist(html, rows, updated_iso):
         except OSError as e:
             log.warning(f"复制页面素材失败（不影响数据）: {e}")
 
-    base = (SITE_URL or "https://example.com").rstrip("/")
-    _write_text(os.path.join(DIST_DIR, "robots.txt"),
-                f"User-agent: *\nAllow: /\nSitemap: {base}/sitemap.xml\n")
-    _write_text(os.path.join(DIST_DIR, "sitemap.xml"),
-                '<?xml version="1.0" encoding="UTF-8"?>\n'
-                '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
-                '  <url>\n'
-                f'    <loc>{base}/</loc>\n'
-                f'    <lastmod>{datetime.now().strftime("%Y-%m-%d")}</lastmod>\n'
-                '    <changefreq>daily</changefreq>\n'
-                '    <priority>1.0</priority>\n'
-                '  </url>\n'
-                '</urlset>\n')
+    site = (SITE_URL or "").strip().rstrip("/")
+    if site:
+        _write_text(os.path.join(DIST_DIR, "robots.txt"),
+                    f"User-agent: *\nAllow: /\nSitemap: {site}/sitemap.xml\n")
+        _write_text(os.path.join(DIST_DIR, "sitemap.xml"),
+                    '<?xml version="1.0" encoding="UTF-8"?>\n'
+                    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+                    '  <url>\n'
+                    f'    <loc>{site}/</loc>\n'
+                    f'    <lastmod>{datetime.now().strftime("%Y-%m-%d")}</lastmod>\n'
+                    '    <changefreq>daily</changefreq>\n'
+                    '    <priority>1.0</priority>\n'
+                    '  </url>\n'
+                    '</urlset>\n')
+    else:
+        # 没填域名时不写 example.com 占位，也不留下过期的 sitemap
+        _write_text(os.path.join(DIST_DIR, "robots.txt"),
+                    "User-agent: *\nAllow: /\n")
+        stale_sitemap = os.path.join(DIST_DIR, "sitemap.xml")
+        if os.path.exists(stale_sitemap):
+            try:
+                os.remove(stale_sitemap)
+            except OSError as e:
+                log.warning(f"删除过期 sitemap.xml 失败: {e}")
     log.info(f"静态部署目录: {DIST_DIR}")
 
 

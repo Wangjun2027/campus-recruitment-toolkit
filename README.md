@@ -91,8 +91,8 @@ python -m unittest discover -s tests -v   # 不联网的核心逻辑回归测试
 dist/
 ├── index.html        # 页面（内置数据快照兜底）
 ├── data.json         # 在线加载的外置数据
-├── robots.txt        # 允许抓取，指向 sitemap
-├── sitemap.xml       # 站点地图（单页）
+├── robots.txt        # 允许抓取；配置 SITE_URL 后才追加 Sitemap 行
+├── sitemap.xml       # 站点地图（仅配置 SITE_URL 时生成）
 └── assets/
     └── xianyu.jpg    # 页面素材
 ```
@@ -105,7 +105,7 @@ dist/
 SITE_URL = "https://campus.example.com"
 ```
 
-留空时 `robots.txt` 和 `sitemap.xml` 会写入 `https://example.com` 占位地址，不影响页面访问，但正式上线前需要填上真实域名再重跑一次爬虫。
+留空时只生成不带 sitemap 的 `robots.txt`，**不会**写入 `https://example.com` 占位地址；正式上线前填上真实域名再重跑一次爬虫，才会生成 `sitemap.xml`。
 
 ### 3. 国内静态托管选择
 
