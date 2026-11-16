@@ -901,6 +901,8 @@ def company_jobs(key: str, kind: str = "", limit: int = 60, offset: int = 0,
     for row in rows:
         job = dict(row)
         job["past"] = 1 if is_past(job.get("date", ""), job.get("time", "")) else 0
+        # 卡片用它区分「有职责原文 / 仅摘要」，与 /api/jobs 保持同一口径
+        job["has_detail"] = bool(job.get("require") or job.get("descript"))
         if ctx:
             job["match"] = match_one(data, job, ctx)
         items.append(job)

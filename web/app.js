@@ -155,10 +155,20 @@ async function api(path, options = {}) {
       const j = await resp.json();
       detail = j.detail || detail;
     } catch (e) { /* ignore */ }
-    throw new Error(detail);
+    const err = new Error(detail);
+    err.status = resp.status;
+    throw err;
   }
   const ct = resp.headers.get('content-type') || '';
   return ct.includes('application/json') ? resp.json() : resp;
+}
+
+function apiErrorText(e) {
+  // 404 多半不是数据问题，而是浏览器连着的还是改动前启动的旧后台
+  if (e && e.status === 404) {
+    return '接口不存在：后台还是旧版本，请关掉 run.bat 窗口后重新双击启动';
+  }
+  return (e && e.message) || '未知错误';
 }
 
 /* ---------------- 载入 ---------------- */
@@ -1985,7 +1995,7 @@ async function refreshJobsMeta() {
       ? `宣讲会 ${x}（已结束 ${xp}） · 校内岗位 ${c} · 非校内 ${o} · ${meta.companies || 0} 家公司`
       : '岗位库为空';
     pill.classList.toggle('on', !!meta.total);
-  } catch (e) { toast('读取岗位库失败：' + e.message, true); }
+  } catch (e) { toast('读取岗位库失败：' + apiErrorText(e), true); }
 }
 
 async function loadJobs(reset) {
@@ -2008,7 +2018,7 @@ async function loadJobs(reset) {
     jobState.total = res.total;
     jobState.items = jobState.items.concat(res.items);
     renderJobs();
-  } catch (e) { toast('读取岗位失败：' + e.message, true); }
+  } catch (e) { toast('读取岗位失败：' + apiErrorText(e), true); }
 }
 
 async function loadCompanies(reset) {
@@ -2033,7 +2043,7 @@ async function loadCompanies(reset) {
     companyState.total = res.total;
     companyState.items = companyState.items.concat(res.items);
     renderCompanies();
-  } catch (e) { toast('读取公司失败：' + e.message, true); }
+  } catch (e) { toast('读取公司失败：' + apiErrorText(e), true); }
 }
 
 async function loadCompanyJobs(key) {
@@ -2047,7 +2057,7 @@ async function loadCompanyJobs(key) {
     const res = await api('/api/companies/' + encodeURIComponent(key) + '?' + params.toString());
     companyState.jobs.set(key, res.items || []);
   } catch (e) {
-    toast('读取该公司岗位失败：' + e.message, true);
+    toast('读取该公司岗位失败：' + apiErrorText(e), true);
     companyState.jobs.set(key, []);
   } finally {
     companyState.loading.delete(key);
