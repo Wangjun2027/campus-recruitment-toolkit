@@ -178,6 +178,7 @@ function render() {
   $('#emptyState').hidden = has;
   $('#editorInner').hidden = !has;
   $('#btnRaw').disabled = !has;
+  $('#btnReparse').disabled = !has;
   $('#btnLayout').disabled = !has;
   $('#btnPreview').disabled = !has;
   $('#btnDesign').disabled = !has;
@@ -565,6 +566,7 @@ function bindEvents() {
     } catch (err) { toast(err.message, true); }
   });
   $('#btnRaw').addEventListener('click', showRaw);
+  $('#btnReparse').addEventListener('click', reparseResume);
   $('#railTabs').addEventListener('click', (e) => {
     const tab = e.target.closest('[data-rail-tab]');
     if (tab) switchRailTab(tab.dataset.railTab);
@@ -1315,6 +1317,30 @@ async function exportPdf() {
   } finally {
     btn.disabled = false;
     btn.textContent = label;
+  }
+}
+
+async function reparseResume() {
+  if (!state.rid) return;
+  try {
+    const info = await api(`/api/resumes/${encodeURIComponent(state.rid)}/reparse?dry=1`, { method: 'POST' });
+    const b = info.before; const af = info.after;
+    const msg = [
+      `用源文件「${info.source}」重新解析这份简历：`,
+      '',
+      `章节 ${b.sections} → ${af.sections}`,
+      `要点 ${b.bullets} → ${af.bullets} 条`,
+      `残句 ${b.suspect} → ${af.suspect} 条`,
+      '',
+      '会覆盖当前章节内容（姓名、照片、模板样式保留），写入前自动备份整份简历。',
+      '继续？',
+    ].join('\n');
+    if (!confirm(msg)) return;
+    const res = await api(`/api/resumes/${encodeURIComponent(state.rid)}/reparse?dry=0`, { method: 'POST' });
+    await openResume(state.rid);
+    toast(`已重新解析，备份在 ${String(res.backup || '').replace(/^.*backup/, 'data/backup')}`);
+  } catch (e) {
+    toast(apiErrorText(e), true);
   }
 }
 

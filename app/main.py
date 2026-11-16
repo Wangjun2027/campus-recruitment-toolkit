@@ -50,6 +50,93 @@ def templates() -> dict:
     return json.loads(path.read_text("utf-8"))
 
 
+SEAM_START = "、，,；;：:。）」』"
+
+
+def _counts(data: dict) -> dict:
+    sections = data.get("sections") or []
+    entries = [e for s in sections if s.get("type") == "entries" for e in (s.get("entries") or [])]
+    return {
+        "sections": len(sections),
+        "entries": len(entries),
+        "bullets": sum(len(e.get("bullets") or []) for e in entries),
+        "suspect": sum(
+            1 for e in entries for b in (e.get("bullets") or [])
+            if str(b or "").strip() and str(b).strip()[0] in SEAM_START
+        ),
+    }
+
+
+def _source_file(item: dict) -> Path | None:
+    """找这份简历的原始上传文件：先看 file_path，再按上传时的文件名匹配。"""
+    file_path = (item.get("file_path") or "").strip()
+    if file_path:
+        candidate = Path(file_path)
+        if candidate.exists():
+            return candidate
+    source = (item.get("source") or "").strip()
+    if not source:
+        return None
+    hits = [p for p in db.UPLOAD_DIR.glob(f"*_{source}") if p.is_file()]
+    if len(hits) == 1:
+        return hits[0]
+    if len(hits) > 1:
+        hits.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+        return hits[0]
+    return None
+
+
+@app.post("/api/resumes/{rid}/reparse")
+def reparse_resume(rid: str, dry: int = 1) -> dict:
+    """用原始上传文件重新解析。
+
+    为什么需要它：旧版解析会把 PDF 的换行当成新要点，库里留下「、排列方式…」这类残句；
+    而原文里的项目符号在入库时已经剥掉，事后无法用文本规则可靠地区分「换行」和「新条目」
+    （实测张涛是换行、张伟是两条，两者长度特征完全一样）。重新解析时符号还在，能判准。
+
+    `dry=1`（默认）只返回前后差异，不写库；`dry=0` 才会写入，写入前自动备份整份简历。
+    """
+    item = db.get_resume(rid)
+    if not item:
+        raise HTTPException(status_code=404, detail="简历不存在")
+    path = _source_file(item)
+    if not path:
+        raise HTTPException(status_code=400, detail="找不到原始上传文件（空白创建或旧版上传的简历没有源文件），只能手工改")
+    try:
+        raw = path.read_bytes()
+        text = parsing.extract_text(path.name, raw)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=500, detail=f"读取源文件失败：{exc}") from exc
+    if not text.strip():
+        raise HTTPException(status_code=400, detail="源文件抽不出文字，无法重新解析")
+
+    data = parsing.parse_resume_text(text)
+    old = item.get("data") or {}
+    data["design"] = old.get("design") or "wangsh"
+    # 解析读不出来、但用户手工补过的字段保留下来，别把人填的东西冲掉
+    merged = dict(data.get("basics") or {})
+    for key, value in (old.get("basics") or {}).items():
+        if value and not merged.get(key):
+            merged[key] = value
+    data["basics"] = merged
+
+    result = {
+        "source": path.name,
+        "before": _counts(old),
+        "after": _counts(data),
+    }
+    if dry:
+        return {"ok": True, "dry": True, **result}
+
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    backup = db.DATA_DIR / "backup" / f"{rid}_before_reparse_{stamp}.json"
+    backup.parent.mkdir(parents=True, exist_ok=True)
+    backup.write_text(json.dumps(item, ensure_ascii=False, indent=2), encoding="utf-8")
+    db.update_resume(rid, data=data, raw_text=text)
+    return {"ok": True, "dry": False, **result, "backup": str(backup)}
+
+
+
 @app.get("/api/resumes")
 def list_resumes() -> dict:
     return {"items": db.list_resumes()}

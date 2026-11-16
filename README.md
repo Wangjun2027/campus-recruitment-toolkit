@@ -85,6 +85,7 @@ Stop-Process -Id $c.OwningProcess
 │  └─ tata-link/            桥接扩展（MV3）
 ├─ scripts/
 │  ├─ smoke_test.py
+│  ├─ check_bullets.py   要点体检（只读，不写库）
 │  └─ test_tata_mapping.py
 ├─ data/             workbench.db、uploads/、exports/、photos/
 ├─ requirements.txt
@@ -100,6 +101,18 @@ Word 的列表符号不会写进文字里，所以按三处补 `· `：样式名
 读取顺序是「页眉 → 正文 → 页脚」：姓名和联系方式经常只写在页眉，正文里反而没有。连续两个以上空格会被当成栏位分隔（`公司    职位    2024.03-2024.06` → `公司 | 职位 | 2024.03-2024.06`），再做条目识别。
 
 PDF 优先用 `pypdf` 的 layout 模式按页面几何位置重排文本，避免双栏/文本框把「日期」「学校/公司」「岗位」拆到相隔很远的位置；layout 模式抽不出文字时回退普通抽取。没有文本层的扫描件会自动用 PyMuPDF 渲染页面 + RapidOCR 本地识别，并按表格横线恢复左栏章节标签的阅读顺序。
+
+### 存量数据修复（旧版解析留下的断句）
+
+旧版解析会把 PDF 的换行当成一条新要点，库里留下「、排列方式及接缝宽度等7类参数…」「究；结合有限元…」这类半句。可靠路径只有一条：
+
+1. **体检（只读）**：`scripts/check_bullets.py` 列出「以标点开头」或「顶到栏宽却没有句末标点」的要点，不写任何数据。
+2. **看差异**：`POST /api/resumes/{id}/reparse?dry=1` 返回章节 / 要点 / 残句的前后计数，不写库。
+3. **重建**：`dry=0` 才写入，写前把整份简历存到 `data/backup/{id}_before_reparse_{时间}.json`。界面入口是「更多 → 重新解析源文件」，确认框里显示的就是这份差异。
+
+为什么不在库里用文本规则直接合并：入库时项目符号（`● • ·`）已经被剥掉了，「换行续写」和「新的一条」在数据里长得一样。实测反例——张涛「…分析传力杆直径/长度、」是换行，张伟「…提升单帧处理效率」（44 字）正好等于该条目栏宽，却是独立的一条；两者长度特征完全一致，任何长度/标点阈值都会误伤其中一个。重新解析时符号还在，能判准。
+
+已知取舍：重解析按当前解析器重建章节，**章节顺序与分组可能变化**；解析器不认识的头部字段（年龄、政治面貌、外语等级）会从「概要」里消失，需要手工补回。空白创建、或旧版上传（没有 `file_path` 且上传目录里找不到同名文件）的简历没有源文件，只能手工改。
 
 ## 渲染管线与模板令牌（`app/templates.json` / `web/render.js` / `app/export_docx.py`）
 
@@ -268,6 +281,7 @@ data ─┬─ web/render.js ─┬─ 应用内预览（.sheet，按窗口缩�
 | POST | `/api/rewrite` | `{resume_id, jd, section_id, entry_index, bullet_index}` |
 | POST | `/api/export` | `{resume_id}` → 下载 DOCX（ATS 版） |
 | GET | `/api/resumes/{id}/pdf` | `design` 可选 → 用本机 Chrome/Edge 把 `/print.html` 打成 A4 PDF（和预览一致） |
+| POST | `/api/resumes/{id}/reparse` | `dry=1`（默认）只返回前后差异；`dry=0` 用原始上传文件重新解析并写库，写前备份到 `data/backup/` |
 | GET | `/api/jobs/meta` | 岗位库概况：`total`、`kinds`（宣讲会 / 校内 / 非校内各自的岗位数与场次数，宣讲会另给 `past/upcoming` 与 `events_past/events_upcoming`）、`schools`（每校 `jobs/xuan/campus/off`，宣讲会另给 `xuan_past/xuan_now`） |
 | POST | `/api/jobs/sync` | 从三份校内岗位 `jobs.json`、`<仓库根目录>\宣讲会岗位归档` 的宣讲会岗位快照（含江西 `jobs-platform.json` 与三份 `jobs_history.json`）、湖南/湖北/江西非校内公告、江西在线职位导入岗位库；校内岗位按扁平 `data[]` 读，宣讲会/非校内按 `data[].jobs[]` 读；未结束岗位整表替换，已结束的宣讲会保留；按文件路径打 `kind` 标签；设了 `JOBS_SOURCE` 就只用指定的文件 |
 | GET | `/api/jobs` | `school` / `q` / `kind` / `status` / `limit` / `offset`；`kind` 取 `宣讲会`、`校内`（也接受 `校内岗位`）或 `非校内`，不传为全部；`status` 取 `past`（已结束）或 `upcoming`（未开始），只对宣讲会生效；带 `resume_id` 时每条附匹配分 |
