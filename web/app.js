@@ -1,0 +1,2166 @@
+/* 简历工作台前端：无框架、无构建，所有状态保存在后端 SQLite。 */
+
+const $ = (sel) => document.querySelector(sel);
+const $$ = (sel) => Array.from(document.querySelectorAll(sel));
+
+const DESIGNS = [
+  { key: 'wangsh', label: '网申版', desc: '深灰章节条、左时间右机构、大名字与右上照片。网申表单友好。' },
+  { key: 'classic', label: '经典', desc: '微软雅黑标题 + 宋体正文，绿色下划线。通用、稳妥。' },
+  { key: 'modern', label: '现代', desc: '全无衬线，名字更大，章节标题带编号和细灰线。' },
+  { key: 'compact', label: '紧凑', desc: '宋体小字号、窄边距，内容多时尽量压到一页。' },
+];
+
+let onlineSchema = null;
+let onlineActive = 'basic';
+
+const MODULES = [
+  { title: '教育经历', desc: '学校、专业、学历、起止时间、GPA / 排名' },
+  { title: '实习经历', desc: '公司、部门、岗位、起止、工作内容与成果' },
+  { title: '工作经历', desc: '全职工作，字段同实习' },
+  { title: '项目经历/实践活动', desc: '项目名、角色、起止、内容、职责、成果' },
+  { title: '干部任职经历（在校职务）', desc: '组织、职务、起止、负责的事' },
+  { title: '奖惩情况', desc: '奖项 / 处分、时间、颁发单位、级别' },
+  { title: '外语能力', desc: '语种、考试、等级、分数、熟练度' },
+  { title: '计算机技能（IT技能）', desc: '证书、等级、熟练度' },
+  { title: '证书', desc: '证书名、时间、编号、颁发机构' },
+  { title: '家庭情况', desc: '成员、关系、工作单位、职务' },
+  { title: '培训经历', desc: '课程、机构、起止、证书' },
+  { title: '论文和著作', desc: '标题、时间、级别（SCI / 核心…）' },
+  { title: '专利', desc: '名称、时间、专利号、类型' },
+  { title: '自我描述', desc: '一段话，不拆条目', type: 'text' },
+];
+
+const SEC_ICONS = {
+  edu: '<svg viewBox="0 0 24 24"><path d="M3 9l9-4 9 4-9 4-9-4z"/><path d="M7 11.5V16c0 1.8 2.2 3 5 3s5-1.2 5-3v-4.5"/></svg>',
+  work: '<svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="12" rx="2"/><path d="M8 7V5.2c0-.7.5-1.2 1.2-1.2h5.6c.7 0 1.2.5 1.2 1.2V7"/></svg>',
+  proj: '<svg viewBox="0 0 24 24"><path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/></svg>',
+  skill: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1"/></svg>',
+  award: '<svg viewBox="0 0 24 24"><circle cx="12" cy="9" r="4.5"/><path d="M9 13.5L7.5 21l4.5-2.6 4.5 2.6L15 13.5"/></svg>',
+  user: '<svg viewBox="0 0 24 24"><circle cx="12" cy="7.5" r="3.8"/><path d="M4.5 20.5c.5-3.8 3.7-5.8 7.5-5.8s7 2 7.5 5.8"/></svg>',
+  doc: '<svg viewBox="0 0 24 24"><path d="M6.5 3.5h8l3.5 3.5v13.5H6.5z"/><path d="M14.5 3.5V7h3.5M9 11h6M9 15h6"/></svg>',
+};
+
+function secIcon(title) {
+  if (/教育|学历/.test(title)) return 'edu';
+  if (/实习|工作|任职|干部/.test(title)) return 'work';
+  if (/项目|实践|培训/.test(title)) return 'proj';
+  if (/技能|证书|外语|计算机|语言|专利/.test(title)) return 'skill';
+  if (/奖惩|荣誉|奖项/.test(title)) return 'award';
+  if (/自我|评价|描述|兴趣/.test(title)) return 'user';
+  return 'doc';
+}
+
+function wangshRows(b) {
+  const rows = [];
+  const line = (pairs) => {
+    const r = pairs.filter(([, v]) => v);
+    if (r.length) rows.push(r);
+  };
+  line([['电话', b.phone], ['邮箱', b.email], ['城市', b.city]]);
+  if (b.links && b.links.length) line([['GitHub', b.links.join(' / ')]]);
+  line([['学历', b.degree], ['毕业时间', b.graduation]]);
+  const intent = [b.intent_role, b.intent_city, b.intent_available, b.intent_salary].filter(Boolean).join(' · ');
+  if (intent) rows.push([['求职意向', intent]]);
+  else if (b.headline) rows.push([['求职意向', b.headline]]);
+  if (b.show_extra) {
+    line([
+      ['性别', b.gender], ['出生', b.birth], ['民族', b.ethnicity], ['政治面貌', b.political],
+      ['籍贯', b.native_place], ['户籍', b.household], ['婚姻', b.marital],
+      ['健康', b.health], ['特长', b.specialty],
+    ]);
+  }
+  return rows;
+}
+
+function headerLines(b, design) {
+  const out = [];
+  if (design === 'wangsh') {
+    const l1 = [
+      b.phone ? `电话：${b.phone}` : '',
+      b.email ? `邮箱：${b.email}` : '',
+      b.city ? `城市：${b.city}` : '',
+    ].filter(Boolean).join('    ');
+    if (l1) out.push(l1);
+    const l2 = [
+      b.links && b.links.length ? `GitHub：${b.links.join(' / ')}` : '',
+      b.degree ? `学历：${b.degree}` : '',
+      b.graduation ? `毕业时间：${b.graduation}` : '',
+    ].filter(Boolean).join('    ');
+    if (l2) out.push(l2);
+  } else {
+    const meta = [b.headline, b.phone, b.email, b.city].filter(Boolean).join(' · ');
+    if (meta) out.push(meta);
+    if (b.links && b.links.length) out.push(b.links.join(' / '));
+  }
+  const intent = [
+    b.intent_role, b.intent_city, b.intent_available, b.intent_salary,
+  ].filter(Boolean).join(' · ');
+  if (intent) out.push('求职意向：' + intent);
+  if (b.show_extra) {
+    const parts = [
+      ['gender', '性别'], ['birth', '出生'], ['ethnicity', '民族'], ['political', '政治面貌'],
+      ['native_place', '籍贯'], ['household', '户籍'], ['marital', '婚姻'], ['health', '健康'],
+      ['specialty', '特长'],
+    ].filter(([k]) => b[k]).map(([k, label]) => `${label}：${b[k]}`);
+    if (parts.length) out.push(parts.join('    '));
+  }
+  return out;
+}
+
+const state = {
+  rid: null,
+  resume: null,
+  mode: 'rule',
+  model: '',
+  sel: null,
+  dirty: false,
+  saving: false,
+  saveTimer: null,
+  analysis: null,
+  rewriting: false,
+  tataJob: null,
+  tataTimer: null,
+  currentJob: null,
+};
+
+const TATA_SOURCE = 'resume-workbench';
+let tataBridgeReady = false;
+const appState = { items: [], loaded: false, kind: '', status: '' };
+
+const esc = (s = '') => String(s).replace(/[&<>"']/g, (c) => (
+  { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+));
+
+let toastTimer = null;
+function toast(msg, isErr = false) {
+  const el = $('#toast');
+  el.textContent = msg;
+  el.classList.toggle('err', isErr);
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+}
+
+async function api(path, options = {}) {
+  const opts = { ...options };
+  if (opts.body && !(opts.body instanceof FormData)) {
+    opts.headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
+    opts.body = JSON.stringify(opts.body);
+  }
+  const resp = await fetch(path, opts);
+  if (!resp.ok) {
+    let detail = `请求失败 (${resp.status})`;
+    try {
+      const j = await resp.json();
+      detail = j.detail || detail;
+    } catch (e) { /* ignore */ }
+    throw new Error(detail);
+  }
+  const ct = resp.headers.get('content-type') || '';
+  return ct.includes('application/json') ? resp.json() : resp;
+}
+
+/* ---------------- 载入 ---------------- */
+
+async function boot() {
+  try {
+    const health = await api('/api/health');
+    state.mode = health.llm.configured ? 'llm' : 'rule';
+    state.model = health.llm.model || '';
+    paintMode();
+  } catch (e) { toast('后端未响应：' + e.message, true); }
+
+  const last = localStorage.getItem('rw.lastResume');
+  if (last) {
+    try { await openResume(last); } catch (e) { localStorage.removeItem('rw.lastResume'); }
+  }
+  refreshVersions();
+  refreshLibBadge();
+  refreshApplications();
+}
+
+function paintMode() {
+  const llm = state.mode === 'llm';
+  $('#modePill').textContent = llm ? '模型模式' : '规则模式';
+  $('#modePill').classList.toggle('on', llm);
+  $('#modeText').textContent = llm ? `模型模式 · ${state.model}` : '规则模式';
+  $('#llmText').textContent = '';
+}
+
+async function openResume(rid) {
+  const resume = await api(`/api/resumes/${rid}`);
+  state.rid = rid;
+  state.resume = resume;
+  state.sel = null;
+  state.analysis = null;
+  state.currentJob = null;
+  $('#modalOnline').hidden = true;
+  onlineActive = 'basic';
+  localStorage.setItem('rw.lastResume', rid);
+  const jd = localStorage.getItem(`rw.jd.${rid}`) || '';
+  $('#jdInput').value = jd;
+  renderJdSource();
+  render();
+  refreshVersions();
+  refreshApplications();
+}
+
+/* ---------------- 渲染 ---------------- */
+
+function render() {
+  const has = !!state.resume;
+  $('#emptyState').hidden = has;
+  $('#editorInner').hidden = !has;
+  $('#btnRaw').disabled = !has;
+  $('#btnLayout').disabled = !has;
+  $('#btnPreview').disabled = !has;
+  $('#btnDesign').disabled = !has;
+  $('#btnModules').disabled = !has;
+  $('#btnOnline').disabled = !has;
+  $('#btnTata').disabled = !has;
+  $('#btnExport').disabled = !has;
+  $('#btnAnalyze').disabled = !has;
+  $('#btnSnapshot').disabled = !has;
+  $('#btnRewrite').disabled = !has || !state.sel;
+  if (!has) {
+    $('#docTitle').textContent = '等待载入';
+    $('#sectionList').innerHTML = '<li class="rail-empty">尚未载入简历</li>';
+    $('#cards').innerHTML = '';
+    $('#docHead').innerHTML = '';
+    $('#statText').textContent = '—';
+    return;
+  }
+
+  const r = state.resume;
+  $('#docTitle').innerHTML = `<b>${esc(r.name || '未命名简历')}</b>`;
+  $('#docHead').innerHTML = `
+    <div class="kicker">Resume · 简历</div>
+    <h1>${esc(r.data.basics.name || r.name || '未命名')}</h1>
+    <div class="sub">${r.source ? '来源：' + esc(r.source) : '空白创建'} · 最后保存 ${esc(r.updated_at)}</div>
+  `;
+  $('#cards').innerHTML = basicsCard(r.data.basics) + r.data.sections.map(sectionCard).join('');
+  renderRail();
+  growAll();
+  updateStats();
+  $('#analysisBox').innerHTML = state.analysis ? analysisHTML(state.analysis) : '';
+  $('#rewriteBox').innerHTML = '';
+  $('#selPill').textContent = '未选条目';
+  $('#rewriteHint').hidden = false;
+}
+
+function photoSrc(b) {
+  return b && b.photo && state.rid ? `/api/resumes/${state.rid}/photo?v=${encodeURIComponent(b.photo)}` : '';
+}
+
+function basicsCard(b = {}) {
+  const links = (b.links || []).join('  ');
+  const photo = photoSrc(b);
+  return `
+  <section class="card" id="card-basics">
+    <div class="card-head">
+      <div class="sec-title" style="cursor:default">基本信息</div>
+      <div class="tools"><span class="pill">必填</span></div>
+    </div>
+    <div class="basics">
+      <div class="photo-row">
+        <div class="avatar${photo ? '' : ' blank'}">${photo ? `<img src="${photo}" alt="证件照">` : '<span>无照片</span>'}</div>
+        <div class="photo-copy">
+          <b>证件照</b>
+          <span>竖版 3:4 的 JPG / PNG，≤5MB。会出现在预览和导出的 DOCX 右上角；不传也不影响导出。</span>
+        </div>
+        <div class="photo-actions">
+          <button class="btn ghost sm" data-act="photo-pick">${photo ? '更换照片' : '上传照片'}</button>
+          ${photo ? '<button class="btn ghost sm" data-act="photo-del">移除</button>' : ''}
+        </div>
+      </div>
+      <div class="grid-2">
+        <label class="field"><span>姓名</span>
+          <input class="input name-input" data-kind="basics" data-field="name" value="${esc(b.name)}" placeholder="你的名字">
+        </label>
+        <label class="field"><span>一句话定位</span>
+          <input class="input" data-kind="basics" data-field="headline" value="${esc(b.headline)}" placeholder="如：交通运输专业应届生 · 数据分析方向">
+        </label>
+      </div>
+      <div class="grid-3">
+        <label class="field"><span>手机</span><input class="input" data-kind="basics" data-field="phone" value="${esc(b.phone)}"></label>
+        <label class="field"><span>邮箱</span><input class="input" data-kind="basics" data-field="email" value="${esc(b.email)}"></label>
+        <label class="field"><span>城市</span><input class="input" data-kind="basics" data-field="city" value="${esc(b.city)}"></label>
+      </div>
+      <label class="field"><span>主页 / 作品链接（空格分隔）</span>
+        <input class="input" data-kind="basics" data-field="links" value="${esc(links)}" placeholder="https://github.com/xxx">
+      </label>
+      <div class="sub-block">
+        <div class="sub-label">求职意向（选填）</div>
+        <div class="grid-3">
+          <label class="field"><span>意向岗位</span><input class="input" data-kind="basics" data-field="intent_role" value="${esc(b.intent_role)}" placeholder="数据分析 / 交通运输规划"></label>
+          <label class="field"><span>意向城市</span><input class="input" data-kind="basics" data-field="intent_city" value="${esc(b.intent_city)}" placeholder="北京 / 长沙"></label>
+          <label class="field"><span>到岗时间</span><input class="input" data-kind="basics" data-field="intent_available" value="${esc(b.intent_available)}" placeholder="2027.07"></label>
+        </div>
+        <div class="grid-3">
+          <label class="field"><span>期望薪资</span><input class="input" data-kind="basics" data-field="intent_salary" value="${esc(b.intent_salary)}" placeholder="面议 / 15-20k"></label>
+          <label class="field"><span>学历</span><input class="input" data-kind="basics" data-field="degree" value="${esc(b.degree)}" placeholder="硕士"></label>
+          <label class="field"><span>毕业时间</span><input class="input" data-kind="basics" data-field="graduation" value="${esc(b.graduation)}" placeholder="2027.06"></label>
+        </div>
+      </div>
+      <details class="more">
+        <summary>更多网申信息（选填，不填也能导出）</summary>
+        <div class="grid-3 more-grid">
+          <label class="field"><span>性别</span><input class="input" data-kind="basics" data-field="gender" value="${esc(b.gender)}" placeholder="男 / 女"></label>
+          <label class="field"><span>出生日期</span><input class="input" data-kind="basics" data-field="birth" value="${esc(b.birth)}" placeholder="2000-01-01"></label>
+          <label class="field"><span>民族</span><input class="input" data-kind="basics" data-field="ethnicity" value="${esc(b.ethnicity)}" placeholder="汉族"></label>
+          <label class="field"><span>政治面貌</span><input class="input" data-kind="basics" data-field="political" value="${esc(b.political)}" placeholder="中共党员 / 共青团员"></label>
+          <label class="field"><span>籍贯</span><input class="input" data-kind="basics" data-field="native_place" value="${esc(b.native_place)}" placeholder="湖南 / 长沙"></label>
+          <label class="field"><span>户籍</span><input class="input" data-kind="basics" data-field="household" value="${esc(b.household)}" placeholder="北京"></label>
+          <label class="field"><span>婚姻状况</span><input class="input" data-kind="basics" data-field="marital" value="${esc(b.marital)}" placeholder="未婚"></label>
+          <label class="field"><span>证件类型</span><input class="input" data-kind="basics" data-field="id_type" value="${esc(b.id_type)}" placeholder="身份证"></label>
+          <label class="field"><span>证件号码</span><input class="input" data-kind="basics" data-field="id_no" value="${esc(b.id_no)}" placeholder="选填，只存本机"></label>
+          <label class="field"><span>微信</span><input class="input" data-kind="basics" data-field="wechat" value="${esc(b.wechat)}"></label>
+          <label class="field"><span>QQ</span><input class="input" data-kind="basics" data-field="qq" value="${esc(b.qq)}"></label>
+          <label class="field"><span>邮编</span><input class="input" data-kind="basics" data-field="zip" value="${esc(b.zip)}"></label>
+          <label class="field wide"><span>通信地址</span><input class="input" data-kind="basics" data-field="address" value="${esc(b.address)}"></label>
+          <label class="field"><span>身高</span><input class="input" data-kind="basics" data-field="height" value="${esc(b.height)}" placeholder="175cm"></label>
+          <label class="field"><span>体重</span><input class="input" data-kind="basics" data-field="weight" value="${esc(b.weight)}" placeholder="65kg"></label>
+          <label class="field"><span>血型</span><input class="input" data-kind="basics" data-field="blood" value="${esc(b.blood)}"></label>
+          <label class="field"><span>健康状况</span><input class="input" data-kind="basics" data-field="health" value="${esc(b.health)}" placeholder="健康"></label>
+          <label class="field"><span>特长</span><input class="input" data-kind="basics" data-field="specialty" value="${esc(b.specialty)}"></label>
+          <label class="field"><span>兴趣爱好</span><input class="input" data-kind="basics" data-field="hobbies" value="${esc(b.hobbies)}"></label>
+          <label class="field"><span>紧急联系人</span><input class="input" data-kind="basics" data-field="emergency_name" value="${esc(b.emergency_name)}"></label>
+          <label class="field"><span>紧急联系人电话</span><input class="input" data-kind="basics" data-field="emergency_phone" value="${esc(b.emergency_phone)}"></label>
+        </div>
+        <label class="check"><input type="checkbox" data-kind="basics" data-field="show_extra" ${b.show_extra ? 'checked' : ''}> 在简历里显示性别、出生、政治面貌、籍贯等信息</label>
+      </details>
+    </div>
+  </section>`;
+}
+
+function sectionCard(sec) {
+  const body = sec.type === 'text'
+    ? `<div class="sec-text"><textarea class="area" rows="${Math.min(8, Math.max(2, (sec.text || '').split('\n').length + 1))}" data-kind="section-text" data-sid="${sec.id}" placeholder="每行一条">${esc(sec.text || '')}</textarea></div>`
+    : (sec.entries || []).map((entry, ei) => entryCard(sec, entry, ei)).join('') +
+      `<button class="add-line" data-act="add-entry" data-sid="${sec.id}">添加一条</button>`;
+
+  return `
+  <section class="card${sec.hidden ? ' sec-hidden' : ''}" data-card="${sec.id}" id="card-${sec.id}">
+    <div class="card-head">
+      <input class="sec-title" data-kind="section-title" data-sid="${sec.id}" value="${esc(sec.title)}">
+      <div class="tools">
+        ${sec.hidden ? '<span class="pill">未纳入</span>' : ''}
+        <button class="icon-btn" data-act="move-up" data-sid="${sec.id}" title="上移">↑</button>
+        <button class="icon-btn" data-act="move-down" data-sid="${sec.id}" title="下移">↓</button>
+        <button class="icon-btn danger" data-act="del-section" data-sid="${sec.id}" title="删除章节">×</button>
+      </div>
+    </div>
+    ${body}
+  </section>`;
+}
+
+function entryCard(sec, entry, ei) {
+  const bullets = (entry.bullets || []).map((b, bi) => `
+    <div class="bullet-row" data-sid="${sec.id}" data-ei="${ei}" data-bi="${bi}">
+      <textarea class="bullet" rows="1" data-kind="bullet" data-sid="${sec.id}" data-ei="${ei}" data-bi="${bi}" placeholder="做了什么 · 怎么做的 · 结果如何">${esc(b)}</textarea>
+      <div class="bullet-tools">
+        <button class="icon-btn danger" data-act="del-bullet" data-sid="${sec.id}" data-ei="${ei}" data-bi="${bi}" title="删除">×</button>
+      </div>
+    </div>`).join('');
+  return `
+  <div class="entry" data-sid="${sec.id}" data-ei="${ei}">
+    <div class="entry-head">
+      <input class="input header" data-kind="entry-header" data-sid="${sec.id}" data-ei="${ei}" value="${esc(entry.header)}" placeholder="单位 / 学校 / 项目名">
+      <input class="input meta" data-kind="entry-meta" data-sid="${sec.id}" data-ei="${ei}" value="${esc(entry.meta)}" placeholder="2024.06 - 2024.09">
+      <button class="icon-btn danger" data-act="del-entry" data-sid="${sec.id}" data-ei="${ei}" title="删除条目">×</button>
+    </div>
+    <div class="bullets">${bullets}</div>
+    <button class="add-line" data-act="add-bullet" data-sid="${sec.id}" data-ei="${ei}">添加要点</button>
+  </div>`;
+}
+
+function renderRail() {
+  const secs = state.resume.data.sections;
+  const active = state.sel ? state.sel.sid : '';
+  $('#sectionList').innerHTML = secs.length ? secs.map((s, i) => {
+    const count = s.type === 'entries' ? (s.entries || []).length : ((s.text || '').split('\n').filter(Boolean).length);
+    return `<li class="rail-item ${s.id === active ? 'active' : ''}${s.hidden ? ' is-hidden' : ''}" data-goto="${s.id}">
+      <span class="idx">${String(i + 1).padStart(2, '0')}</span>
+      <span class="name">${esc(s.title)}</span>
+      <span class="count">${s.hidden ? '排除' : count}</span>
+    </li>`;
+  }).join('') : '<li class="rail-empty">还没有章节</li>';
+  $('#secCount').textContent = String(secs.length);
+}
+
+async function refreshVersions() {
+  if (!state.rid) {
+    $('#versionList').innerHTML = '<li class="rail-empty">还没有快照</li>';
+    $('#verCount').textContent = '0';
+    return;
+  }
+  try {
+    const res = await api(`/api/resumes/${state.rid}/versions`);
+    $('#versionList').innerHTML = res.items.length ? res.items.map((v) => `
+      <li class="rail-item" data-vid="${v.id}">
+        <span class="idx">${esc(v.label)}</span>
+        <span class="name" style="font-size:11px;color:var(--muted)">${esc(v.created_at.slice(5, 16))}</span>
+      </li>`).join('') : '<li class="rail-empty">还没有快照</li>';
+    $('#verCount').textContent = String(res.items.length);
+  } catch (e) { /* 忽略 */ }
+}
+
+function switchRailTab(name) {
+  $$('.rail-tab').forEach((tab) => {
+    const on = tab.dataset.railTab === name;
+    tab.classList.toggle('active', on);
+    tab.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+  $$('.rail-pane').forEach((pane) => {
+    pane.hidden = pane.dataset.railPane !== name;
+  });
+}
+
+function switchPanelTab(name) {
+  $$('.panel-tab').forEach((tab) => {
+    const on = tab.dataset.panelTab === name;
+    tab.classList.toggle('active', on);
+    tab.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+  $$('.panel-pane').forEach((pane) => {
+    pane.hidden = pane.dataset.panelPane !== name;
+  });
+}
+
+function updateStats() {
+  const d = state.resume.data;
+  const bullets = (d.sections || []).flatMap((s) => (s.entries || []).flatMap((e) => e.bullets || []));
+  const chars = bullets.join('').length + (d.sections || []).reduce((n, s) => n + (s.text || '').length, 0);
+  $('#statText').textContent = `${(d.sections || []).length} 节 · ${bullets.length} 条要点 · ${chars} 字`;
+}
+
+function growAll() {
+  $$('textarea').forEach((t) => {
+    t.style.height = 'auto';
+    t.style.height = `${t.scrollHeight}px`;
+  });
+}
+
+/* ---------------- 数据变更 ---------------- */
+
+function findSection(sid) { return state.resume.data.sections.find((s) => s.id === sid); }
+
+function scheduleSave() {
+  state.dirty = true;
+  saveStatus('保存中…', 'busy');
+  clearTimeout(state.saveTimer);
+  state.saveTimer = setTimeout(saveNow, 900);
+}
+
+async function saveNow() {
+  if (!state.rid || !state.resume) return;
+  state.saving = true;
+  try {
+    const payload = {
+      name: (state.resume.data.basics || {}).name || state.resume.name,
+      data: state.resume.data,
+    };
+    const updated = await api(`/api/resumes/${state.rid}`, { method: 'PUT', body: payload });
+    state.resume.updated_at = updated.updated_at;
+    state.resume.name = updated.name;
+    state.dirty = false;
+    saveStatus(`已保存 ${new Date().toLocaleTimeString('zh-CN', { hour12: false }).slice(0, 5)}`, 'ok');
+  } catch (e) {
+    saveStatus('保存失败', 'err');
+    toast('保存失败：' + e.message, true);
+  } finally {
+    state.saving = false;
+  }
+}
+
+function saveStatus(text, kind) {
+  $('#saveText').textContent = text;
+  $('#saveDot').className = 'dot' + (kind === 'busy' ? ' busy' : kind === 'err' ? ' err' : '');
+}
+
+/* ---------------- 事件 ---------------- */
+
+function bindEvents() {
+  ['#btnPick', '#btnUpload2'].forEach((s) => $(s).addEventListener('click', () => $('#fileInput').click()));
+  $('#btnBlank2').addEventListener('click', blankResume);
+  $('#btnBlank').addEventListener('click', blankResume);
+  $('#fileInput').addEventListener('change', (e) => {
+    const file = e.target.files[0];
+    if (file) uploadFile(file);
+    e.target.value = '';
+  });
+
+  const dz = $('#dropZone');
+  ['dragenter', 'dragover'].forEach((ev) => dz.addEventListener(ev, (e) => {
+    e.preventDefault(); dz.classList.add('hot');
+  }));
+  ['dragleave', 'drop'].forEach((ev) => dz.addEventListener(ev, (e) => {
+    e.preventDefault(); dz.classList.remove('hot');
+  }));
+  dz.addEventListener('drop', (e) => {
+    const file = e.dataTransfer.files[0];
+    if (file) uploadFile(file);
+  });
+
+  $('#cards').addEventListener('input', onCardInput);
+  $('#cards').addEventListener('click', onCardClick);
+  $('#cards').addEventListener('focusin', (e) => {
+    const t = e.target;
+    if (t.matches('textarea.bullet')) selectBullet(t.dataset.sid, +t.dataset.ei, +t.dataset.bi);
+    growAll();
+  });
+
+  $('#sectionList').addEventListener('click', (e) => {
+    const li = e.target.closest('[data-goto]');
+    if (!li) return;
+    const card = document.getElementById(`card-${li.dataset.goto}`);
+    if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    $$('#sectionList .rail-item').forEach((x) => x.classList.remove('active'));
+    li.classList.add('active');
+  });
+
+  $('#versionList').addEventListener('click', async (e) => {
+    const li = e.target.closest('[data-vid]');
+    if (!li) return;
+    if (!confirm('恢复这个版本？当前未冻结的修改会被覆盖。')) return;
+    try {
+      const r = await api(`/api/resumes/${state.rid}/restore/${li.dataset.vid}`, { method: 'POST' });
+      state.resume = r;
+      render();
+      toast('已恢复到 ' + li.querySelector('.idx').textContent);
+    } catch (err) { toast('恢复失败：' + err.message, true); }
+  });
+
+  $('#btnSnapshot').addEventListener('click', async () => {
+    try {
+      await saveNow();
+      const v = await api(`/api/resumes/${state.rid}/versions`, { method: 'POST', body: {} });
+      await refreshVersions();
+      toast('已冻结 ' + v.label);
+    } catch (e) { toast('冻结失败：' + e.message, true); }
+  });
+
+  $('#btnAnalyze').addEventListener('click', analyze);
+  $('#btnRewrite').addEventListener('click', rewrite);
+  $('#btnExport').addEventListener('click', exportDocx);
+  $('#btnTata').addEventListener('click', openTata);
+  $('#tataSyncBtn').addEventListener('click', syncTata);
+  $('#tataRetryBtn').addEventListener('click', retryTata);
+  $('#btnPreview').addEventListener('click', preview);
+  bindLayoutEvents();
+  $('#btnDesign').addEventListener('click', openDesign);
+  $('#btnModules').addEventListener('click', openModules);
+  $('#btnOnline').addEventListener('click', openOnline);
+  $('#onlineNav').addEventListener('click', (e) => {
+    const item = e.target.closest('[data-online-nav]');
+    if (!item) return;
+    onlineActive = item.dataset.onlineNav;
+    renderOnline();
+  });
+  $('#onlineFields').addEventListener('input', onOnlineInput);
+  $('#onlineFields').addEventListener('click', onOnlineClick);
+  $('#onlinePrefill').addEventListener('click', prefillOnline);
+  $('#onlineTata').addEventListener('click', syncOnlineTata);
+  $('#onlineDone').addEventListener('click', async () => {
+    $('#modalOnline').hidden = true;
+    await saveNow();
+  });
+  $('#moduleGrid').addEventListener('click', (e) => {
+    const card = e.target.closest('[data-module]');
+    if (card) addModule(card.dataset.module);
+  });
+  $('#designGrid').addEventListener('click', async (e) => {
+    const card = e.target.closest('[data-design]');
+    if (!card || !state.resume) return;
+    state.resume.data.design = card.dataset.design;
+    $('#modalDesign').hidden = true;
+    render();
+    try { await saveNow(); toast('样式已切换'); } catch (err) { toast('保存失败：' + err.message, true); }
+  });
+  $('#photoInput').addEventListener('change', async (e) => {
+    const f = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!f || !state.rid) return;
+    if (f.size > 5 * 1024 * 1024) { toast('照片超过 5MB，先压缩', true); return; }
+    const fd = new FormData();
+    fd.append('file', f);
+    try {
+      const resp = await fetch(`/api/resumes/${state.rid}/photo`, { method: 'POST', body: fd });
+      if (!resp.ok) {
+        let msg = `上传失败 (${resp.status})`;
+        try { msg = (await resp.json()).detail || msg; } catch (err) { /* ignore */ }
+        throw new Error(msg);
+      }
+      state.resume = await api(`/api/resumes/${state.rid}`);
+      render();
+      toast('照片已更新');
+    } catch (err) { toast(err.message, true); }
+  });
+  $('#btnRaw').addEventListener('click', showRaw);
+  $('#railTabs').addEventListener('click', (e) => {
+    const tab = e.target.closest('[data-rail-tab]');
+    if (tab) switchRailTab(tab.dataset.railTab);
+  });
+  $('#panelTabs').addEventListener('click', (e) => {
+    const tab = e.target.closest('[data-panel-tab]');
+    if (tab) switchPanelTab(tab.dataset.panelTab);
+  });
+  $('#btnMore').addEventListener('click', (e) => {
+    e.stopPropagation();
+    const menu = $('#moreMenu');
+    menu.hidden = !menu.hidden;
+    $('#btnMore').setAttribute('aria-expanded', menu.hidden ? 'false' : 'true');
+  });
+  $('#moreMenu').addEventListener('click', () => {
+    $('#moreMenu').hidden = true;
+    $('#btnMore').setAttribute('aria-expanded', 'false');
+  });
+  document.addEventListener('click', (e) => {
+    if (!$('#moreWrap').contains(e.target)) {
+      $('#moreMenu').hidden = true;
+      $('#btnMore').setAttribute('aria-expanded', 'false');
+    }
+  });
+  $('#btnLibrary').addEventListener('click', showLibrary);
+  $('#libUpload').addEventListener('click', () => { $('#modalLibrary').hidden = true; $('#fileInput').click(); });
+  $('#libBlank').addEventListener('click', async () => { $('#modalLibrary').hidden = true; await blankResume(); });
+  $('#jdInput').addEventListener('input', () => {
+    if (state.rid) localStorage.setItem(`rw.jd.${state.rid}`, $('#jdInput').value);
+    if (state.currentJob) {
+      state.currentJob = null;
+      renderJdSource();
+    }
+  });
+
+  $$('[data-close]').forEach((b) => b.addEventListener('click', () => {
+    b.closest('.modal').hidden = true;
+  }));
+  $$('.modal').forEach((m) => m.addEventListener('click', (e) => {
+    if (e.target === m) m.hidden = true;
+  }));
+
+  document.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+      e.preventDefault();
+      saveNow().then(() => toast('已保存'));
+    }
+    if (e.key === 'Escape') {
+      $$('.modal').forEach((m) => { m.hidden = true; });
+      $('#moreMenu').hidden = true;
+      $('#btnMore').setAttribute('aria-expanded', 'false');
+    }
+  });
+
+  window.addEventListener('beforeunload', (e) => {
+    if (state.dirty) { e.preventDefault(); e.returnValue = ''; }
+  });
+}
+
+function onCardInput(e) {
+  const t = e.target;
+  const kind = t.dataset.kind;
+  if (!kind || !state.resume) return;
+  const d = state.resume.data;
+  if (kind === 'basics') {
+    const field = t.dataset.field;
+    if (field === 'show_extra') {
+      d.basics.show_extra = t.checked;
+    } else if (field === 'links') {
+      d.basics.links = t.value.split(/\s+/).filter(Boolean);
+    } else {
+      d.basics[field] = t.value;
+    }
+  } else if (kind === 'section-title') {
+    findSection(t.dataset.sid).title = t.value;
+  } else if (kind === 'section-text') {
+    findSection(t.dataset.sid).text = t.value;
+  } else if (kind === 'entry-header' || kind === 'entry-meta') {
+    const sec = findSection(t.dataset.sid);
+    const entry = sec.entries[+t.dataset.ei];
+    if (kind === 'entry-header') entry.header = t.value; else entry.meta = t.value;
+  } else if (kind === 'bullet') {
+    const sec = findSection(t.dataset.sid);
+    sec.entries[+t.dataset.ei].bullets[+t.dataset.bi] = t.value;
+    t.style.height = 'auto';
+    t.style.height = `${t.scrollHeight}px`;
+    if (state.sel && state.sel.sid === t.dataset.sid && state.sel.ei === +t.dataset.ei && state.sel.bi === +t.dataset.bi) {
+      state.rewriting = false;
+    }
+  }
+  if (!['bullet'].includes(kind)) growAll();
+  scheduleSave();
+  updateStats();
+}
+
+async function onCardClick(e) {
+  const btn = e.target.closest('[data-act]');
+  if (!btn) return;
+  const act = btn.dataset.act;
+  if (act === 'photo-pick') { $('#photoInput').click(); return; }
+  if (act === 'photo-del') {
+    if (!confirm('移除这张照片？')) return;
+    try {
+      state.resume = await api(`/api/resumes/${state.rid}/photo`, { method: 'DELETE' });
+      render();
+      toast('照片已移除');
+    } catch (err) { toast('移除失败：' + err.message, true); }
+    return;
+  }
+  const sid = btn.dataset.sid;
+  const ei = btn.dataset.ei !== undefined ? +btn.dataset.ei : null;
+  const bi = btn.dataset.bi !== undefined ? +btn.dataset.bi : null;
+  const secs = state.resume.data.sections;
+  const sec = sid ? findSection(sid) : null;
+
+  if (act === 'add-entry') {
+    sec.entries.push({ header: '', meta: '', bullets: [''] });
+  } else if (act === 'del-entry') {
+    if (!confirm('删除这一条？')) return;
+    sec.entries.splice(ei, 1);
+  } else if (act === 'add-bullet') {
+    sec.entries[ei].bullets.push('');
+  } else if (act === 'del-bullet') {
+    sec.entries[ei].bullets.splice(bi, 1);
+  } else if (act === 'del-section') {
+    if (!confirm(`删除章节「${sec.title}」及其内容？`)) return;
+    state.resume.data.sections = secs.filter((s) => s.id !== sid);
+  } else if (act === 'move-up' || act === 'move-down') {
+    const i = secs.findIndex((s) => s.id === sid);
+    const j = act === 'move-up' ? i - 1 : i + 1;
+    if (j >= 0 && j < secs.length) {
+      [secs[i], secs[j]] = [secs[j], secs[i]];
+    }
+  } else { return; }
+
+  render();
+  scheduleSave();
+}
+
+function selectBullet(sid, ei, bi) {
+  state.sel = { sid, ei, bi };
+  $$('.bullet-row').forEach((row) => row.classList.remove('sel'));
+  const row = document.querySelector(`.bullet-row[data-sid="${sid}"][data-ei="${ei}"][data-bi="${bi}"]`);
+  if (row) row.classList.add('sel');
+  const sec = findSection(sid);
+  $('#selPill').textContent = `${sec ? sec.title : ''} · 第 ${ei + 1} 条`;
+  $('#btnRewrite').disabled = false;
+  state.rewriting = false;
+  switchPanelTab('rewrite');
+}
+
+/* ---------------- 上传 / 新建 ---------------- */
+
+async function uploadFile(file) {
+  if (!file) return;
+  const btn = $('#btnPick');
+  btn.disabled = true;
+  btn.textContent = '解析中…';
+  const fd = new FormData();
+  fd.append('file', file);
+  try {
+    const r = await api('/api/resumes/upload', { method: 'POST', body: fd });
+    await openResume(r.id);
+    refreshLibBadge();
+    toast(`已解析「${r.name}」：${r.data.sections.length} 个章节`);
+  } catch (e) {
+    toast('解析失败：' + e.message, true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '选择文件';
+  }
+}
+
+async function blankResume() {
+  try {
+    const r = await api('/api/resumes/new', { method: 'POST', body: { name: '未命名简历' } });
+    await openResume(r.id);
+    refreshLibBadge();
+    toast('已创建空白简历');
+  } catch (e) { toast('创建失败：' + e.message, true); }
+}
+
+/* ---------------- 投递库 ---------------- */
+
+const APP_STATUSES = ['意向', '已投递', '笔试', '一面', '二面', '终面', 'Offer', '已结束'];
+
+function applicationOf(jobId) {
+  return appState.items.find((item) => Number(item.job_id) === Number(jobId)) || null;
+}
+
+function applicationItemHTML(item) {
+  const company = esc(item.company || '未标注企业');
+  const isOff = item.kind === '非校内';
+  const href = item.event_url || item.job_url || '';
+  const head = href
+    ? `<a class="app-company" href="${esc(href)}" target="_blank" rel="noopener" title="${isOff ? '打开公告原文' : '打开宣讲会入口'}">${company}</a>`
+    : `<span class="app-company no-link" title="${isOff ? '这条岗位没有原文链接' : '这条岗位没有宣讲会链接'}">${company}</span>`;
+  const when = isOff ? (item.date ? `发布 ${item.date}` : '') : [item.date, item.time].filter(Boolean).join(' ');
+  const meta = [item.school, when, isOff ? '非校内' : '宣讲会'].filter(Boolean).join(' · ');
+  const status = item.status || '已投递';
+  const options = APP_STATUSES.includes(status) ? APP_STATUSES : [status].concat(APP_STATUSES);
+  return `
+    <li class="app-item${status === '意向' ? ' is-intent' : ''}" data-app="${item.id}">
+      ${head}
+      <span class="app-title">${esc(item.title || '未标注岗位')}${status === '意向' ? '<span class="app-tag">意向</span>' : ''}</span>
+      ${meta ? `<span class="app-meta">${esc(meta)}</span>` : ''}
+      <div class="app-row">
+        <select class="app-status" data-app-status="${item.id}" title="更新投递状态">
+          ${options.map((s) => `<option value="${esc(s)}" ${s === status ? 'selected' : ''}>${esc(s)}</option>`).join('')}
+        </select>
+        <button class="icon-btn app-del" data-app-del="${item.id}" title="删除这条记录">×</button>
+      </div>
+    </li>`;
+}
+
+function filteredApplications() {
+  const { kind, status } = appState;
+  return appState.items.filter((item) => {
+    if (kind && (item.kind || '宣讲会') !== kind) return false;
+    if (status && (item.status || '已投递') !== status) return false;
+    return true;
+  });
+}
+
+function renderApplications() {
+  const count = $('#appCount');
+  if (!count) return;
+  const n = appState.items.length;
+  const intents = appState.items.filter((item) => (item.status || '') === '意向').length;
+  count.textContent = String(n);
+  const badge = $('#appBadge');
+  if (badge) {
+    badge.textContent = String(n);
+    badge.hidden = n === 0;
+  }
+  const shown = filteredApplications();
+  const modalCount = $('#appModalCount');
+  if (modalCount) modalCount.textContent = (appState.kind || appState.status) ? `${shown.length}/${n} 条` : `${n} 条`;
+  const summary = $('#appSummary');
+  if (summary) {
+    const parts = [`共 ${n} 条`, `意向 ${intents}`, `其他状态 ${n - intents}`];
+    if (appState.kind) parts.push(appState.kind);
+    if (appState.status) parts.push(`状态「${appState.status}」`);
+    if (appState.kind || appState.status) parts.push(`筛出 ${shown.length} 条`);
+    summary.textContent = parts.join(' · ');
+  }
+  const emptyAll = '<li class="rail-empty">还没有投递记录。到「找岗位」点岗位旁的「＋ 投递库」或「☆ 意向」。</li>';
+  const emptyFiltered = '<li class="rail-empty">当前分类下没有记录，换个来源或状态看看。</li>';
+  const html = n ? appState.items.map(applicationItemHTML).join('') : emptyAll;
+  const list = $('#applicationList');
+  if (list) list.innerHTML = html;
+  const modalList = $('#appModalList');
+  if (modalList) modalList.innerHTML = shown.length ? shown.map(applicationItemHTML).join('') : (n ? emptyFiltered : emptyAll);
+}
+
+async function refreshApplications() {
+  try {
+    const res = await api('/api/applications');
+    appState.items = res.items || [];
+    appState.loaded = true;
+    renderApplications();
+    renderJdSource();
+    if (!$('#modalJobs').hidden) renderJobs();
+  } catch (e) {
+    toast('读取投递库失败：' + e.message, true);
+  }
+}
+
+async function openApplications() {
+  $('#modalApplications').hidden = false;
+  await refreshApplications();
+}
+
+async function recordApplication(jobId, button, status = '已投递') {
+  if (!jobId) return;
+  const isIntent = status === '意向';
+  try {
+    const res = await api('/api/applications', {
+      method: 'POST',
+      body: { job_id: Number(jobId), resume_id: state.rid || '', status },
+    });
+    await refreshApplications();
+    switchRailTab('apps');
+    if (button && button.isConnected) {
+      button.disabled = true;
+      button.textContent = isIntent ? '★ 意向' : '✓';
+      button.title = isIntent ? '已加入意向' : '已在投递库';
+    }
+    const name = (res.item && (res.item.company || res.item.title)) || '这条岗位';
+    toast(isIntent ? `已把「${name}」加入意向，点顶栏「投递」查看` : `已保存「${name}」到投递库，点顶栏「投递」查看`);
+  } catch (e) {
+    toast((status === '意向' ? '加入意向失败：' : '保存到投递库失败：') + e.message, true);
+  }
+}
+
+async function updateApplicationStatus(appId, status) {
+  try {
+    await api(`/api/applications/${appId}`, { method: 'PATCH', body: { status } });
+    await refreshApplications();
+    toast(`状态已改为「${status}」`);
+  } catch (e) {
+    toast('更新投递状态失败：' + e.message, true);
+    await refreshApplications();
+  }
+}
+
+async function removeApplication(appId) {
+  if (!confirm('删除这条投递记录？')) return;
+  try {
+    await api(`/api/applications/${appId}`, { method: 'DELETE' });
+    await refreshApplications();
+    toast('已删除投递记录');
+  } catch (e) { toast('删除失败：' + e.message, true); }
+}
+
+function renderJdSource() {
+  const box = $('#jdSource');
+  if (!box) return;
+  const job = state.currentJob;
+  if (!job) { box.hidden = true; return; }
+  box.hidden = false;
+  const link = $('#jdCompanyLink');
+  link.textContent = job.company || '未标注企业';
+  const href = job.event_url || job.job_url || '';
+  const isOff = job.kind === '非校内';
+  if (href) {
+    link.href = href;
+    link.classList.remove('no-link');
+    link.title = isOff ? '打开公告原文' : '打开宣讲会入口';
+  } else {
+    link.removeAttribute('href');
+    link.classList.add('no-link');
+    link.title = isOff ? '这条岗位没有原文链接' : '这条岗位没有宣讲会链接';
+  }
+  $('#jdSourceTitle').textContent = job.title || '';
+  const btn = $('#btnSaveApplication');
+  const rec = applicationOf(job.id);
+  const saved = !!rec;
+  const status = rec ? (rec.status || '已投递') : '';
+  btn.disabled = saved;
+  btn.textContent = saved ? (status === '意向' ? '★' : '✓') : '＋';
+  btn.title = saved ? (status === '意向' ? '已加入意向' : `已在投递库：${status}`) : '保存到投递库';
+}
+
+/* ---------------- JD 分析 ---------------- */
+
+async function analyze() {
+  const jd = $('#jdInput').value.trim();
+  if (!jd) { toast('先粘贴岗位 JD', true); return; }
+  const btn = $('#btnAnalyze');
+  btn.disabled = true;
+  btn.textContent = '分析中…';
+  try {
+    await saveNow();
+    state.analysis = await api('/api/analyze', { method: 'POST', body: { resume_id: state.rid, jd } });
+    $('#analysisBox').innerHTML = analysisHTML(state.analysis);
+    if (state.analysis.mode === 'rule' && state.mode === 'llm') {
+      toast('模型调用失败，已回落到规则分析');
+    }
+  } catch (e) {
+    toast('分析失败：' + e.message, true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '分析匹配度';
+  }
+}
+
+function analysisHTML(a) {
+  const score = Math.max(0, Math.min(100, a.score || 0));
+  const blocked = a.verdict && a.verdict.key === 'blocked';
+  const r = 30, c = 2 * Math.PI * r;
+  const dash = c * (blocked ? 0 : score / 100);
+  const musts = (a.must_have || []).map((m) => `
+    <span class="chip ${m.hit ? 'hit' : 'miss'}" title="${esc((m.where || []).join(' / '))}">
+      ${m.hit ? '✓' : '✕'} ${esc(m.term)}${m.where && m.where.length ? `<span class="w">${esc(m.where[0])}</span>` : ''}
+    </span>`).join('');
+  const missing = (a.missing || []).map((t) => `<span class="chip miss">${esc(t)}</span>`).join('');
+  const risks = (a.risks || []).map((t) => `<li>${esc(t)}</li>`).join('');
+  const verdict = a.verdict && a.verdict.label
+    ? `<span class="verdict v-${esc(a.verdict.key || 'good')}">${esc(a.verdict.label)}</span>` : '';
+  const gates = (a.gates || []).length
+    ? `<div class="kv-label">硬门槛</div><ul class="gate-list">${a.gates.map((g) => `
+        <li class="gate-item g-${esc(g.status)}">
+          <span class="g-ico">${g.status === 'pass' ? '✓' : g.status === 'fail' ? '✕' : '?'}</span>
+          <span class="g-name">${esc(g.name)}</span>
+          <span class="g-req">${esc(g.requirement || '')}</span>
+          <span class="g-note">${esc(g.note || '')}</span>
+        </li>`).join('')}</ul>` : '';
+  const dims = (a.dimensions || []).length
+    ? `<div class="kv-label">评分维度</div><div class="dims">${a.dimensions.map((d) => `
+        <div class="dim-row">
+          <span class="d-label">${esc(d.label)}</span>
+          <span class="d-bar"><i style="width:${Math.max(0, Math.min(100, d.score || 0))}%"></i></span>
+          <span class="d-score">${d.score}</span>
+          <span class="d-note">${esc(d.note || '')}</span>
+        </div>`).join('')}</div>` : '';
+  const modeNote = a.mode === 'rule'
+    ? `<div class="notice">当前是规则模式：按词表和数字/动词规则算的，能定位缺口，但不理解语义。填了模型 key 后同一份 JD 会给出更细的判断。</div>`
+    : '';
+
+  return `
+  <div class="score-wrap">
+    <div class="score-ring">
+      <svg viewBox="0 0 74 74">
+        <circle cx="37" cy="37" r="${r}" fill="none" stroke="#e3dccf" stroke-width="6"></circle>
+        <circle cx="37" cy="37" r="${r}" fill="none" stroke="#1e5b4f" stroke-width="6"
+          stroke-dasharray="${dash} ${c}" stroke-linecap="round" transform="rotate(-90 37 37)"></circle>
+      </svg>
+      <div class="score-num${blocked ? ' blocked' : ''}">${blocked ? '—' : score}<small>${blocked ? '门槛' : 'MATCH'}</small></div>
+    </div>
+    <div class="score-text">${verdict}${esc(a.summary || '')}</div>
+  </div>
+  ${gates}
+  ${dims}
+  ${musts ? `<div class="kv-label">硬性要求命中</div><div class="chips">${musts}</div>` : ''}
+  ${missing ? `<div class="kv-label">简历里没有证据</div><div class="chips">${missing}</div>` : ''}
+  ${risks ? `<div class="kv-label">风险</div><ul class="list">${risks}</ul>` : ''}
+  ${modeNote}`;
+}
+
+/* ---------------- 改写建议 ---------------- */
+
+async function rewrite() {
+  if (!state.sel) return;
+  const btn = $('#btnRewrite');
+  btn.disabled = true;
+  btn.textContent = '生成中…';
+  try {
+    await saveNow();
+    const res = await api('/api/rewrite', {
+      method: 'POST',
+      body: {
+        resume_id: state.rid,
+        jd: $('#jdInput').value.trim(),
+        section_id: state.sel.sid,
+        entry_index: state.sel.ei,
+        bullet_index: state.sel.bi,
+      },
+    });
+    $('#rewriteHint').hidden = true;
+    $('#rewriteBox').innerHTML = res.suggestions && res.suggestions.length
+      ? res.suggestions.map(rwCard).join('')
+      : `<div class="notice">这条暂时没有可用建议。可能是这条已经带了数字，也可能是模型判断不需要改。</div>`;
+    if (res.error) toast(res.error, true);
+  } catch (e) {
+    toast('生成失败：' + e.message, true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '生成改写建议';
+  }
+}
+
+function rwCard(s) {
+  const kindLabel = { rewrite: '改写', add_evidence: '需要证据', keyword: '关键词缺口' }[s.kind] || s.kind;
+  return `
+  <div class="rewrite-card" data-si="${s.id}">
+    <div class="kind">${esc(kindLabel)}</div>
+    ${s.original ? `<div class="orig">${esc(s.original)}</div>` : ''}
+    ${s.proposed ? `<div class="new">${esc(s.proposed)}</div>` : `<div class="new" style="color:var(--muted)">（这一条需要你先补材料，系统不替你编）</div>`}
+    <div class="why">${esc(s.reason || '')}</div>
+    ${s.risk ? `<div class="risk">风险：${esc(s.risk)}</div>` : ''}
+    <div class="do">
+      <button class="btn tiny primary" data-apply="${esc(s.id)}" ${s.proposed ? '' : 'disabled'}>采纳</button>
+      <button class="btn tiny ghost" data-drop="${esc(s.id)}">忽略</button>
+    </div>
+  </div>`;
+}
+
+document.addEventListener('click', async (e) => {
+  const applyBtn = e.target.closest('[data-apply]');
+  if (applyBtn) {
+    if (!state.sel) return;
+    const card = applyBtn.closest('.rewrite-card');
+    const proposed = card.querySelector('.new').textContent;
+    const sec = findSection(state.sel.sid);
+    if (!sec) return;
+    sec.entries[state.sel.ei].bullets[state.sel.bi] = proposed;
+    render();
+    selectBullet(state.sel.sid, state.sel.ei, state.sel.bi);
+    await scheduleSave();
+    toast('已替换为建议版本');
+  }
+  const dropBtn = e.target.closest('[data-drop]');
+  if (dropBtn) {
+    dropBtn.closest('.rewrite-card').remove();
+  }
+});
+
+/* ---------------- 塔塔同步 ---------------- */
+
+function setTataStatus(text, kind = '') {
+  const el = $('#tataStatus');
+  el.textContent = text;
+  el.className = 'tata-status' + (kind ? ` ${kind}` : '');
+}
+
+function updateTataBridgeState() {
+  const el = $('#tataBridgeState');
+  el.textContent = tataBridgeReady ? '桥接已连接' : '未检测到扩展';
+  el.classList.toggle('on', tataBridgeReady);
+}
+
+function renderTataWarnings(warnings) {
+  const box = $('#tataWarn');
+  if (!warnings || !warnings.length) {
+    box.hidden = true;
+    box.innerHTML = '';
+    return;
+  }
+  box.hidden = false;
+  box.innerHTML = `<b>同步前先看这几条</b><ul>${warnings.map((w) => `<li>${esc(w)}</li>`).join('')}</ul>`;
+}
+
+async function openTata() {
+  if (!state.rid) return;
+  const btn = $('#btnTata');
+  btn.disabled = true;
+  btn.textContent = '准备中…';
+  try {
+    await saveNow();
+    const preview = await api(`/api/tata/preview?resume_id=${encodeURIComponent(state.rid)}`);
+    $('#tataName').textContent = preview.resume_name || '—';
+    $('#tataBasic').innerHTML =
+      `基础字段 <b>${preview.basic_count}</b> 项<br>` +
+      `模块 <b>${preview.modules.length}</b> 个 · 字段 <b>${preview.total_fields}</b> 项`;
+    $('#tataModules').innerHTML = preview.modules.length
+      ? preview.modules.map((m) => `<div class="tata-mod"><span>${esc(m.name)}</span><b>${m.count}</b></div>`).join('')
+      : '<div class="hint">没有可同步的结构化模块。先去补教育、项目、实习这些条目。</div>';
+    renderTataWarnings(preview.warnings);
+    $('#tataSyncBtn').disabled = preview.total_fields === 0;
+    $('#tataSyncBtn').textContent = '写入塔塔';
+    $('#tataRetryBtn').hidden = true;
+    setTataStatus(preview.total_fields ? '尚未写入。点「写入塔塔」开始。' : '这份简历没有可写入的内容。');
+    $('#modalTata').hidden = false;
+    updateTataBridgeState();
+    window.postMessage({ source: TATA_SOURCE, type: 'tata-link-ping' }, '*');
+
+    const jobs = (await api('/api/tata/jobs')).jobs || [];
+    const active = jobs.find((j) => j.resume_id === state.rid && ['pending', 'claimed'].includes(j.status));
+    if (active) {
+      state.tataJob = active;
+      setTataStatus(active.status === 'claimed' ? '塔塔页面正在写入…' : '已排队，等待塔塔页面处理…');
+      pollTataJob(active.id);
+    } else {
+      const latest = jobs.find((j) => j.resume_id === state.rid);
+      if (latest?.status === 'done') {
+        state.tataJob = latest;
+        setTataStatus(`上次同步：${latest.message || '已写入塔塔'}`, 'ok');
+        $('#tataSyncBtn').textContent = '再次写入';
+      } else if (latest?.status === 'error') {
+        state.tataJob = latest;
+        setTataStatus(`上次失败：${latest.message || '未知原因'}`, 'err');
+        $('#tataSyncBtn').textContent = '重新写入';
+        $('#tataRetryBtn').hidden = false;
+      }
+    }
+  } catch (e) {
+    toast('读取塔塔预览失败：' + e.message, true);
+  } finally {
+    btn.disabled = !state.resume;
+    btn.textContent = '同步塔塔';
+  }
+}
+
+async function syncTata() {
+  if (!state.rid) return;
+  const btn = $('#tataSyncBtn');
+  btn.disabled = true;
+  btn.textContent = '写入中…';
+  $('#tataRetryBtn').hidden = true;
+  setTataStatus('正在保存并排队…');
+  try {
+    await saveNow();
+    const r = await api('/api/tata/sync', { method: 'POST', body: { resume_id: state.rid } });
+    state.tataJob = r.job;
+    if (r.reused) {
+      setTataStatus('已经有一条排队任务，等塔塔页面处理…');
+    } else if (tataBridgeReady) {
+      setTataStatus('已交给桥接扩展，正在写入塔塔…');
+    } else {
+      setTataStatus('已排队。打开塔塔网申页面并保持登录，装好桥接扩展后会自动写入。');
+    }
+    window.postMessage({ source: TATA_SOURCE, type: 'tata-sync-queued' }, '*');
+    pollTataJob(r.job.id);
+  } catch (e) {
+    setTataStatus(e.message, 'err');
+    btn.disabled = false;
+    btn.textContent = '写入塔塔';
+  }
+}
+
+function pollTataJob(jobId) {
+  clearTimeout(state.tataTimer);
+  let attempts = 0;
+  const tick = async () => {
+    attempts += 1;
+    try {
+      const job = await api(`/api/tata/jobs/${encodeURIComponent(jobId)}`);
+      state.tataJob = job;
+      if (job.status === 'done') {
+        setTataStatus(job.message || '已写入塔塔', 'ok');
+        toast('塔塔同步完成');
+        $('#tataSyncBtn').disabled = false;
+        $('#tataSyncBtn').textContent = '再次写入';
+        $('#tataRetryBtn').hidden = true;
+        return;
+      }
+      if (job.status === 'error') {
+        setTataStatus(job.message || '写入失败', 'err');
+        toast('塔塔同步失败：' + (job.message || '未知原因'), true);
+        $('#tataSyncBtn').disabled = false;
+        $('#tataSyncBtn').textContent = '重新写入';
+        $('#tataRetryBtn').hidden = false;
+        return;
+      }
+      if (attempts >= 15) {
+        setTataStatus('任务还在队列里。确认塔塔页面已打开并登录，桥接扩展会自动处理。');
+        $('#tataSyncBtn').disabled = false;
+        $('#tataSyncBtn').textContent = '继续等待';
+        return;
+      }
+      setTataStatus(job.status === 'claimed' ? '塔塔页面正在写入…' : '排队中，等待塔塔页面…');
+      state.tataTimer = setTimeout(tick, 2000);
+    } catch (e) {
+      setTataStatus('查询同步任务失败：' + e.message, 'err');
+      $('#tataSyncBtn').disabled = false;
+      $('#tataSyncBtn').textContent = '写入塔塔';
+    }
+  };
+  state.tataTimer = setTimeout(tick, 1500);
+}
+
+async function retryTata() {
+  if (!state.tataJob) return;
+  $('#tataRetryBtn').hidden = true;
+  setTataStatus('重新排队…');
+  try {
+    await api(`/api/tata/jobs/${encodeURIComponent(state.tataJob.id)}/retry`, { method: 'POST' });
+    window.postMessage({ source: TATA_SOURCE, type: 'tata-sync-queued' }, '*');
+    pollTataJob(state.tataJob.id);
+  } catch (e) {
+    setTataStatus(e.message, 'err');
+    $('#tataRetryBtn').hidden = false;
+  }
+}
+
+/* ---------------- 导出 / 预览 / 原文 ---------------- */
+
+async function exportDocx() {
+  const btn = $('#btnExport');
+  btn.disabled = true;
+  btn.textContent = '导出中…';
+  try {
+    await saveNow();
+    const resp = await fetch('/api/export', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ resume_id: state.rid }),
+    });
+    if (!resp.ok) {
+      const j = await resp.json().catch(() => ({}));
+      throw new Error(j.detail || `导出失败 (${resp.status})`);
+    }
+    const blob = await resp.blob();
+    const cd = resp.headers.get('content-disposition') || '';
+    const m = cd.match(/filename\*=UTF-8''([^;]+)/i) || cd.match(/filename="?([^";]+)"?/);
+    const filename = m ? decodeURIComponent(m[1]) : '简历.docx';
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = filename;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast('已导出 ' + filename);
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '导出 DOCX';
+  }
+}
+
+function openDesign() {
+  if (!state.rid) return;
+  const cur = state.resume.data.design || 'wangsh';
+  $('#designGrid').innerHTML = DESIGNS.map((d) => `
+    <div class="design-card${d.key === cur ? ' on' : ''}" data-design="${d.key}">
+      <div class="d-thumb t-${d.key}">
+        <div class="dn"></div><div class="dm"></div>
+        <div class="ds"></div><div class="dl lg"></div><div class="dl md"></div>
+        <div class="ds"></div><div class="dl lg"></div>
+      </div>
+      <div class="d-info"><b>${d.label}${d.key === cur ? '<i>当前</i>' : ''}</b><span>${d.desc}</span></div>
+    </div>`).join('');
+  $('#modalDesign').hidden = false;
+}
+
+function openModules() {
+  if (!state.rid) return;
+  const existing = new Set(state.resume.data.sections.map((s) => s.title));
+  $('#moduleGrid').innerHTML = MODULES.map((m) => `
+    <button class="module-card${existing.has(m.title) ? ' has' : ''}" data-module="${esc(m.title)}">
+      <b>${esc(m.title)}</b><span>${esc(m.desc)}</span>
+      <i>${existing.has(m.title) ? '已添加' : '＋'}</i>
+    </button>`).join('');
+  $('#modalModules').hidden = false;
+}
+
+async function addModule(title) {
+  const d = state.resume.data;
+  if (d.sections.some((s) => s.title === title)) {
+    $('#modalModules').hidden = true;
+    toast('这个模块已经有了');
+    return;
+  }
+  const m = MODULES.find((x) => x.title === title);
+  const sec = m.type === 'text'
+    ? { id: 'm' + Math.random().toString(16).slice(2, 10), title, type: 'text', text: '' }
+    : { id: 'm' + Math.random().toString(16).slice(2, 10), title, type: 'entries', entries: [{ header: '', meta: '', bullets: [''] }] };
+  d.sections.push(sec);
+  $('#modalModules').hidden = true;
+  render();
+  try { await saveNow(); toast('已添加「' + title + '」'); } catch (e) { toast('保存失败：' + e.message, true); }
+  const card = document.getElementById('card-' + sec.id);
+  if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+/* ---------------- 独立网申填写 ---------------- */
+
+function onlineData() {
+  if (!state.resume) return null;
+  const d = state.resume.data;
+  if (!d.online || typeof d.online !== 'object') d.online = {};
+  if (!d.online.basic || typeof d.online.basic !== 'object') d.online.basic = {};
+  if (!d.online.modules || typeof d.online.modules !== 'object') d.online.modules = {};
+  return d.online;
+}
+
+function onlineModule(key) {
+  return ((onlineSchema && onlineSchema.modules) || []).find((m) => m.key === key) || null;
+}
+
+function onlineLongField(field) {
+  return field.key === 'self_evaluation'
+    || /描述|内容|职责|成果|评价|备注|情况/.test(field.chinese || '');
+}
+
+function onlineFieldHTML(module, entry, index, field) {
+  const value = entry && entry[field.key] != null ? String(entry[field.key]) : '';
+  const attrs = `data-online-module="${esc(module.key)}" data-online-entry="${index}" data-online-field="${esc(field.key)}"`;
+  const control = onlineLongField(field)
+    ? `<textarea class="online-control" rows="2" ${attrs} placeholder="选填">${esc(value)}</textarea>`
+    : `<input class="online-control" type="text" ${attrs} value="${esc(value)}" placeholder="选填" autocomplete="off">`;
+  return `<label class="online-field${onlineLongField(field) ? ' span2' : ''}">
+    <span>${esc(field.chinese || field.key)}</span>${control}
+  </label>`;
+}
+
+function onlineNavHTML() {
+  const o = onlineData();
+  if (!onlineSchema) return '';
+  const nav = [{ key: 'basic', chinese: '基本信息' }, ...(onlineSchema.modules || [])];
+  return nav.map((item) => {
+    let count = 0;
+    if (item.key === 'basic') {
+      count = Object.values(o.basic || {}).filter((v) => String(v || '').trim()).length;
+    } else {
+      const entries = o.modules[item.key];
+      count = Array.isArray(entries) ? entries.length : 0;
+    }
+    return `<button class="online-nav-item${item.key === onlineActive ? ' active' : ''}" data-online-nav="${esc(item.key)}">
+      <span>${esc(item.chinese || item.key)}</span>${count ? `<em>${count}</em>` : ''}
+    </button>`;
+  }).join('');
+}
+
+function renderOnlineBasic() {
+  const o = onlineData();
+  const fields = (onlineSchema && onlineSchema.basic) || [];
+  $('#onlineTitle').textContent = '基本信息';
+  $('#onlineFields').innerHTML = `
+    <div class="online-note">按塔塔网申字段填写。留空时不会覆盖简历里原有的同名信息；填了就会优先用于塔塔预览和同步。</div>
+    <div class="online-grid">
+      ${fields.map((f) => `<label class="online-field${onlineLongField(f) ? ' span2' : ''}">
+        <span>${esc(f.chinese || f.key)}</span>
+        <input class="online-control" type="text" data-online-basic="${esc(f.key)}"
+          value="${esc(o.basic[f.key] != null ? o.basic[f.key] : '')}" placeholder="选填" autocomplete="off">
+      </label>`).join('')}
+    </div>`;
+}
+
+function renderOnlineModule() {
+  const module = onlineModule(onlineActive);
+  if (!module) {
+    onlineActive = 'basic';
+    renderOnlineBasic();
+    return;
+  }
+  const o = onlineData();
+  const entries = Array.isArray(o.modules[module.key]) ? o.modules[module.key] : [];
+  $('#onlineTitle').textContent = module.chinese || module.key;
+  const entryHTML = entries.map((entry, i) => `
+    <div class="online-entry" data-online-entry-box="${i}">
+      <div class="online-entry-head">
+        <span>第 ${i + 1} 条</span>
+        <button class="icon-btn danger" type="button" data-online-del="${i}" title="删除这一条">×</button>
+      </div>
+      <div class="online-grid">
+        ${(module.fields || []).map((f) => onlineFieldHTML(module, entry, i, f)).join('')}
+      </div>
+    </div>`).join('');
+  $('#onlineFields').innerHTML = `
+    <div class="online-note">${esc(module.chinese || module.key)}的塔塔字段。可以留空，也可以加多条；这里的内容不会出现在简历章节里。</div>
+    ${entries.length ? entryHTML : '<div class="online-empty">还没有条目。<button class="btn tiny" type="button" data-online-add>＋ 添加第一条</button></div>'}
+    ${entries.length ? '<div class="online-add-row"><button class="btn tiny" type="button" data-online-add>＋ 加一条</button></div>' : ''}`;
+}
+
+function renderOnline() {
+  if (!state.rid || !onlineSchema) return;
+  if (onlineActive !== 'basic' && !onlineModule(onlineActive)) onlineActive = 'basic';
+  $('#onlineNav').innerHTML = onlineNavHTML();
+  if (onlineActive === 'basic') renderOnlineBasic();
+  else renderOnlineModule();
+}
+
+async function openOnline() {
+  if (!state.rid || !state.resume) return;
+  onlineData();
+  $('#modalOnline').hidden = false;
+  $('#onlineNav').innerHTML = '';
+  $('#onlineFields').innerHTML = '<div class="hint">正在读取塔塔模板…</div>';
+  $('#onlineTitle').textContent = '基本信息';
+  $('#onlineStatus').textContent = '独立保存，不进入简历预览和 DOCX';
+  if (!onlineSchema) {
+    try {
+      const schema = await api('/api/tata/schema');
+      if (!schema || !Array.isArray(schema.basic) || !Array.isArray(schema.modules)) {
+        throw new Error('塔塔模板字段不完整');
+      }
+      onlineSchema = schema;
+    } catch (e) {
+      $('#onlineFields').innerHTML = `<div class="online-error">读取塔塔模板失败：${esc(e.message)}</div>`;
+      return;
+    }
+  }
+  renderOnline();
+}
+
+function onOnlineInput(e) {
+  const el = e.target.closest('[data-online-basic], [data-online-module]');
+  if (!el || !state.resume) return;
+  const o = onlineData();
+  if (el.dataset.onlineBasic) {
+    o.basic[el.dataset.onlineBasic] = el.value;
+  } else {
+    const key = el.dataset.onlineModule;
+    const index = Number(el.dataset.onlineEntry);
+    const field = el.dataset.onlineField;
+    if (!Array.isArray(o.modules[key])) o.modules[key] = [];
+    if (!o.modules[key][index]) o.modules[key][index] = {};
+    o.modules[key][index][field] = el.value;
+  }
+  scheduleSave();
+}
+
+function addOnlineEntry() {
+  if (onlineActive === 'basic') return;
+  const module = onlineModule(onlineActive);
+  if (!module) return;
+  const o = onlineData();
+  if (!Array.isArray(o.modules[module.key])) o.modules[module.key] = [];
+  o.modules[module.key].push({});
+  renderOnline();
+  scheduleSave();
+}
+
+function onOnlineClick(e) {
+  const add = e.target.closest('[data-online-add]');
+  if (add) {
+    addOnlineEntry();
+    return;
+  }
+  const del = e.target.closest('[data-online-del]');
+  if (!del) return;
+  const index = Number(del.dataset.onlineDel);
+  const module = onlineModule(onlineActive);
+  if (!module) return;
+  if (!confirm('删除这一条网申记录？')) return;
+  const o = onlineData();
+  if (Array.isArray(o.modules[module.key])) o.modules[module.key].splice(index, 1);
+  renderOnline();
+  scheduleSave();
+}
+
+async function prefillOnline() {
+  if (!state.rid) return;
+  const btn = $('#onlinePrefill');
+  btn.disabled = true;
+  btn.textContent = '带入中…';
+  try {
+    const values = await api(`/api/tata/form?resume_id=${encodeURIComponent(state.rid)}`);
+    const o = onlineData();
+    let count = 0;
+    Object.entries(values.basic || {}).forEach(([key, value]) => {
+      if (!String(o.basic[key] || '').trim() && String(value || '').trim()) {
+        o.basic[key] = String(value);
+        count += 1;
+      }
+    });
+    Object.entries(values.modules || {}).forEach(([key, items]) => {
+      if (!Array.isArray(items) || !items.length) return;
+      const existing = Array.isArray(o.modules[key]) ? o.modules[key] : [];
+      const hasValue = existing.some((entry) => Object.values(entry || {}).some((v) => String(v || '').trim()));
+      if (hasValue) return;
+      o.modules[key] = items.map((entry) => ({ ...(entry || {}) }));
+      count += items.length;
+    });
+    renderOnline();
+    if (count) {
+      scheduleSave();
+      toast(`已从简历带入 ${count} 处，留空的字段仍可手动补`);
+    } else {
+      toast('没有新的可带入内容');
+    }
+  } catch (e) {
+    toast('带入失败：' + e.message, true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '从当前简历带入';
+  }
+}
+
+async function syncOnlineTata() {
+  if (!state.rid) return;
+  try {
+    await saveNow();
+    $('#modalOnline').hidden = true;
+    await openTata();
+  } catch (e) {
+    toast('同步准备失败：' + e.message, true);
+  }
+}
+
+function previewHTML() {
+  const d = state.resume && state.resume.data;
+  if (!d) return '';
+  const b = d.basics || {};
+  const design = d.design || 'wangsh';
+  const photo = photoSrc(b);
+  const rows = design === 'wangsh' ? wangshRows(b) : null;
+  const lines = headerLines(b, design);
+  let secNo = 0;
+  const secTitle = (title) => {
+    if (design === 'wangsh') {
+      return `<div class="p-sec-t bar"><span class="p-ico">${SEC_ICONS[secIcon(title)]}</span><span>${esc(title)}</span></div>`;
+    }
+    if (design === 'modern') {
+      secNo += 1;
+      return `<div class="p-sec-t"><i class="p-idx">${String(secNo).padStart(2, '0')}</i>${esc(title)}</div>`;
+    }
+    return `<div class="p-sec-t">${esc(title)}</div>`;
+  };
+  const secs = (d.sections || []).filter((s) => !s.hidden).map((s) => {
+    if (s.type === 'text') {
+      if (!(s.text || '').trim()) return '';
+      return `<div class="p-sec">${secTitle(s.title)}
+        ${(s.text || '').split('\n').filter(Boolean).map((l) => `<div class="p-text">${esc(l)}</div>`).join('')}</div>`;
+    }
+    const entries = (s.entries || []).filter((x) => (x.header || '').trim() || (x.meta || '').trim()
+      || (x.bullets || []).some((y) => y && y.trim())).map((x) => `
+      <div class="p-entry">
+        <div class="p-entry-h"><span>${esc(x.header)}</span><span class="m">${esc(x.meta)}</span></div>
+        ${x.bullets.filter(Boolean).map((y) => `<div class="p-bullet">${esc(y)}</div>`).join('')}
+      </div>`).join('');
+    return entries ? `<div class="p-sec">${secTitle(s.title)}${entries}</div>` : '';
+  }).join('');
+
+  return `<div class="preview-wrap"><div class="a4 tpl-${design}">
+    <div class="p-head${photo ? ' has-photo' : ''}">
+      <div class="p-id">
+        <div class="p-name">${esc(b.name || '姓名')}</div>
+        ${rows ? rows.map((r) => `<div class="p-meta-row">${r.map(([k, v], i) => `${i ? '<i class="mdot">·</i>' : ''}<span class="mi"><em>${esc(k)}</em><b>${esc(v)}</b></span>`).join('')}</div>`).join('')
+    : lines.map((l) => `<div class="p-meta">${esc(l)}</div>`).join('')}
+      </div>
+      ${photo ? `<img class="p-photo" src="${photo}" alt="">` : ''}
+    </div>
+    ${secs}
+  </div></div>`;
+}
+
+function preview() {
+  const d = state.resume.data;
+  const design = d.design || 'wangsh';
+  $('#previewBody').innerHTML = previewHTML();
+  $('#previewMode').textContent = `A4 · ${DESIGNS.find((x) => x.key === design)?.label || '网申版'}`;
+  $('#modalPreview').hidden = false;
+  const a4 = $('#previewBody .a4');
+  const boxW = Math.min(860, window.innerWidth * 0.92) - 60;
+  const scale = Math.min(1, Math.max(0.42, boxW / 794));
+  if (scale < 1) a4.style.zoom = scale;
+}
+
+/* ---------------- 排版总览 ---------------- */
+
+function sectionSummary(sec) {
+  if (sec.type === 'text') {
+    const first = (sec.text || '').split('\n').map((x) => x.trim()).filter(Boolean)[0];
+    if (first) return first.slice(0, 54) + (first.length > 54 ? '…' : '');
+    return '空白文本';
+  }
+  const entries = (sec.entries || []).filter((x) => (x.header || '').trim() || (x.meta || '').trim()
+    || (x.bullets || []).some((y) => y && y.trim()));
+  if (!entries.length) return '空白条目';
+  const first = entries[0];
+  return [first.header, first.meta].filter(Boolean).join(' · ').slice(0, 62)
+    + (entries.length > 1 ? ` 等 ${entries.length} 条` : '');
+}
+
+function sectionCount(sec) {
+  if (sec.type === 'text') {
+    return (sec.text || '').split('\n').filter((x) => x.trim()).length + ' 行';
+  }
+  return (sec.entries || []).length + ' 条';
+}
+
+function layoutItemHTML(sec, i, total) {
+  return `
+    <li class="layout-item${sec.hidden ? ' is-hidden' : ''}" draggable="true" data-lsid="${sec.id}">
+      <span class="layout-grip" aria-hidden="true">⠿</span>
+      <span class="layout-num">${String(i + 1).padStart(2, '0')}</span>
+      <span class="layout-ico">${SEC_ICONS[secIcon(sec.title)]}</span>
+      <div class="layout-copy">
+        <div class="layout-title">${esc(sec.title)}<span class="layout-count">${sectionCount(sec)}</span></div>
+        <div class="layout-sub">${esc(sectionSummary(sec))}</div>
+      </div>
+      <div class="layout-tools">
+        <button class="layout-include${sec.hidden ? ' off' : ''}" data-layout-act="toggle" data-lsid="${sec.id}" title="${sec.hidden ? '重新纳入简历' : '从预览/导出中排除'}">${sec.hidden ? '排除' : '纳入'}</button>
+        <button class="icon-btn" data-layout-act="up" data-lsid="${sec.id}" title="上移" ${i === 0 ? 'disabled' : ''}>↑</button>
+        <button class="icon-btn" data-layout-act="down" data-lsid="${sec.id}" title="下移" ${i === total - 1 ? 'disabled' : ''}>↓</button>
+        <button class="layout-jump" data-layout-act="jump" data-lsid="${sec.id}">定位</button>
+        <button class="icon-btn danger layout-del" data-layout-act="del" data-lsid="${sec.id}" title="删除章节">×</button>
+      </div>
+    </li>`;
+}
+
+function fitLayoutPreview() {
+  const stage = $('#layoutPreview');
+  if (!stage) return;
+  const a4 = stage.querySelector('.a4');
+  if (!a4) return;
+  const width = Math.max(220, stage.clientWidth - 18);
+  const scale = Math.min(1, Math.max(0.36, width / 794));
+  a4.style.zoom = scale;
+}
+
+function renderLayout() {
+  if (!state.resume) return;
+  const d = state.resume.data;
+  const secs = d.sections || [];
+  const list = $('#layoutList');
+  const keepTop = list ? list.scrollTop : 0;
+  const basic = `
+    <li class="layout-item layout-basic">
+      <span class="layout-grip fixed" aria-hidden="true">▣</span>
+      <span class="layout-num">00</span>
+      <span class="layout-ico">${SEC_ICONS.user}</span>
+      <div class="layout-copy">
+        <div class="layout-title">基本信息<span class="layout-count">固定</span></div>
+        <div class="layout-sub">姓名、联系方式、照片与求职意向，始终在简历最前面</div>
+      </div>
+      <div class="layout-tools"><button class="layout-jump" data-layout-act="jump-basics">定位</button></div>
+    </li>`;
+  $('#layoutList').innerHTML = basic + (secs.length
+    ? secs.map((s, i) => layoutItemHTML(s, i, secs.length)).join('')
+    : '<li class="layout-empty">还没有章节。先在「网申模块」里添加，或点左侧空白新建。</li>');
+  const visible = secs.filter((s) => !s.hidden).length;
+  $('#layoutCount').textContent = visible === secs.length ? `${secs.length} 个章节` : `${visible}/${secs.length} 纳入`;
+  $('#layoutDesign').textContent = DESIGNS.find((x) => x.key === (d.design || 'wangsh'))?.label || '网申版';
+  $('#layoutTemplates').innerHTML = DESIGNS.map((tpl) => `
+    <button class="layout-tpl${(d.design || 'wangsh') === tpl.key ? ' active' : ''}" data-layout-tpl="${tpl.key}" title="${esc(tpl.desc)}">${esc(tpl.label)}</button>`).join('');
+  const available = MODULES.filter((m) => !secs.some((s) => s.title === m.title));
+  const addSelect = $('#layoutAddSelect');
+  const oldAdd = addSelect.value;
+  addSelect.innerHTML = available.length
+    ? available.map((m) => `<option value="${esc(m.title)}">${esc(m.title)}</option>`).join('')
+    : '<option value="">没有可添加的模块</option>';
+  if (available.some((m) => m.title === oldAdd)) addSelect.value = oldAdd;
+  $('#layoutAddBtn').disabled = !available.length;
+  $('#layoutPreview').innerHTML = previewHTML();
+  if (list) list.scrollTop = keepTop;
+  requestAnimationFrame(fitLayoutPreview);
+}
+
+function openLayout() {
+  if (!state.rid) return;
+  $('#modalLayout').hidden = false;
+  renderLayout();
+}
+
+function moveLayoutSection(sid, dir) {
+  const secs = state.resume.data.sections;
+  const i = secs.findIndex((s) => s.id === sid);
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= secs.length) return;
+  [secs[i], secs[j]] = [secs[j], secs[i]];
+  render();
+  renderLayout();
+  scheduleSave();
+}
+
+function toggleLayoutSection(sid) {
+  const sec = state.resume.data.sections.find((s) => s.id === sid);
+  if (!sec) return;
+  sec.hidden = !sec.hidden;
+  render();
+  renderLayout();
+  scheduleSave();
+}
+
+function deleteLayoutSection(sid) {
+  const sec = state.resume.data.sections.find((s) => s.id === sid);
+  if (!sec) return;
+  if (!confirm(`删除章节「${sec.title}」及其内容？`)) return;
+  state.resume.data.sections = state.resume.data.sections.filter((s) => s.id !== sid);
+  if (state.sel && state.sel.sid === sid) state.sel = null;
+  render();
+  renderLayout();
+  scheduleSave();
+  toast(`已删除「${sec.title}」`);
+}
+
+function addLayoutModule(title) {
+  if (!title || !state.resume) return;
+  const d = state.resume.data;
+  if (d.sections.some((s) => s.title === title)) {
+    toast('这个模块已经有了');
+    return;
+  }
+  const m = MODULES.find((x) => x.title === title);
+  if (!m) return;
+  const id = 'm' + Math.random().toString(16).slice(2, 10);
+  const sec = m.type === 'text'
+    ? { id, title, type: 'text', text: '', hidden: false }
+    : { id, title, type: 'entries', hidden: false, entries: [{ header: '', meta: '', bullets: [''] }] };
+  d.sections.push(sec);
+  render();
+  renderLayout();
+  scheduleSave();
+  toast(`已添加「${title}」，可在左侧继续编辑`);
+}
+
+function setLayoutDesign(key) {
+  if (!state.resume || !DESIGNS.some((x) => x.key === key)) return;
+  state.resume.data.design = key;
+  renderLayout();
+  scheduleSave();
+}
+
+function dropLayoutSection(targetId, before, fromId) {
+  const secs = state.resume.data.sections;
+  const from = secs.findIndex((s) => s.id === fromId);
+  let to = targetId ? secs.findIndex((s) => s.id === targetId) : secs.length;
+  if (from < 0 || to < 0) return;
+  if (!targetId) before = false;
+  let insert = to + (before ? 0 : 1);
+  if (from < insert) insert -= 1;
+  if (insert < 0 || insert > secs.length || from === insert) return;
+  const [moved] = secs.splice(from, 1);
+  secs.splice(insert, 0, moved);
+  render();
+  renderLayout();
+  scheduleSave();
+}
+
+let layoutDragId = '';
+let layoutDropBefore = true;
+
+function bindLayoutEvents() {
+  $('#btnLayout').addEventListener('click', openLayout);
+  $('#layoutDone').addEventListener('click', () => { $('#modalLayout').hidden = true; });
+  $('#layoutList').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-layout-act]');
+    if (!btn) return;
+    const act = btn.dataset.layoutAct;
+    if (act === 'up' || act === 'down') moveLayoutSection(btn.dataset.lsid, act === 'up' ? -1 : 1);
+    if (act === 'toggle') toggleLayoutSection(btn.dataset.lsid);
+    if (act === 'del') deleteLayoutSection(btn.dataset.lsid);
+    if (act === 'jump' || act === 'jump-basics') {
+      $('#modalLayout').hidden = true;
+      const card = document.getElementById(act === 'jump-basics' ? 'card-basics' : `card-${btn.dataset.lsid}`);
+      if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  });
+  $('#layoutTemplates').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-layout-tpl]');
+    if (btn) setLayoutDesign(btn.dataset.layoutTpl);
+  });
+  $('#layoutAddBtn').addEventListener('click', () => addLayoutModule($('#layoutAddSelect').value));
+  const list = $('#layoutList');
+  list.addEventListener('dragstart', (e) => {
+    const item = e.target.closest('[data-lsid]');
+    if (!item) return;
+    layoutDragId = item.dataset.lsid;
+    item.classList.add('dragging');
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', layoutDragId);
+  });
+  list.addEventListener('dragend', () => {
+    layoutDragId = '';
+    list.querySelectorAll('.layout-item').forEach((x) => x.classList.remove('dragging', 'drop-before', 'drop-after'));
+  });
+  list.addEventListener('dragover', (e) => {
+    const item = e.target.closest('[data-lsid]');
+    if (!item) return;
+    e.preventDefault();
+    const rect = item.getBoundingClientRect();
+    const before = e.clientY < rect.top + rect.height / 2;
+    list.querySelectorAll('.layout-item').forEach((x) => x.classList.remove('drop-before', 'drop-after'));
+    item.classList.add(before ? 'drop-before' : 'drop-after');
+    layoutDropBefore = before;
+  });
+  list.addEventListener('dragleave', (e) => {
+    if (!list.contains(e.relatedTarget)) {
+      list.querySelectorAll('.layout-item').forEach((x) => x.classList.remove('drop-before', 'drop-after'));
+    }
+  });
+  list.addEventListener('drop', (e) => {
+    e.preventDefault();
+    const item = e.target.closest('[data-lsid]');
+    const targetId = item ? item.dataset.lsid : '';
+    const before = layoutDropBefore;
+    list.querySelectorAll('.layout-item').forEach((x) => x.classList.remove('drop-before', 'drop-after'));
+    if (layoutDragId) dropLayoutSection(targetId, before, layoutDragId);
+    layoutDragId = '';
+  });
+}
+
+function showRaw() {
+  $('#rawBody').innerHTML = `<div class="raw">${esc(state.resume.raw_text || '（这份简历没有原始文本）')}</div>`;
+  $('#modalRaw').hidden = false;
+}
+
+async function refreshLibBadge() {
+  try {
+    const res = await api('/api/resumes');
+    const badge = $('#libBadge');
+    badge.textContent = String(res.items.length);
+    badge.hidden = !res.items.length;
+  } catch (e) { /* 计数失败不影响主流程 */ }
+}
+
+async function showLibrary() {
+  try {
+    const res = await api('/api/resumes');
+    $('#libCount').textContent = res.items.length + ' 份';
+    $('#libCount').hidden = !res.items.length;
+    const badge = $('#libBadge');
+    badge.textContent = String(res.items.length);
+    badge.hidden = !res.items.length;
+    $('#libraryBody').innerHTML = res.items.length ? res.items.map((r) => `
+      <div class="lib-row" data-open="${r.id}">
+        <div>
+          <div class="n">${esc(r.name || '未命名简历')}${state.rid === r.id ? '<i class="cur">当前</i>' : ''}</div>
+          <div class="m">${esc(r.source || '空白')} · ${esc(r.updated_at)}</div>
+        </div>
+        <button class="icon-btn x danger" data-del="${r.id}" title="删除">×</button>
+      </div>`).join('') : '<div class="hint">还没有简历。上传一份或空白新建。</div>';
+    $('#modalLibrary').hidden = false;
+  } catch (e) { toast('读取失败：' + e.message, true); }
+}
+
+$('#libraryBody').addEventListener('click', async (e) => {
+  const del = e.target.closest('[data-del]');
+  if (del) {
+    e.stopPropagation();
+    if (!confirm('删除这份简历及其所有版本？')) return;
+    try {
+      await api(`/api/resumes/${del.dataset.del}`, { method: 'DELETE' });
+      if (state.rid === del.dataset.del) {
+        state.rid = null; state.resume = null; localStorage.removeItem('rw.lastResume');
+        render(); refreshVersions(); $('#modalLibrary').hidden = true; refreshLibBadge();
+      } else {
+        showLibrary();
+      }
+    } catch (err) { toast('删除失败：' + err.message, true); }
+    return;
+  }
+  const row = e.target.closest('[data-open]');
+  if (row) {
+    await openResume(row.dataset.open);
+    $('#modalLibrary').hidden = true;
+  }
+});
+
+/* ---------------- 找岗位 ---------------- */
+
+const jobState = { items: [], total: 0, limit: 40, school: '', q: '', kind: '', meta: null, timer: null };
+
+function jobScoreClass(score) {
+  return score >= 70 ? 's-hi' : score >= 50 ? 's-mid' : 's-low';
+}
+
+function jobKindLabel(kind) {
+  if (kind === '宣讲会-已结束') return '已结束宣讲会';
+  if (kind === '宣讲会') return '宣讲会（未开始）';
+  return '非校内';
+}
+
+function jobSchoolCount(s) {
+  if (jobState.kind === '宣讲会') return s.xuan_now || 0;
+  if (jobState.kind === '宣讲会-已结束') return s.xuan_past || 0;
+  if (jobState.kind === '非校内') return s.off || 0;
+  return s.jobs || 0;
+}
+
+async function openJobs() {
+  $('#modalJobs').hidden = false;
+  await refreshApplications();
+  await refreshJobsMeta();
+  await loadJobs(true);
+}
+
+async function refreshJobsMeta() {
+  try {
+    const meta = await api('/api/jobs/meta');
+    jobState.meta = meta;
+    const sel = $('#jobSchool');
+    const cur = sel.value;
+    const kinds = meta.kinds || {};
+    const list = (meta.schools || []).filter((s) => jobSchoolCount(s) > 0);
+    sel.innerHTML = ['<option value="">全部学校</option>'].concat(
+      list.map((s) => {
+        const n = jobSchoolCount(s);
+        return `<option value="${esc(s.school)}">${esc(s.school)}（${n}）</option>`;
+      }),
+    ).join('');
+    if (cur) sel.value = cur;
+    const pill = $('#jobsMeta');
+    const x = (kinds['宣讲会'] || {}).jobs || 0;
+    const xp = (kinds['宣讲会'] || {}).past || 0;
+    const o = (kinds['非校内'] || {}).jobs || 0;
+    pill.textContent = meta.total ? `宣讲会 ${x}（已结束 ${xp}） · 非校内 ${o}` : '岗位库为空';
+    pill.classList.toggle('on', !!meta.total);
+  } catch (e) { toast('读取岗位库失败：' + e.message, true); }
+}
+
+async function loadJobs(reset) {
+  if (reset) jobState.items = [];
+  const uiKind = jobState.kind;
+  const params = new URLSearchParams({
+    limit: String(jobState.limit), offset: String(jobState.items.length),
+    school: jobState.school, q: jobState.q,
+    kind: uiKind === '宣讲会-已结束' ? '宣讲会' : uiKind,
+  });
+  if (uiKind === '宣讲会') params.set('status', 'upcoming');
+  else if (uiKind === '宣讲会-已结束') params.set('status', 'past');
+  if (state.rid) params.set('resume_id', state.rid);
+  try {
+    const res = await api('/api/jobs?' + params.toString());
+    jobState.total = res.total;
+    jobState.items = jobState.items.concat(res.items);
+    renderJobs();
+  } catch (e) { toast('读取岗位失败：' + e.message, true); }
+}
+
+function jobCard(j) {
+  const m = j.match;
+  const blocked = m && m.verdict && m.verdict.key === 'blocked';
+  const isOff = j.kind === '非校内';
+  const isPast = !!j.past;
+  const companyHref = j.event_url || j.job_url || '';
+  const company = j.company
+    ? (companyHref
+      ? `<a class="job-company" href="${esc(companyHref)}" target="_blank" rel="noopener" title="${isOff ? '打开公告原文' : '打开宣讲会入口'}">${esc(j.company)}</a>`
+      : esc(j.company))
+    : '未标注企业';
+  const score = m
+    ? `<div class="job-score ${jobScoreClass(m.score)}">${blocked ? '—' : m.score}<small>${esc((m.verdict && m.verdict.label) || '')}</small></div>`
+    : '<div class="job-score"><small>未评分</small></div>';
+  const tags = [
+    `<span class="job-tag ${isOff ? 'kind-o' : isPast ? 'kind-p' : 'kind-x'}">${isOff ? '非校内' : isPast ? '已结束宣讲会' : '宣讲会'}</span>`,
+    j.degree ? `<span class="job-tag">${esc(j.degree)}</span>` : '',
+    j.salary ? `<span class="job-tag">${esc(j.salary)}</span>` : '',
+    j.city ? `<span class="job-tag">${esc(j.city)}</span>` : '',
+    j.headcount ? `<span class="job-tag">招 ${esc(j.headcount)} 人</span>` : '',
+    j.has_detail ? '<span class="job-tag hot">有职责原文</span>' : '<span class="job-tag">仅摘要</span>',
+  ].join('');
+  const gates = m && m.gates && m.gates.length
+    ? `<div class="job-gates">${m.gates.map((g) => `
+        <span class="g-${esc(g.status)}" title="${esc(g.note || '')}">
+          ${g.status === 'pass' ? '✓' : g.status === 'fail' ? '✕' : '?'} ${esc(g.name)}：${esc(g.requirement || '')}
+        </span>`).join('')}</div>`
+    : '';
+  const sub = (isOff
+    ? [j.school, j.date ? `发布 ${j.date}` : '', j.city]
+    : [j.school, [j.date, j.time].filter(Boolean).join(' '), j.loc]
+  ).filter(Boolean).map(esc).join(' · ');
+  const rec = applicationOf(j.id);
+  const recStatus = rec ? (rec.status || '已投递') : '';
+  const isIntent = recStatus === '意向';
+  const addBtn = rec
+    ? `<button class="btn sm app-add" disabled title="已在投递库：${esc(recStatus)}">${isIntent ? '★ 意向' : '✓ 已保存'}</button>`
+    : `<button class="btn sm app-add" data-app-job="${j.id}" title="保存到投递库">＋ 投递库</button>
+       <button class="btn sm app-intent" data-intent-job="${j.id}" title="还没投，先收藏成意向">☆ 意向</button>`;
+  return `
+  <div class="job-card">
+    <div class="job-head">
+      <div class="job-title">${esc(j.title)}</div>
+      ${score}
+    </div>
+    <div class="job-sub">${company} · ${sub}</div>
+    <div class="job-tags">${tags}</div>
+    ${j.majors ? `<div class="job-majors">需求专业：${esc(j.majors)}</div>` : ''}
+    ${gates}
+    <div class="job-actions">
+      <button class="btn primary sm" data-jd="${j.id}">用这份 JD 去分析</button>
+      ${addBtn}
+      ${isOff
+        ? (j.event_url ? `<a href="${esc(j.event_url)}" target="_blank" rel="noopener">公告原文</a>` : '')
+        : (j.event_url ? `<a href="${esc(j.event_url)}" target="_blank" rel="noopener">宣讲会详情</a>` : '')}
+      ${j.job_url && j.job_url !== j.event_url ? `<a href="${esc(j.job_url)}" target="_blank" rel="noopener">岗位原页</a>` : ''}
+    </div>
+  </div>`;
+}
+
+function renderJobs() {
+  const body = $('#jobsBody');
+  if (!jobState.items.length) {
+    body.innerHTML = '<div class="job-empty">没有符合条件的岗位。换个学校或关键词试试；「已结束宣讲会」只显示开场时间已过的场次。整个岗位池为空时，点右上「同步岗位数据」从爬虫的 jobs.json 导入。</div>';
+    $('#jobMore').hidden = true;
+    $('#jobsSummary').textContent = `${jobState.school || '全部学校'} · 0 个岗位`
+      + (jobState.q ? ` · 关键词「${jobState.q}」` : '');
+    return;
+  }
+  const head = `${jobState.kind ? jobKindLabel(jobState.kind) : '全部来源'} · ${jobState.school || '全部学校'} · 显示 ${jobState.items.length}/${jobState.total} 个岗位`
+    + (state.rid ? ' · 已按当前简历排序' : ' · 打开一份简历后才有匹配分');
+  $('#jobsSummary').textContent = head;
+  body.innerHTML = jobState.items.map(jobCard).join('');
+  $('#jobMore').hidden = jobState.items.length >= jobState.total;
+}
+
+async function useJobJd(id) {
+  try {
+    const res = await api('/api/jobs/jd', { method: 'POST', body: { id: +id } });
+    $('#modalJobs').hidden = true;
+    $('#jdInput').value = res.jd;
+    if (state.rid) localStorage.setItem(`rw.jd.${state.rid}`, res.jd);
+    state.currentJob = res;
+    renderJdSource();
+    toast(`已填入「${res.title}」的 JD`);
+    $('#jdInput').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (state.rid) await analyze();
+  } catch (e) { toast('读取岗位 JD 失败：' + e.message, true); }
+}
+
+$('#btnJobs').addEventListener('click', openJobs);
+
+$('#jobSchool').addEventListener('change', (e) => {
+  jobState.school = e.target.value;
+  loadJobs(true);
+});
+
+$('#jobKind').addEventListener('change', (e) => {
+  jobState.kind = e.target.value;
+  jobState.school = '';
+  $('#jobSchool').value = '';
+  refreshJobsMeta();
+  loadJobs(true);
+});
+
+$('#jobRandom').addEventListener('click', () => {
+  const list = ((jobState.meta && jobState.meta.schools) || []).filter((s) => jobSchoolCount(s) > 0);
+  if (!list.length) { toast('岗位库是空的，先同步', true); return; }
+  const pick = list[Math.floor(Math.random() * list.length)].school;
+  $('#jobSchool').value = pick;
+  jobState.school = pick;
+  loadJobs(true);
+});
+
+$('#jobSearch').addEventListener('input', (e) => {
+  clearTimeout(jobState.timer);
+  const value = e.target.value.trim();
+  jobState.timer = setTimeout(() => {
+    jobState.q = value;
+    loadJobs(true);
+  }, 320);
+});
+
+$('#jobMore').addEventListener('click', () => loadJobs(false));
+
+$('#jobSync').addEventListener('click', async () => {
+  const btn = $('#jobSync');
+  btn.disabled = true;
+  btn.textContent = '同步中…';
+  try {
+    const r = await api('/api/jobs/sync', { method: 'POST' });
+    const kinds = r.kinds || {};
+    const x = kinds['宣讲会'] || {};
+    const o = kinds['非校内'] || {};
+    toast(`已导入：宣讲会 ${x.jobs || 0} 个岗位（${x.events || 0} 场，其中已结束 ${x.past || 0}）`
+      + `、非校内 ${o.jobs || 0} 个岗位`);
+    await refreshJobsMeta();
+    await loadJobs(true);
+  } catch (e) {
+    toast('同步失败：' + e.message, true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '同步岗位数据';
+  }
+});
+
+$('#jobsBody').addEventListener('click', (e) => {
+  const add = e.target.closest('[data-app-job]');
+  if (add) { recordApplication(add.dataset.appJob, add, '已投递'); return; }
+  const intent = e.target.closest('[data-intent-job]');
+  if (intent) { recordApplication(intent.dataset.intentJob, intent, '意向'); return; }
+  const btn = e.target.closest('[data-jd]');
+  if (btn) useJobJd(btn.dataset.jd);
+});
+
+$('#btnAddApplication').addEventListener('click', openJobs);
+$('#btnApplications').addEventListener('click', openApplications);
+
+$('#btnSaveApplication').addEventListener('click', () => {
+  if (state.currentJob) recordApplication(state.currentJob.id, $('#btnSaveApplication'));
+});
+
+function bindApplicationList(list) {
+  if (!list) return;
+  list.addEventListener('change', (e) => {
+    const sel = e.target.closest('[data-app-status]');
+    if (sel) updateApplicationStatus(sel.dataset.appStatus, sel.value);
+  });
+  list.addEventListener('click', (e) => {
+    const del = e.target.closest('[data-app-del]');
+    if (del) removeApplication(del.dataset.appDel);
+  });
+}
+
+bindApplicationList($('#applicationList'));
+bindApplicationList($('#appModalList'));
+
+$('#appKind').addEventListener('change', (e) => {
+  appState.kind = e.target.value;
+  renderApplications();
+});
+$('#appStatusFilter').addEventListener('change', (e) => {
+  appState.status = e.target.value;
+  renderApplications();
+});
+$('#btnExportApps').addEventListener('click', () => {
+  if (!appState.items.length) { toast('投递库是空的，先加一条再导出', true); return; }
+  toast('正在导出 Excel…');
+  window.location.href = '/api/applications/export';
+});
+
+window.addEventListener('message', (event) => {
+  if (event.source !== window) return;
+  const data = event.data;
+  if (!data || data.source !== TATA_SOURCE) return;
+  if (data.type === 'tata-link-ready') {
+    tataBridgeReady = true;
+    updateTataBridgeState();
+  }
+});
+
+bindEvents();
+boot();

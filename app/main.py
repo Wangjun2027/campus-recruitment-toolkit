@@ -1,0 +1,435 @@
+# -*- coding: utf-8 -*-
+"""简历工作台后端：上传解析、结构化编辑、版本快照、JD 对齐、导出 DOCX。"""
+from __future__ import annotations
+
+import sys
+import uuid
+from datetime import datetime
+from pathlib import Path
+from urllib.parse import quote
+
+from fastapi import Body, FastAPI, File, HTTPException, UploadFile, Response
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
+
+from . import analysis, db, export_docx, jobs, llm, parsing, report, tata
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+WEB_DIR = BASE_DIR / "web"
+
+MAX_PHOTO = 5 * 1024 * 1024
+
+if sys.stdout and hasattr(sys.stdout, "reconfigure"):
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:  # noqa: BLE001
+        pass
+
+app = FastAPI(title="简历工作台", version="1.0")
+db.init_db()
+jobs.init_db()
+try:
+    jobs.sync_if_stale()  # 爬虫重跑过就自动换池，不让用户记着手动同步
+except Exception as exc:  # 数据坏了也不能挡住启动
+    print(f"[jobs] 自动同步失败：{exc}")
+
+MAX_UPLOAD = 15 * 1024 * 1024
+
+
+@app.get("/api/health")
+def health() -> dict:
+    return {"ok": True, "llm": llm.info()}
+
+
+@app.get("/api/resumes")
+def list_resumes() -> dict:
+    return {"items": db.list_resumes()}
+
+
+@app.post("/api/resumes/new")
+def new_resume(payload: dict = Body(default={})) -> dict:
+    name = (payload.get("name") or "未命名简历").strip()
+    data = {
+        "basics": {"name": "", "headline": "", "phone": "", "email": "", "city": "", "links": []},
+        "design": "wangsh",
+        "sections": [
+            {"id": "edu00001", "title": "教育经历", "type": "entries", "entries": [
+                {"header": "", "meta": "", "bullets": []}]},
+            {"id": "exp00001", "title": "工作/实习经历", "type": "entries", "entries": [
+                {"header": "", "meta": "", "bullets": []}]},
+            {"id": "prj00001", "title": "项目经历", "type": "entries", "entries": [
+                {"header": "", "meta": "", "bullets": []}]},
+            {"id": "skl00001", "title": "技能证书", "type": "text", "text": ""},
+        ],
+    }
+    return db.create_resume(name, "", "空白创建", "", data)
+
+
+@app.post("/api/resumes/upload")
+async def upload_resume(file: UploadFile = File(...)) -> dict:
+    filename = file.filename or "resume.docx"
+    raw = await file.read()
+    if len(raw) > MAX_UPLOAD:
+        raise HTTPException(status_code=413, detail="文件超过 15MB，请压缩后再传")
+    if not filename.lower().endswith((".docx", ".pdf", ".txt", ".md")):
+        raise HTTPException(status_code=400, detail="只支持 .docx / .pdf / .txt")
+    try:
+        # OCR 是同步 CPU 任务（首次扫描件还要加载模型），放到线程池里，
+        # 避免一个扫描件上传把整个工作台的事件循环卡住。
+        text = await run_in_threadpool(parsing.extract_text, filename, raw)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail=f"解析失败：{type(exc).__name__} {exc}") from exc
+    if not text.strip():
+        raise HTTPException(status_code=400, detail="没读到文字。扫描件 PDF 的 OCR 也没识别出内容，请改传文字版或直接粘贴文本。")
+
+    data = parsing.parse_resume_text(text)
+    data.setdefault("design", "wangsh")
+    name = (data["basics"].get("name") or Path(filename).stem)[:40]
+    save_path = db.UPLOAD_DIR / f"{uuid.uuid4().hex[:8]}_{Path(filename).name}"
+    save_path.write_bytes(raw)
+    return db.create_resume(name, "", filename, text, data, file_path=str(save_path))
+
+
+@app.get("/api/resumes/{rid}")
+def get_resume(rid: str) -> dict:
+    item = db.get_resume(rid)
+    if not item:
+        raise HTTPException(status_code=404, detail="简历不存在")
+    return item
+
+
+@app.put("/api/resumes/{rid}")
+def update_resume(rid: str, payload: dict = Body(...)) -> dict:
+    if not db.get_resume(rid):
+        raise HTTPException(status_code=404, detail="简历不存在")
+    return db.update_resume(rid, name=payload.get("name"), target=payload.get("target"),
+                            data=payload.get("data"), raw_text=payload.get("raw_text"))
+
+
+@app.delete("/api/resumes/{rid}")
+def delete_resume(rid: str) -> dict:
+    db.delete_resume(rid)
+    return {"ok": True}
+
+
+def _image_kind(raw: bytes) -> str:
+    if raw[:3] == b"\xff\xd8\xff":
+        return "jpg"
+    if raw[:8] == b"\x89PNG\r\n\x1a\n":
+        return "png"
+    return ""
+
+
+@app.post("/api/resumes/{rid}/photo")
+async def upload_photo(rid: str, file: UploadFile = File(...)) -> dict:
+    item = db.get_resume(rid)
+    if not item:
+        raise HTTPException(status_code=404, detail="简历不存在")
+    raw = await file.read()
+    if len(raw) > MAX_PHOTO:
+        raise HTTPException(status_code=413, detail="照片超过 5MB，请压缩后再传")
+    kind = _image_kind(raw)
+    if not kind:
+        raise HTTPException(status_code=400, detail="只支持 JPG / PNG 的证件照")
+    for old in db.PHOTO_DIR.glob(f"{rid}.*"):
+        try:
+            old.unlink()
+        except OSError:
+            pass
+    path = db.PHOTO_DIR / f"{rid}.{kind}"
+    path.write_bytes(raw)
+    data = item["data"]
+    data.setdefault("basics", {})["photo"] = path.name
+    return db.update_resume(rid, data=data)
+
+
+@app.get("/api/resumes/{rid}/photo")
+def get_photo(rid: str) -> FileResponse:
+    for candidate in sorted(db.PHOTO_DIR.glob(f"{rid}.*")):
+        media = "image/jpeg" if candidate.suffix == ".jpg" else "image/png"
+        return FileResponse(path=candidate, media_type=media)
+    raise HTTPException(status_code=404, detail="没有照片")
+
+
+@app.delete("/api/resumes/{rid}/photo")
+def delete_photo(rid: str) -> dict:
+    item = db.get_resume(rid)
+    if not item:
+        raise HTTPException(status_code=404, detail="简历不存在")
+    for candidate in db.PHOTO_DIR.glob(f"{rid}.*"):
+        try:
+            candidate.unlink()
+        except OSError:
+            pass
+    data = item["data"]
+    data.setdefault("basics", {}).pop("photo", None)
+    return db.update_resume(rid, data=data)
+
+
+@app.get("/api/resumes/{rid}/versions")
+def versions(rid: str) -> dict:
+    return {"items": db.list_versions(rid)}
+
+
+@app.post("/api/resumes/{rid}/versions")
+def create_version(rid: str, payload: dict = Body(default={})) -> dict:
+    item = db.get_resume(rid)
+    if not item:
+        raise HTTPException(status_code=404, detail="简历不存在")
+    label = (payload.get("label") or "").strip()
+    if not label:
+        label = f"V{len(db.list_versions(rid)) + 1}"
+    return db.add_version(rid, label, item["data"])
+
+
+@app.post("/api/resumes/{rid}/restore/{vid}")
+def restore_version(rid: str, vid: str) -> dict:
+    version = db.get_version(rid, vid)
+    if not version:
+        raise HTTPException(status_code=404, detail="版本不存在")
+    return db.update_resume(rid, data=version["data"])
+
+
+@app.post("/api/analyze")
+async def analyze(payload: dict = Body(...)) -> dict:
+    rid = payload.get("resume_id", "")
+    jd = (payload.get("jd") or "").strip()
+    item = db.get_resume(rid)
+    if not item:
+        raise HTTPException(status_code=404, detail="简历不存在")
+    if not jd:
+        raise HTTPException(status_code=400, detail="请先粘贴岗位 JD")
+    return await analysis.analyze(item["data"], jd)
+
+
+@app.get("/api/jobs/meta")
+def jobs_meta() -> dict:
+    return jobs.stats()
+
+
+@app.post("/api/jobs/sync")
+def jobs_sync() -> dict:
+    result = jobs.sync()
+    if not result.get("ok"):
+        raise HTTPException(status_code=400, detail=result.get("reason", "导入失败"))
+    return result
+
+
+@app.get("/api/jobs")
+def jobs_list(school: str = "", q: str = "", limit: int = 120, offset: int = 0,
+              resume_id: str = "", kind: str = "", status: str = "") -> dict:
+    data = None
+    if resume_id:
+        item = db.get_resume(resume_id)
+        if not item:
+            raise HTTPException(status_code=404, detail="简历不存在")
+        data = item["data"]
+    limit = max(1, min(limit, 500))
+    return jobs.query(school=school, keyword=q, limit=limit, offset=offset, data=data,
+                      kind=kind, status=status)
+
+
+@app.post("/api/jobs/jd")
+def jobs_jd(payload: dict = Body(...)) -> dict:
+    jid = payload.get("id")
+    if jid is None:
+        raise HTTPException(status_code=400, detail="缺少岗位 id")
+    job = jobs.get(int(jid))
+    if not job:
+        raise HTTPException(status_code=404, detail="岗位不存在")
+    return {
+        "jd": jobs.jd_text(job),
+        "id": job["id"],
+        "title": job["title"],
+        "company": job["company"],
+        "kind": job.get("kind", ""),
+        "school": job.get("school", ""),
+        "date": job.get("date", ""),
+        "time": job.get("time", ""),
+        "loc": job.get("loc", ""),
+        "event_url": job.get("event_url", ""),
+        "job_url": job.get("job_url", ""),
+    }
+
+
+@app.get("/api/applications")
+def applications_list() -> dict:
+    return {"items": db.list_applications()}
+
+
+@app.post("/api/applications")
+def applications_add(payload: dict = Body(...)) -> dict:
+    jid = payload.get("job_id")
+    if jid is None:
+        raise HTTPException(status_code=400, detail="缺少岗位 id")
+    job = jobs.get(int(jid))
+    if not job:
+        raise HTTPException(status_code=404, detail="岗位不存在")
+    item = db.add_application(job, str(payload.get("resume_id") or ""), str(payload.get("status") or "已投递"))
+    return {"item": item}
+
+
+@app.get("/api/applications/export")
+def applications_export() -> StreamingResponse:
+    items = db.list_applications()
+    if not items:
+        raise HTTPException(status_code=400, detail="投递库还是空的，先加一条再导出")
+    raw = report.applications_workbook(items)
+    name = f"投递库-{datetime.now():%Y%m%d-%H%M}.xlsx"
+    return StreamingResponse(
+        raw,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f"attachment; filename=applications.xlsx; filename*=UTF-8''{quote(name)}"},
+    )
+
+
+@app.patch("/api/applications/{app_id}")
+def applications_update(app_id: int, payload: dict = Body(...)) -> dict:
+    item = db.update_application(
+        app_id,
+        status=payload.get("status"),
+        note=payload.get("note"),
+    )
+    if not item:
+        raise HTTPException(status_code=404, detail="投递记录不存在")
+    return {"item": item}
+
+
+@app.delete("/api/applications/{app_id}")
+def applications_delete(app_id: int) -> dict:
+    db.delete_application(app_id)
+    return {"ok": True}
+
+
+@app.post("/api/rewrite")
+async def rewrite(payload: dict = Body(...)) -> dict:
+    rid = payload.get("resume_id", "")
+    jd = (payload.get("jd") or "").strip()
+    item = db.get_resume(rid)
+    if not item:
+        raise HTTPException(status_code=404, detail="简历不存在")
+    return await analysis.rewrite(
+        item["data"], jd,
+        payload.get("section_id", ""),
+        int(payload.get("entry_index", 0)),
+        payload.get("bullet_index"),
+    )
+
+
+@app.post("/api/export")
+def export(payload: dict = Body(...)) -> FileResponse:
+    rid = payload.get("resume_id", "")
+    item = db.get_resume(rid)
+    if not item:
+        raise HTTPException(status_code=404, detail="简历不存在")
+    if not item["data"].get("sections"):
+        raise HTTPException(status_code=400, detail="简历还是空的，先上传或填内容")
+    photo_name = (item["data"].get("basics") or {}).get("photo") or ""
+    photo_path = db.PHOTO_DIR / photo_name if photo_name else None
+    if photo_path and not photo_path.exists():
+        photo_path = None
+    raw, filename = export_docx.build_docx(item["data"], photo_path)
+    out_path = db.EXPORT_DIR / f"{uuid.uuid4().hex[:8]}_{filename}"
+    out_path.write_bytes(raw)
+    return FileResponse(
+        path=out_path,
+        filename=filename,
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    )
+
+
+# ---------------------------------------------------------------- 塔塔网申同步
+
+@app.get("/api/tata/schema")
+def tata_schema(refresh: int = 0) -> dict:
+    return tata.schema_summary(tata.get_schema(force=bool(refresh)))
+
+
+@app.get("/api/tata/form")
+def tata_form(resume_id: str) -> dict:
+    item = db.get_resume(resume_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="简历不存在")
+    return tata.form_values(item["data"])
+
+
+@app.get("/api/tata/preview")
+def tata_preview(resume_id: str, target_name: str = "") -> dict:
+    item = db.get_resume(resume_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="简历不存在")
+    return tata.preview(item["data"], target_name)
+
+
+@app.post("/api/tata/sync")
+def tata_sync(payload: dict = Body(...)) -> dict:
+    rid = str(payload.get("resume_id") or "").strip()
+    item = db.get_resume(rid)
+    if not item:
+        raise HTTPException(status_code=404, detail="简历不存在")
+    target = str(payload.get("target_name") or "").strip()
+    built = tata.build_payload(item["data"], target)
+    written = built["payload"]
+    if not any(k != "resume_name" and v for k, v in written.items()):
+        raise HTTPException(status_code=400, detail="这份简历还没有可写入塔塔的内容")
+    active = db.find_active_tata_job(rid)
+    if active:
+        return {"job": db.get_tata_job(active["id"]), "summary": tata.summarize(built), "reused": True}
+    job = db.create_tata_job(rid, built["resume_name"], written)
+    return {
+        "job": db.get_tata_job(job["id"]),
+        "summary": tata.summarize(built),
+        "reused": False,
+    }
+
+
+@app.get("/api/tata/jobs")
+def tata_jobs(limit: int = 20) -> dict:
+    return {"jobs": db.list_tata_jobs(min(max(limit, 1), 100))}
+
+
+@app.get("/api/tata/jobs/next")
+def tata_job_next():
+    job = db.claim_tata_job()
+    if not job:
+        return Response(status_code=204)
+    return job
+
+
+@app.get("/api/tata/jobs/{job_id}")
+def tata_job_detail(job_id: str) -> dict:
+    job = db.get_tata_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="同步任务不存在")
+    return job
+
+
+@app.post("/api/tata/jobs/{job_id}/result")
+def tata_job_result(job_id: str, payload: dict = Body(...)) -> dict:
+    job = db.finish_tata_job(
+        job_id,
+        bool(payload.get("ok")),
+        str(payload.get("message") or ""),
+        str(payload.get("tata_resume_id") or ""),
+    )
+    if not job:
+        raise HTTPException(status_code=404, detail="同步任务不存在")
+    return job
+
+
+@app.post("/api/tata/jobs/{job_id}/retry")
+def tata_job_retry(job_id: str) -> dict:
+    job = db.retry_tata_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="同步任务不存在")
+    return job
+
+
+@app.exception_handler(HTTPException)
+async def http_error(_request, exc: HTTPException) -> JSONResponse:
+    return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+
+
+if WEB_DIR.exists():
+    app.mount("/", StaticFiles(directory=str(WEB_DIR), html=True), name="web")

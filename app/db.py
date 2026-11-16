@@ -1,0 +1,379 @@
+"""SQLite 存储层：简历、版本快照、投递库。依赖标准库 + 本地 textnorm。"""
+from __future__ import annotations
+
+import json
+import sqlite3
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+from .textnorm import clean_company
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+DATA_DIR = BASE_DIR / "data"
+UPLOAD_DIR = DATA_DIR / "uploads"
+EXPORT_DIR = DATA_DIR / "exports"
+PHOTO_DIR = DATA_DIR / "photos"
+DB_PATH = DATA_DIR / "workbench.db"
+
+for _d in (DATA_DIR, UPLOAD_DIR, EXPORT_DIR, PHOTO_DIR):
+    _d.mkdir(parents=True, exist_ok=True)
+
+
+def now() -> str:
+    return datetime.now(timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _conn() -> sqlite3.Connection:
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def init_db() -> None:
+    with _conn() as conn:
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS resumes(
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                target TEXT DEFAULT '',
+                source TEXT DEFAULT '',
+                raw_text TEXT DEFAULT '',
+                data_json TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )"""
+        )
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS versions(
+                id TEXT PRIMARY KEY,
+                resume_id TEXT NOT NULL,
+                label TEXT NOT NULL,
+                data_json TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )"""
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_versions_resume ON versions(resume_id)")
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS applications(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                job_id INTEGER UNIQUE,
+                kind TEXT DEFAULT '宣讲会',
+                resume_id TEXT DEFAULT '',
+                company TEXT DEFAULT '',
+                title TEXT DEFAULT '',
+                school TEXT DEFAULT '',
+                date TEXT DEFAULT '',
+                time TEXT DEFAULT '',
+                loc TEXT DEFAULT '',
+                event_url TEXT DEFAULT '',
+                job_url TEXT DEFAULT '',
+                status TEXT DEFAULT '已投递',
+                note TEXT DEFAULT '',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )"""
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_applications_status ON applications(status, created_at)")
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS tata_jobs(
+                id TEXT PRIMARY KEY,
+                resume_id TEXT NOT NULL,
+                target_name TEXT NOT NULL,
+                payload_json TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending',
+                message TEXT DEFAULT '',
+                tata_resume_id TEXT DEFAULT '',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )"""
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_tata_jobs_status ON tata_jobs(status, created_at)")
+        cols = {r["name"] for r in conn.execute("PRAGMA table_info(resumes)").fetchall()}
+        if "file_path" not in cols:
+            conn.execute("ALTER TABLE resumes ADD COLUMN file_path TEXT DEFAULT ''")
+        acols = {r["name"] for r in conn.execute("PRAGMA table_info(applications)").fetchall()}
+        if "kind" not in acols:
+            conn.execute("ALTER TABLE applications ADD COLUMN kind TEXT DEFAULT '宣讲会'")
+
+
+def row_to_resume(row: sqlite3.Row, with_raw: bool = True) -> dict:
+    item = {
+        "id": row["id"],
+        "name": row["name"],
+        "target": row["target"],
+        "source": row["source"],
+        "data": json.loads(row["data_json"]),
+        "created_at": row["created_at"],
+        "updated_at": row["updated_at"],
+    }
+    if with_raw:
+        item["raw_text"] = row["raw_text"]
+    return item
+
+
+def list_resumes() -> list[dict]:
+    with _conn() as conn:
+        rows = conn.execute(
+            "SELECT id,name,target,source,created_at,updated_at FROM resumes ORDER BY updated_at DESC"
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def get_resume(resume_id: str) -> dict | None:
+    with _conn() as conn:
+        row = conn.execute("SELECT * FROM resumes WHERE id=?", (resume_id,)).fetchone()
+    return row_to_resume(row) if row else None
+
+
+def create_resume(name: str, target: str, source: str, raw_text: str, data: dict, file_path: str = "") -> dict:
+    rid = uuid.uuid4().hex[:12]
+    ts = now()
+    with _conn() as conn:
+        conn.execute(
+            "INSERT INTO resumes(id,name,target,source,raw_text,data_json,created_at,updated_at,file_path) "
+            "VALUES(?,?,?,?,?,?,?,?,?)",
+            (rid, name, target, source, raw_text, json.dumps(data, ensure_ascii=False), ts, ts, file_path),
+        )
+    return get_resume(rid)
+
+
+def update_resume(resume_id: str, **fields) -> dict | None:
+    allowed = {"name", "target", "raw_text"}
+    sets, vals = [], []
+    for key in allowed:
+        if key in fields and fields[key] is not None:
+            sets.append(f"{key}=?")
+            vals.append(fields[key])
+    if "data" in fields and fields["data"] is not None:
+        sets.append("data_json=?")
+        vals.append(json.dumps(fields["data"], ensure_ascii=False))
+    if not sets:
+        return get_resume(resume_id)
+    sets.append("updated_at=?")
+    vals.append(now())
+    vals.append(resume_id)
+    with _conn() as conn:
+        conn.execute(f"UPDATE resumes SET {', '.join(sets)} WHERE id=?", vals)
+    return get_resume(resume_id)
+
+
+def delete_resume(resume_id: str) -> None:
+    with _conn() as conn:
+        row = conn.execute("SELECT file_path, data_json FROM resumes WHERE id=?", (resume_id,)).fetchone()
+        conn.execute("DELETE FROM resumes WHERE id=?", (resume_id,))
+        conn.execute("DELETE FROM versions WHERE resume_id=?", (resume_id,))
+    path = Path(row["file_path"]) if row and row["file_path"] else None
+    if path and path.exists():
+        try:
+            if path.resolve().is_relative_to(UPLOAD_DIR.resolve()):
+                path.unlink()
+        except OSError:
+            pass
+    photo = (json.loads(row["data_json"]).get("basics") or {}).get("photo") if row else ""
+    if photo:
+        for candidate in PHOTO_DIR.glob(f"{resume_id}.*"):
+            try:
+                candidate.unlink()
+            except OSError:
+                pass
+
+
+def add_version(resume_id: str, label: str, data: dict) -> dict:
+    vid = uuid.uuid4().hex[:10]
+    ts = now()
+    with _conn() as conn:
+        conn.execute(
+            "INSERT INTO versions(id,resume_id,label,data_json,created_at) VALUES(?,?,?,?,?)",
+            (vid, resume_id, label, json.dumps(data, ensure_ascii=False), ts),
+        )
+    return {"id": vid, "label": label, "created_at": ts}
+
+
+def list_versions(resume_id: str) -> list[dict]:
+    with _conn() as conn:
+        rows = conn.execute(
+            "SELECT id,label,created_at FROM versions WHERE resume_id=? ORDER BY created_at DESC",
+            (resume_id,),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def get_version(resume_id: str, version_id: str) -> dict | None:
+    with _conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM versions WHERE id=? AND resume_id=?", (version_id, resume_id)
+        ).fetchone()
+    if not row:
+        return None
+    return {"id": row["id"], "label": row["label"], "created_at": row["created_at"],
+            "data": json.loads(row["data_json"])}
+
+
+# ---------------------------------------------------------------- 塔塔同步任务
+
+def _job_row(row: sqlite3.Row, with_payload: bool = True) -> dict:
+    job = {
+        "id": row["id"],
+        "resume_id": row["resume_id"],
+        "target_name": row["target_name"],
+        "status": row["status"],
+        "message": row["message"],
+        "tata_resume_id": row["tata_resume_id"],
+        "created_at": row["created_at"],
+        "updated_at": row["updated_at"],
+    }
+    if with_payload:
+        job["payload"] = json.loads(row["payload_json"])
+    return job
+
+
+def create_tata_job(resume_id: str, target_name: str, payload: dict) -> dict:
+    jid = uuid.uuid4().hex[:12]
+    ts = now()
+    with _conn() as conn:
+        conn.execute(
+            "INSERT INTO tata_jobs(id,resume_id,target_name,payload_json,status,message,"
+            "tata_resume_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)",
+            (jid, resume_id, target_name, json.dumps(payload, ensure_ascii=False),
+             "pending", "", "", ts, ts),
+        )
+        row = conn.execute("SELECT * FROM tata_jobs WHERE id=?", (jid,)).fetchone()
+    return _job_row(row)
+
+
+def find_active_tata_job(resume_id: str) -> dict | None:
+    with _conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM tata_jobs WHERE resume_id=? AND status IN ('pending','claimed') "
+            "ORDER BY created_at DESC LIMIT 1", (resume_id,)
+        ).fetchone()
+    return _job_row(row) if row else None
+
+
+def claim_tata_job() -> dict | None:
+    ts = now()
+    with _conn() as conn:
+        # 桥接扩展关掉页面后任务会卡在 claimed，超过 10 分钟自动放回队列
+        conn.execute(
+            "UPDATE tata_jobs SET status='pending', updated_at=? WHERE status='claimed' "
+            "AND updated_at < datetime('now','localtime','-10 minutes')", (ts,)
+        )
+        row = conn.execute(
+            "SELECT * FROM tata_jobs WHERE status='pending' ORDER BY created_at LIMIT 1"
+        ).fetchone()
+        if not row:
+            return None
+        conn.execute(
+            "UPDATE tata_jobs SET status='claimed', updated_at=? WHERE id=? AND status='pending'",
+            (ts, row["id"]),
+        )
+        row = conn.execute("SELECT * FROM tata_jobs WHERE id=?", (row["id"],)).fetchone()
+    return _job_row(row)
+
+
+def finish_tata_job(job_id: str, ok: bool, message: str, tata_resume_id: str = "") -> dict | None:
+    ts = now()
+    status = "done" if ok else "error"
+    with _conn() as conn:
+        conn.execute(
+            "UPDATE tata_jobs SET status=?, message=?, tata_resume_id=?, updated_at=? WHERE id=?",
+            (status, message or "", tata_resume_id or "", ts, job_id),
+        )
+        row = conn.execute("SELECT * FROM tata_jobs WHERE id=?", (job_id,)).fetchone()
+    return _job_row(row, with_payload=False) if row else None
+
+
+def get_tata_job(job_id: str) -> dict | None:
+    with _conn() as conn:
+        row = conn.execute("SELECT * FROM tata_jobs WHERE id=?", (job_id,)).fetchone()
+    return _job_row(row, with_payload=False) if row else None
+
+
+def list_tata_jobs(limit: int = 20) -> list[dict]:
+    with _conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM tata_jobs ORDER BY created_at DESC LIMIT ?", (max(1, limit),)
+        ).fetchall()
+    return [_job_row(r, with_payload=False) for r in rows]
+
+
+def retry_tata_job(job_id: str) -> dict | None:
+    ts = now()
+    with _conn() as conn:
+        conn.execute(
+            "UPDATE tata_jobs SET status='pending', message='', updated_at=? WHERE id=?",
+            (ts, job_id),
+        )
+        row = conn.execute("SELECT * FROM tata_jobs WHERE id=?", (job_id,)).fetchone()
+    return _job_row(row, with_payload=False) if row else None
+
+
+# ---------------------------------------------------------------- 投递库
+
+def _application_row(row: sqlite3.Row | None) -> dict | None:
+    if not row:
+        return None
+    item = dict(row)
+    item["company"] = clean_company(item.get("company", ""), item.get("school", ""))
+    return item
+
+
+def list_applications() -> list[dict]:
+    with _conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM applications ORDER BY created_at DESC, id DESC"
+        ).fetchall()
+    return [_application_row(r) for r in rows]
+
+
+def get_application(app_id: int) -> dict | None:
+    with _conn() as conn:
+        row = conn.execute("SELECT * FROM applications WHERE id=?", (app_id,)).fetchone()
+    return _application_row(row)
+
+
+APPLICATION_STATUSES = ("意向", "已投递", "笔试", "一面", "二面", "终面", "Offer", "已结束")
+
+
+def add_application(job: dict, resume_id: str = "", status: str = "已投递") -> dict:
+    ts = now()
+    status = status if status in APPLICATION_STATUSES else "已投递"
+    with _conn() as conn:
+        conn.execute(
+            """INSERT OR IGNORE INTO applications(
+                job_id,kind,resume_id,company,title,school,date,time,loc,event_url,job_url,
+                status,note,created_at,updated_at
+            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                int(job["id"]), job.get("kind", "宣讲会"), resume_id, job.get("company", ""),
+                job.get("title", ""), job.get("school", ""), job.get("date", ""),
+                job.get("time", ""), job.get("loc", ""), job.get("event_url", ""),
+                job.get("job_url", ""), status, "", ts, ts,
+            ),
+        )
+        row = conn.execute("SELECT * FROM applications WHERE job_id=?", (int(job["id"]),)).fetchone()
+    return _application_row(row)
+
+
+def update_application(app_id: int, status: str | None = None, note: str | None = None) -> dict | None:
+    sets, vals = [], []
+    if status is not None:
+        sets.append("status=?")
+        vals.append(str(status).strip() or "已投递")
+    if note is not None:
+        sets.append("note=?")
+        vals.append(str(note).strip())
+    if not sets:
+        return get_application(app_id)
+    sets.append("updated_at=?")
+    vals.extend([now(), app_id])
+    with _conn() as conn:
+        conn.execute(f"UPDATE applications SET {', '.join(sets)} WHERE id=?", vals)
+        row = conn.execute("SELECT * FROM applications WHERE id=?", (app_id,)).fetchone()
+    return _application_row(row)
+
+
+def delete_application(app_id: int) -> None:
+    with _conn() as conn:
+        conn.execute("DELETE FROM applications WHERE id=?", (app_id,))

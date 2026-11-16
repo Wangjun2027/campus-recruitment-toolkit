@@ -1,0 +1,29 @@
+{
+  "manifest_version": 3,
+  "name": "简历工作台 · 塔塔桥接",
+  "version": "1.0.0",
+  "description": "把简历工作台的结构化数据写入塔塔网申云端简历库，供塔塔插件一键填充。",
+  "permissions": ["alarms", "tabs"],
+  "host_permissions": [
+    "http://127.0.0.1/*",
+    "https://www.tatawangshen.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://www.tatawangshen.com/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["http://127.0.0.1/*"],
+      "js": ["workbench.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_title": "桥接已启用：在简历工作台点「同步到塔塔」"
+  }
+}
