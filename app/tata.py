@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import json
 import re
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -24,6 +26,10 @@ BUNDLED_DIR = BASE_DIR / "integration"
 
 TATA_API = "https://www.tatawangshen.com/api"
 CACHE_DAYS = 7
+NET_TIMEOUT = 4          # 秒。schema 拉不到就用内置的，没必要让用户等半分钟
+MEMO_SECONDS = 60.0      # 进程内 schema 记忆时间，省掉每次请求读盘 + 解析两次 JSON
+RETRY_AFTER_FAIL = 300.0  # 网络失败后的冷却时间，期间直接用内置 schema
+_MEMO: dict = {"schema": None, "at": 0.0, "fail_at": -1e9}
 
 # 复杂数组模块：工作台章节标题 → 塔塔 key
 SECTION_RULES = [
@@ -123,9 +129,12 @@ def _bundled() -> dict:
 
 
 def _fetch_remote() -> dict:
-    timeout = 15
-    tpl = httpx.get(f"{TATA_API}/resume/template", timeout=timeout)
-    fmt = httpx.post(f"{TATA_API}/resume/formatter_v2", json={}, timeout=timeout)
+    """两个目录接口并发拉，冷启动省一次握手；失败最多等 NET_TIMEOUT 秒。"""
+    with httpx.Client(timeout=NET_TIMEOUT) as client:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            tpl_future = pool.submit(client.get, f"{TATA_API}/resume/template")
+            fmt_future = pool.submit(client.post, f"{TATA_API}/resume/formatter_v2", json={})
+            tpl, fmt = tpl_future.result(), fmt_future.result()
     tpl.raise_for_status()
     fmt.raise_for_status()
     template = tpl.json().get("data") or {}
@@ -165,21 +174,44 @@ def _cache_age_days() -> float | None:
         return None
 
 
+def _remember(schema: dict) -> dict:
+    _MEMO["schema"] = schema
+    _MEMO["at"] = time.monotonic()
+    return schema
+
+
 def get_schema(force: bool = False) -> dict:
-    """优先用 7 天内的缓存；过期就重新拉，失败退回仓库里内置的公开 schema。"""
+    """优先用 7 天内的缓存；过期就重新拉，失败退回仓库里内置的公开 schema。
+
+    结果在进程内记忆 MEMO_SECONDS 秒：一次「写入塔塔」会连着走 preview、form、
+    sync 三次 schema，不必每次都读盘解析。网络失败后 RETRY_AFTER_FAIL 秒内
+    直接给内置 schema，避免断网时每次点击都卡在超时上。
+    """
+    now = time.monotonic()
+    cached = _MEMO["schema"]
+    if not force and cached is not None and now - _MEMO["at"] < MEMO_SECONDS:
+        return cached
+    if not force and now - _MEMO["fail_at"] < RETRY_AFTER_FAIL:
+        return _remember(_bundled())
+
     age = _cache_age_days()
     if not force and age is not None and age < CACHE_DAYS:
         template = _read_json(SCHEMA_DIR / "template.json")
         formatter = _read_json(SCHEMA_DIR / "formatter.json")
         if template and formatter:
-            return {"template": template, "formatter": formatter,
-                    "source": "cache", "fetched_at": _read_json(SCHEMA_DIR / "meta.json").get("fetched_at", "")}
+            return _remember({
+                "template": template,
+                "formatter": formatter,
+                "source": "cache",
+                "fetched_at": _read_json(SCHEMA_DIR / "meta.json").get("fetched_at", ""),
+            })
     try:
         schema = _fetch_remote()
         _write_cache(schema)
-        return schema
+        return _remember(schema)
     except Exception:  # noqa: BLE001
-        return _bundled()
+        _MEMO["fail_at"] = time.monotonic()
+        return _remember(_bundled())
 
 
 def schema_summary(schema: dict | None = None) -> dict:

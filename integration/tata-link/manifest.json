@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "简历工作台 · 塔塔桥接",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "把简历工作台的结构化数据写入塔塔网申云端简历库，供塔塔插件一键填充。",
   "permissions": ["alarms", "tabs"],
   "host_permissions": [

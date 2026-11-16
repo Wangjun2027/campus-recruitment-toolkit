@@ -120,6 +120,7 @@ const state = {
   rewriting: false,
   tataJob: null,
   tataTimer: null,
+  tataKick: null,
   currentJob: null,
 };
 
@@ -1099,6 +1100,12 @@ function updateTataBridgeState() {
   el.classList.toggle('on', tataBridgeReady);
 }
 
+// 唤醒桥接扩展去领队列里的任务。扩展的兜底轮询受 MV3 限制最快 30 秒，
+// 任务在等的时候由工作台页面补唤醒，扩展接到就能立刻处理。
+function kickTataBridge() {
+  window.postMessage({ source: TATA_SOURCE, type: 'tata-sync-queued' }, '*');
+}
+
 function renderTataWarnings(warnings) {
   const box = $('#tataWarn');
   if (!warnings || !warnings.length) {
@@ -1179,7 +1186,7 @@ async function syncTata() {
     } else {
       setTataStatus('已排队。打开塔塔网申页面并保持登录，装好桥接扩展后会自动写入。');
     }
-    window.postMessage({ source: TATA_SOURCE, type: 'tata-sync-queued' }, '*');
+    kickTataBridge();
     pollTataJob(r.job.id);
   } catch (e) {
     setTataStatus(e.message, 'err');
@@ -1188,15 +1195,40 @@ async function syncTata() {
   }
 }
 
-function pollTataJob(jobId) {
+const TATA_POLL_FAST = 300;      // 任务还在队列/写入中：0.3 秒看一次结果
+const TATA_POLL_SLOW = 1500;     // 超过 FAST_WINDOW 还没结束，退到 1.5 秒，少打点本地请求
+const TATA_POLL_FAST_WINDOW = 10000;
+const TATA_POLL_GIVE_UP = 120000;
+const TATA_KICK_EVERY = 2500;    // 每 2.5 秒补一次唤醒，顶替 30 秒的 alarm 兜底
+const TATA_KICK_WINDOW = 60000;
+
+function stopTataTimers() {
   clearTimeout(state.tataTimer);
-  let attempts = 0;
+  clearInterval(state.tataKick);
+  state.tataTimer = null;
+  state.tataKick = null;
+}
+
+function pollTataJob(jobId) {
+  stopTataTimers();
+  const started = Date.now();
+
+  state.tataKick = setInterval(() => {
+    if (Date.now() - started > TATA_KICK_WINDOW) {
+      clearInterval(state.tataKick);
+      state.tataKick = null;
+      return;
+    }
+    kickTataBridge();
+  }, TATA_KICK_EVERY);
+
   const tick = async () => {
-    attempts += 1;
+    const elapsed = Date.now() - started;
     try {
       const job = await api(`/api/tata/jobs/${encodeURIComponent(jobId)}`);
       state.tataJob = job;
       if (job.status === 'done') {
+        stopTataTimers();
         setTataStatus(job.message || '已写入塔塔', 'ok');
         toast('塔塔同步完成');
         $('#tataSyncBtn').disabled = false;
@@ -1205,6 +1237,7 @@ function pollTataJob(jobId) {
         return;
       }
       if (job.status === 'error') {
+        stopTataTimers();
         setTataStatus(job.message || '写入失败', 'err');
         toast('塔塔同步失败：' + (job.message || '未知原因'), true);
         $('#tataSyncBtn').disabled = false;
@@ -1212,21 +1245,26 @@ function pollTataJob(jobId) {
         $('#tataRetryBtn').hidden = false;
         return;
       }
-      if (attempts >= 15) {
+      if (elapsed > TATA_POLL_GIVE_UP) {
+        stopTataTimers();
         setTataStatus('任务还在队列里。确认塔塔页面已打开并登录，桥接扩展会自动处理。');
         $('#tataSyncBtn').disabled = false;
         $('#tataSyncBtn').textContent = '继续等待';
         return;
       }
       setTataStatus(job.status === 'claimed' ? '塔塔页面正在写入…' : '排队中，等待塔塔页面…');
-      state.tataTimer = setTimeout(tick, 2000);
+      state.tataTimer = setTimeout(
+        tick,
+        elapsed < TATA_POLL_FAST_WINDOW ? TATA_POLL_FAST : TATA_POLL_SLOW,
+      );
     } catch (e) {
+      stopTataTimers();
       setTataStatus('查询同步任务失败：' + e.message, 'err');
       $('#tataSyncBtn').disabled = false;
       $('#tataSyncBtn').textContent = '写入塔塔';
     }
   };
-  state.tataTimer = setTimeout(tick, 1500);
+  state.tataTimer = setTimeout(tick, TATA_POLL_FAST);
 }
 
 async function retryTata() {
@@ -1235,7 +1273,7 @@ async function retryTata() {
   setTataStatus('重新排队…');
   try {
     await api(`/api/tata/jobs/${encodeURIComponent(state.tataJob.id)}/retry`, { method: 'POST' });
-    window.postMessage({ source: TATA_SOURCE, type: 'tata-sync-queued' }, '*');
+    kickTataBridge();
     pollTataJob(state.tataJob.id);
   } catch (e) {
     setTataStatus(e.message, 'err');

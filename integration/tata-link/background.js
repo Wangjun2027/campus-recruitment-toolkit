@@ -3,6 +3,7 @@ const TATA_URL = "https://www.tatawangshen.com/*";
 const POLL_ALARM = "tata-link-poll";
 
 let busy = false;
+let queued = false;   // 处理中又来了一次唤醒：别丢，跑完接着处理
 
 async function getTataTab() {
   const tabs = await chrome.tabs.query({ url: TATA_URL });
@@ -39,7 +40,11 @@ function badge(ok) {
 }
 
 async function processJob() {
-  if (busy) return;
+  if (busy) {
+    // 上一轮还没收尾时收到唤醒，之前是直接丢掉，只能等 30 秒的 alarm 兜底
+    queued = true;
+    return;
+  }
   busy = true;
   try {
     const tab = await getTataTab();
@@ -82,10 +87,18 @@ async function processJob() {
     console.warn("[tata-link] 同步失败", error);
   } finally {
     busy = false;
+    if (queued) {
+      queued = false;
+      setTimeout(processJob, 0);
+    }
   }
 }
 
-function ensureAlarm() {
+async function ensureAlarm() {
+  // 同名 alarm 会被重建、周期从此刻重新计时。service worker 每次被页面事件
+  // 唤醒都会走到这里，无脑重建会让 30 秒兜底轮询一直被推迟。
+  const existing = await chrome.alarms.get(POLL_ALARM);
+  if (existing) return;
   chrome.alarms.create(POLL_ALARM, { periodInMinutes: 0.5 });
 }
 
