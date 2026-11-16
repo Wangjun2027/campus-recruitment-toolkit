@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from functools import lru_cache
 
 from . import llm
 from .parsing import CITIES, WEAK_VERBS, plain_text
@@ -61,9 +62,25 @@ SALARY_RE = re.compile(r"(?<![a-z0-9])\d+(?:\.\d+)?\s*[kK](?:\s*[-~—－至]\s*
 STOP_EN = {"and", "or", "the", "with", "for", "you", "are", "will", "our", "team", "job", "work", "able", "good"}
 
 
+_HAS_ALPHA = re.compile(r"[a-zA-Z]")
+
+
+@lru_cache(maxsize=4096)
+def _needs_boundary(term: str) -> bool:
+    """术语是否含字母。同一批术语在整轮打分里会被查几十万次，逐次跑正则太贵。"""
+    return bool(_HAS_ALPHA.search(term))
+
+
+@lru_cache(maxsize=4096)
+def _en_boundary(term: str) -> re.Pattern:
+    """英文术语的边界匹配模式。不缓存的话每次都要 re.escape + 编译，
+    实测占到全池排序一半以上的耗时。"""
+    return re.compile(r"(?<![a-z0-9])" + re.escape(term) + r"(?![a-z0-9])")
+
+
 def _contains(text_lower: str, term: str) -> bool:
-    if re.search(r"[a-zA-Z]", term):
-        return bool(re.search(r"(?<![a-z0-9])" + re.escape(term) + r"(?![a-z0-9])", text_lower))
+    if _needs_boundary(term):
+        return bool(_en_boundary(term).search(text_lower))
     return term in text_lower
 
 
@@ -123,6 +140,15 @@ def _education_major_text(data: dict) -> str:
 
 
 def extract_terms(jd: str) -> list[str]:
+    """岗位文本 → 术语列表。结果缓存：同一段 JD 在翻页、切视图时会被反复用到。
+
+    返回新列表而不是缓存里的元组，避免调用方就地修改污染缓存。
+    """
+    return list(_extract_terms_cached(jd))
+
+
+@lru_cache(maxsize=8192)
+def _extract_terms_cached(jd: str) -> tuple[str, ...]:
     jd_clean = SALARY_RE.sub(" ", jd)
     # 先做复合词归一，避免“施工工艺”同时产出“施工”和“工艺”两个要求。
     for alias, canonical in TERM_ALIASES.items():
@@ -144,7 +170,7 @@ def extract_terms(jd: str) -> list[str]:
         if low in found or any(low in f for f in found):
             continue
         found.append(low)
-    return found[:32]
+    return tuple(found[:32])
 
 
 def _sections_for(text: str, term: str, sections: list[dict]) -> list[str]:
@@ -189,6 +215,52 @@ LANG_LEVELS = {
 }
 LANG_LABEL = {1: "英语四级", 2: "英语六级", 3: "雅思/托福", 4: "英语专八"}
 YM_RE = re.compile(r"(20\d{2}|19\d{2})\s*[.\-/年]?\s*(\d{1,2})?")
+DEGREE_TERM_RE = re.compile(r"(博士|硕士|研究生|本科|学士|大专|专科)")
+DEGREE_ABOVE_RE = re.compile(r"(博士|硕士|研究生|本科|学士|大专|专科)(?:及以上|以上)")
+DEGREE_LINE_RE = re.compile(
+    r"(?:学历要求|最低学历|文化程度|学历)\s*[】\]]?\s*[：:]?\s*([^\n]{0,80})"
+)
+
+
+def _degree_from_text(text: str) -> int:
+    """从一段学历描述里取最低门槛。
+
+    “本科及以上”取本科；“本科/硕士”取本科；“硕士及以上”取硕士；
+    “硕士优先”“博士优先”只是加分，不抬高门槛。
+    """
+    text = text or ""
+    if re.search(r"不限学历|学历不限|不限", text[:20]):
+        return 0
+    # 去掉括号里的“优先/加分”说明和独立的“硕士优先”短语
+    text = re.sub(r"[（(][^）)]{0,60}(?:优先|加分)[^）)]*[）)]", "", text)
+    text = re.sub(r"(?:博士|硕士|研究生|本科|学士|大专|专科)(?:学历)?(?:者)?(?:优先|加分)", "", text)
+    above = DEGREE_ABOVE_RE.findall(text)
+    if above:
+        return min(EDU_LEVELS.get(x, 0) for x in above)
+    terms = DEGREE_TERM_RE.findall(text)
+    if terms:
+        return min(EDU_LEVELS.get(x, 0) for x in terms if x in EDU_LEVELS)
+    return 0
+
+
+def _degree_requirement(jd: str) -> int:
+    """优先读 JD 的【学历要求】行；没有才退到任职要求段，绝不扫岗位职责里的“硕士”。"""
+    lines = [line for line in (jd or "").splitlines() if "学历" in line]
+    for line in lines:
+        m = DEGREE_LINE_RE.search(line)
+        if m:
+            level = _degree_from_text(m.group(1))
+            if level:
+                return level
+    head = REQ_HEAD_RE.search(jd or "")
+    if head:
+        block = jd[head.start():]
+        # 任职要求段到“岗位职责/工作内容/职位描述”为止，避免把职责里的学历词算成门槛
+        cut = re.search(r"(?:岗位职责|工作内容|职位描述|主要职责)", block)
+        block = block[:cut.start()] if cut else block
+    else:
+        block = jd or ""
+    return _degree_from_text(block)
 
 
 def _to_month(year: int, month: int | None) -> int:
@@ -262,10 +334,10 @@ def _gates(data: dict, jd: str) -> list[dict]:
     resume_text = plain_text(data)
     jd_lower = jd.lower()
 
-    jd_edu = [v for k, v in EDU_LEVELS.items() if k in jd]
+    jd_edu = _degree_requirement(jd)
     res_edu = [v for k, v in EDU_LEVELS.items() if k in resume_text]
     if jd_edu:
-        need = max(jd_edu)
+        need = jd_edu
         have = max(res_edu) if res_edu else 0
         status = "pass" if have >= need else ("fail" if have else "unknown")
         name = {1: "大专", 2: "本科", 3: "硕士", 4: "博士"}[need]

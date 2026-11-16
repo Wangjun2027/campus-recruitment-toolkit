@@ -791,12 +791,13 @@ function applicationOf(jobId) {
 function applicationItemHTML(item) {
   const company = esc(item.company || '未标注企业');
   const isOff = item.kind === '非校内';
+  const isCampus = item.kind === '校内';
   const href = item.event_url || item.job_url || '';
   const head = href
-    ? `<a class="app-company" href="${esc(href)}" target="_blank" rel="noopener" title="${isOff ? '打开公告原文' : '打开宣讲会入口'}">${company}</a>`
-    : `<span class="app-company no-link" title="${isOff ? '这条岗位没有原文链接' : '这条岗位没有宣讲会链接'}">${company}</span>`;
-  const when = isOff ? (item.date ? `发布 ${item.date}` : '') : [item.date, item.time].filter(Boolean).join(' ');
-  const meta = [item.school, when, isOff ? '非校内' : '宣讲会'].filter(Boolean).join(' · ');
+    ? `<a class="app-company" href="${esc(href)}" target="_blank" rel="noopener" title="${isCampus ? '打开岗位原页' : isOff ? '打开公告原文' : '打开宣讲会入口'}">${company}</a>`
+    : `<span class="app-company no-link" title="${isCampus ? '这条岗位没有原页链接' : isOff ? '这条岗位没有原文链接' : '这条岗位没有宣讲会链接'}">${company}</span>`;
+  const when = (isCampus || isOff) ? (item.date ? `发布 ${item.date}` : '') : [item.date, item.time].filter(Boolean).join(' ');
+  const meta = [item.school, when, isCampus ? '校内岗位' : isOff ? '非校内' : '宣讲会'].filter(Boolean).join(' · ');
   const status = item.status || '已投递';
   const options = APP_STATUSES.includes(status) ? APP_STATUSES : [status].concat(APP_STATUSES);
   return `
@@ -923,14 +924,15 @@ function renderJdSource() {
   link.textContent = job.company || '未标注企业';
   const href = job.event_url || job.job_url || '';
   const isOff = job.kind === '非校内';
+  const isCampus = job.kind === '校内';
   if (href) {
     link.href = href;
     link.classList.remove('no-link');
-    link.title = isOff ? '打开公告原文' : '打开宣讲会入口';
+    link.title = isCampus ? '打开岗位原页' : isOff ? '打开公告原文' : '打开宣讲会入口';
   } else {
     link.removeAttribute('href');
     link.classList.add('no-link');
-    link.title = isOff ? '这条岗位没有原文链接' : '这条岗位没有宣讲会链接';
+    link.title = isCampus ? '这条岗位没有原页链接' : isOff ? '这条岗位没有原文链接' : '这条岗位没有宣讲会链接';
   }
   $('#jdSourceTitle').textContent = job.title || '';
   const btn = $('#btnSaveApplication');
@@ -1930,7 +1932,8 @@ $('#libraryBody').addEventListener('click', async (e) => {
 
 /* ---------------- 找岗位 ---------------- */
 
-const jobState = { items: [], total: 0, limit: 40, school: '', q: '', kind: '', meta: null, timer: null };
+const jobState = { items: [], total: 0, limit: 40, school: '', q: '', kind: '', meta: null, timer: null, view: 'jobs' };
+const companyState = { items: [], total: 0, expanded: new Set(), jobs: new Map(), loading: new Set() };
 
 function jobScoreClass(score) {
   return score >= 70 ? 's-hi' : score >= 50 ? 's-mid' : 's-low';
@@ -1939,12 +1942,14 @@ function jobScoreClass(score) {
 function jobKindLabel(kind) {
   if (kind === '宣讲会-已结束') return '已结束宣讲会';
   if (kind === '宣讲会') return '宣讲会（未开始）';
+  if (kind === '校内') return '校内岗位';
   return '非校内';
 }
 
 function jobSchoolCount(s) {
   if (jobState.kind === '宣讲会') return s.xuan_now || 0;
   if (jobState.kind === '宣讲会-已结束') return s.xuan_past || 0;
+  if (jobState.kind === '校内') return s.campus || 0;
   if (jobState.kind === '非校内') return s.off || 0;
   return s.jobs || 0;
 }
@@ -1974,14 +1979,21 @@ async function refreshJobsMeta() {
     const pill = $('#jobsMeta');
     const x = (kinds['宣讲会'] || {}).jobs || 0;
     const xp = (kinds['宣讲会'] || {}).past || 0;
+    const c = (kinds['校内'] || {}).jobs || 0;
     const o = (kinds['非校内'] || {}).jobs || 0;
-    pill.textContent = meta.total ? `宣讲会 ${x}（已结束 ${xp}） · 非校内 ${o}` : '岗位库为空';
+    pill.textContent = meta.total
+      ? `宣讲会 ${x}（已结束 ${xp}） · 校内岗位 ${c} · 非校内 ${o} · ${meta.companies || 0} 家公司`
+      : '岗位库为空';
     pill.classList.toggle('on', !!meta.total);
   } catch (e) { toast('读取岗位库失败：' + e.message, true); }
 }
 
 async function loadJobs(reset) {
+  if (jobState.view === 'companies') return loadCompanies(reset);
   if (reset) jobState.items = [];
+  if (reset && state.rid) {
+    $('#jobsBody').innerHTML = '<div class="job-empty">正在按当前简历给全池岗位打分并排序…</div>';
+  }
   const uiKind = jobState.kind;
   const params = new URLSearchParams({
     limit: String(jobState.limit), offset: String(jobState.items.length),
@@ -1999,22 +2011,122 @@ async function loadJobs(reset) {
   } catch (e) { toast('读取岗位失败：' + e.message, true); }
 }
 
+async function loadCompanies(reset) {
+  if (reset) {
+    companyState.items = [];
+    companyState.expanded.clear();
+    companyState.jobs.clear();
+  }
+  // 带简历时要对全池岗位打分再按公司排序，全来源下约 2–4 秒，先给出等待提示
+  if (reset && state.rid) {
+    $('#jobsBody').innerHTML = '<div class="job-empty">正在按当前简历给全池岗位打分并排序…</div>';
+  }
+  const uiKind = jobState.kind;
+  const params = new URLSearchParams({
+    limit: '30', offset: String(companyState.items.length),
+    school: jobState.school, q: jobState.q,
+    kind: uiKind === '宣讲会-已结束' ? '宣讲会' : uiKind,
+  });
+  if (state.rid) params.set('resume_id', state.rid);
+  try {
+    const res = await api('/api/companies?' + params.toString());
+    companyState.total = res.total;
+    companyState.items = companyState.items.concat(res.items);
+    renderCompanies();
+  } catch (e) { toast('读取公司失败：' + e.message, true); }
+}
+
+async function loadCompanyJobs(key) {
+  if (companyState.jobs.has(key) || companyState.loading.has(key)) return;
+  companyState.loading.add(key);
+  try {
+    const params = new URLSearchParams({ limit: '200' });
+    if (jobState.kind && jobState.kind !== '宣讲会-已结束') params.set('kind', jobState.kind);
+    if (jobState.kind === '宣讲会-已结束') params.set('kind', '宣讲会');
+    if (state.rid) params.set('resume_id', state.rid);
+    const res = await api('/api/companies/' + encodeURIComponent(key) + '?' + params.toString());
+    companyState.jobs.set(key, res.items || []);
+  } catch (e) {
+    toast('读取该公司岗位失败：' + e.message, true);
+    companyState.jobs.set(key, []);
+  } finally {
+    companyState.loading.delete(key);
+    renderCompanies();
+  }
+}
+
+function companyCard(c) {
+  const open = companyState.expanded.has(c.key);
+  const jobs = companyState.jobs.get(c.key);
+  const best = c.best;
+  const score = best && best.verdict
+    ? `<div class="co-score ${jobScoreClass(best.score)}">${best.verdict.key === 'blocked' ? '—' : best.score}<small>${esc(best.verdict.label || '')}</small></div>`
+    : '';
+  const meta = [
+    c.property ? `<span class="job-tag">${esc(c.property)}</span>` : '',
+    c.industry ? `<span class="job-tag kind-c">${esc(c.industry)}</span>` : '',
+    c.scale ? `<span class="job-tag">${esc(c.scale)}</span>` : '',
+    c.schools.length ? `<span class="job-tag">覆盖 ${c.schools.length} 所学校</span>` : '',
+    c.last_date ? `<span class="job-tag">最近发布 ${esc(c.last_date)}</span>` : '',
+  ].join('');
+  const preview = (c.job_titles || []).slice(0, 4).map((t) => esc(t)).join(' · ');
+  const body = open
+    ? (jobs
+      ? (jobs.length
+        ? jobs.map(jobCard).join('')
+        : '<div class="job-empty">这家公司在当前筛选下没有岗位。</div>')
+      : '<div class="job-empty">正在读取该公司岗位…</div>')
+    : '';
+  return `
+  <div class="co-card${open ? ' open' : ''}">
+    <button class="co-head" data-co-toggle="${esc(c.key)}" aria-expanded="${open ? 'true' : 'false'}">
+      ${c.logo ? `<img class="co-logo" src="${esc(c.logo)}" alt="" loading="lazy">` : '<span class="co-logo co-initial">' + esc((c.name || '?').slice(0, 2)) + '</span>'}
+      <span class="co-main">
+        <span class="co-title">${esc(c.name)}<span class="co-count">${c.job_count} 个岗位</span></span>
+        <span class="job-tags">${meta}</span>
+        ${open ? '' : (preview ? `<span class="co-preview">${preview}</span>` : '')}
+      </span>
+      ${score}
+      <span class="co-chev">${open ? '收起' : '展开'}</span>
+    </button>
+    ${body}
+  </div>`;
+}
+
+function renderCompanies() {
+  const body = $('#jobsBody');
+  if (!companyState.items.length) {
+    body.innerHTML = '<div class="job-empty">没有符合条件的公司。换个学校、来源或关键词试试。</div>';
+    $('#jobMore').hidden = true;
+    $('#jobsSummary').textContent = `${jobState.school || '全部学校'} · 0 家公司`;
+    return;
+  }
+  const totalJobs = companyState.items.reduce((sum, c) => sum + (c.job_count || 0), 0);
+  $('#jobsSummary').textContent = `${jobState.kind ? jobKindLabel(jobState.kind) : '全部来源'} · ${jobState.school || '全部学校'}`
+    + ` · 显示 ${companyState.items.length}/${companyState.total} 家公司（${totalJobs} 个岗位）`
+    + (state.rid ? ' · 分数取该公司最高匹配岗' : ' · 打开一份简历后才有匹配分');
+  body.innerHTML = companyState.items.map(companyCard).join('');
+  $('#jobMore').hidden = companyState.items.length >= companyState.total;
+}
+
 function jobCard(j) {
   const m = j.match;
   const blocked = m && m.verdict && m.verdict.key === 'blocked';
   const isOff = j.kind === '非校内';
+  const isCampus = j.kind === '校内';
   const isPast = !!j.past;
   const companyHref = j.event_url || j.job_url || '';
+  const companyTitle = isOff ? '打开公告原文' : isCampus ? '打开岗位原页' : '打开宣讲会入口';
   const company = j.company
     ? (companyHref
-      ? `<a class="job-company" href="${esc(companyHref)}" target="_blank" rel="noopener" title="${isOff ? '打开公告原文' : '打开宣讲会入口'}">${esc(j.company)}</a>`
+      ? `<a class="job-company" href="${esc(companyHref)}" target="_blank" rel="noopener" title="${companyTitle}">${esc(j.company)}</a>`
       : esc(j.company))
     : '未标注企业';
   const score = m
     ? `<div class="job-score ${jobScoreClass(m.score)}">${blocked ? '—' : m.score}<small>${esc((m.verdict && m.verdict.label) || '')}</small></div>`
     : '<div class="job-score"><small>未评分</small></div>';
   const tags = [
-    `<span class="job-tag ${isOff ? 'kind-o' : isPast ? 'kind-p' : 'kind-x'}">${isOff ? '非校内' : isPast ? '已结束宣讲会' : '宣讲会'}</span>`,
+    `<span class="job-tag ${isCampus ? 'kind-c' : isOff ? 'kind-o' : isPast ? 'kind-p' : 'kind-x'}">${isCampus ? '校内岗位' : isOff ? '非校内' : isPast ? '已结束宣讲会' : '宣讲会'}</span>`,
     j.degree ? `<span class="job-tag">${esc(j.degree)}</span>` : '',
     j.salary ? `<span class="job-tag">${esc(j.salary)}</span>` : '',
     j.city ? `<span class="job-tag">${esc(j.city)}</span>` : '',
@@ -2029,7 +2141,9 @@ function jobCard(j) {
     : '';
   const sub = (isOff
     ? [j.school, j.date ? `发布 ${j.date}` : '', j.city]
-    : [j.school, [j.date, j.time].filter(Boolean).join(' '), j.loc]
+    : isCampus
+      ? [j.school, j.date ? `发布 ${j.date}` : '', j.city]
+      : [j.school, [j.date, j.time].filter(Boolean).join(' '), j.loc]
   ).filter(Boolean).map(esc).join(' · ');
   const rec = applicationOf(j.id);
   const recStatus = rec ? (rec.status || '已投递') : '';
@@ -2053,7 +2167,9 @@ function jobCard(j) {
       ${addBtn}
       ${isOff
         ? (j.event_url ? `<a href="${esc(j.event_url)}" target="_blank" rel="noopener">公告原文</a>` : '')
-        : (j.event_url ? `<a href="${esc(j.event_url)}" target="_blank" rel="noopener">宣讲会详情</a>` : '')}
+        : isCampus
+          ? (j.job_url ? `<a href="${esc(j.job_url)}" target="_blank" rel="noopener">岗位原页</a>` : '')
+          : (j.event_url ? `<a href="${esc(j.event_url)}" target="_blank" rel="noopener">宣讲会详情</a>` : '')}
       ${j.job_url && j.job_url !== j.event_url ? `<a href="${esc(j.job_url)}" target="_blank" rel="noopener">岗位原页</a>` : ''}
     </div>
   </div>`;
@@ -2113,6 +2229,14 @@ $('#jobRandom').addEventListener('click', () => {
   loadJobs(true);
 });
 
+$('#jobView').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-view]');
+  if (!btn || btn.dataset.view === jobState.view) return;
+  jobState.view = btn.dataset.view;
+  [...$('#jobView').querySelectorAll('.vs-btn')].forEach((b) => b.classList.toggle('on', b === btn));
+  loadJobs(true);
+});
+
 $('#jobSearch').addEventListener('input', (e) => {
   clearTimeout(jobState.timer);
   const value = e.target.value.trim();
@@ -2132,9 +2256,10 @@ $('#jobSync').addEventListener('click', async () => {
     const r = await api('/api/jobs/sync', { method: 'POST' });
     const kinds = r.kinds || {};
     const x = kinds['宣讲会'] || {};
+    const c = kinds['校内'] || {};
     const o = kinds['非校内'] || {};
     toast(`已导入：宣讲会 ${x.jobs || 0} 个岗位（${x.events || 0} 场，其中已结束 ${x.past || 0}）`
-      + `、非校内 ${o.jobs || 0} 个岗位`);
+      + `、校内岗位 ${c.jobs || 0} 个、非校内 ${o.jobs || 0} 个岗位`);
     await refreshJobsMeta();
     await loadJobs(true);
   } catch (e) {
@@ -2146,6 +2271,19 @@ $('#jobSync').addEventListener('click', async () => {
 });
 
 $('#jobsBody').addEventListener('click', (e) => {
+  const co = e.target.closest('[data-co-toggle]');
+  if (co) {
+    const key = co.dataset.coToggle;
+    if (companyState.expanded.has(key)) {
+      companyState.expanded.delete(key);
+      renderCompanies();
+    } else {
+      companyState.expanded.add(key);
+      renderCompanies();
+      if (!companyState.jobs.has(key)) loadCompanyJobs(key);
+    }
+    return;
+  }
   const add = e.target.closest('[data-app-job]');
   if (add) { recordApplication(add.dataset.appJob, add, '已投递'); return; }
   const intent = e.target.closest('[data-intent-job]');

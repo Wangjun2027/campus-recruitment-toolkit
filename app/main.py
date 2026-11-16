@@ -230,6 +230,36 @@ def jobs_list(school: str = "", q: str = "", limit: int = 120, offset: int = 0,
                       kind=kind, status=status)
 
 
+@app.get("/api/companies")
+def companies_list(school: str = "", q: str = "", kind: str = "", limit: int = 30,
+                   offset: int = 0, resume_id: str = "", min_jobs: int = 1) -> dict:
+    """按公司分组浏览岗位：公司为一级入口，点进去再取其全部岗位。"""
+    data = None
+    if resume_id:
+        item = db.get_resume(resume_id)
+        if not item:
+            raise HTTPException(status_code=404, detail="简历不存在")
+        data = item["data"]
+    return jobs.company_rows(
+        school=school, keyword=q, kind=kind,
+        limit=max(1, min(limit, 60)), offset=max(0, offset),
+        data=data, min_jobs=max(1, min(min_jobs, 50)),
+    )
+
+
+@app.get("/api/companies/{key}")
+def companies_detail(key: str, kind: str = "", limit: int = 60, offset: int = 0,
+                     resume_id: str = "") -> dict:
+    data = None
+    if resume_id:
+        item = db.get_resume(resume_id)
+        if not item:
+            raise HTTPException(status_code=404, detail="简历不存在")
+        data = item["data"]
+    return jobs.company_jobs(key, kind=kind, limit=max(1, min(limit, 300)),
+                             offset=max(0, offset), data=data)
+
+
 @app.post("/api/jobs/jd")
 def jobs_jd(payload: dict = Body(...)) -> dict:
     jid = payload.get("id")
