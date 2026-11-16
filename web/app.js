@@ -3,12 +3,20 @@
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => Array.from(document.querySelectorAll(sel));
 
+// 兜底列表：模板令牌读不到时仍能选择；读到后由 syncDesigns() 覆盖
 const DESIGNS = [
   { key: 'wangsh', label: '网申版', desc: '深灰章节条、左时间右机构、大名字与右上照片。网申表单友好。' },
   { key: 'classic', label: '经典', desc: '微软雅黑标题 + 宋体正文，绿色下划线。通用、稳妥。' },
   { key: 'modern', label: '现代', desc: '全无衬线，名字更大，章节标题带编号和细灰线。' },
   { key: 'compact', label: '紧凑', desc: '宋体小字号、窄边距，内容多时尽量压到一页。' },
 ];
+
+function syncDesigns() {
+  const list = ResumeKit.templates();
+  if (!list.length) return;
+  DESIGNS.length = 0;
+  list.forEach((x) => DESIGNS.push(x));
+}
 
 let onlineSchema = null;
 let onlineActive = 'basic';
@@ -48,63 +56,6 @@ function secIcon(title) {
   if (/奖惩|荣誉|奖项/.test(title)) return 'award';
   if (/自我|评价|描述|兴趣/.test(title)) return 'user';
   return 'doc';
-}
-
-function wangshRows(b) {
-  const rows = [];
-  const line = (pairs) => {
-    const r = pairs.filter(([, v]) => v);
-    if (r.length) rows.push(r);
-  };
-  line([['电话', b.phone], ['邮箱', b.email], ['城市', b.city]]);
-  if (b.links && b.links.length) line([['GitHub', b.links.join(' / ')]]);
-  line([['学历', b.degree], ['毕业时间', b.graduation]]);
-  const intent = [b.intent_role, b.intent_city, b.intent_available, b.intent_salary].filter(Boolean).join(' · ');
-  if (intent) rows.push([['求职意向', intent]]);
-  else if (b.headline) rows.push([['求职意向', b.headline]]);
-  if (b.show_extra) {
-    line([
-      ['性别', b.gender], ['出生', b.birth], ['民族', b.ethnicity], ['政治面貌', b.political],
-      ['籍贯', b.native_place], ['户籍', b.household], ['婚姻', b.marital],
-      ['健康', b.health], ['特长', b.specialty],
-    ]);
-  }
-  return rows;
-}
-
-function headerLines(b, design) {
-  const out = [];
-  if (design === 'wangsh') {
-    const l1 = [
-      b.phone ? `电话：${b.phone}` : '',
-      b.email ? `邮箱：${b.email}` : '',
-      b.city ? `城市：${b.city}` : '',
-    ].filter(Boolean).join('    ');
-    if (l1) out.push(l1);
-    const l2 = [
-      b.links && b.links.length ? `GitHub：${b.links.join(' / ')}` : '',
-      b.degree ? `学历：${b.degree}` : '',
-      b.graduation ? `毕业时间：${b.graduation}` : '',
-    ].filter(Boolean).join('    ');
-    if (l2) out.push(l2);
-  } else {
-    const meta = [b.headline, b.phone, b.email, b.city].filter(Boolean).join(' · ');
-    if (meta) out.push(meta);
-    if (b.links && b.links.length) out.push(b.links.join(' / '));
-  }
-  const intent = [
-    b.intent_role, b.intent_city, b.intent_available, b.intent_salary,
-  ].filter(Boolean).join(' · ');
-  if (intent) out.push('求职意向：' + intent);
-  if (b.show_extra) {
-    const parts = [
-      ['gender', '性别'], ['birth', '出生'], ['ethnicity', '民族'], ['political', '政治面貌'],
-      ['native_place', '籍贯'], ['household', '户籍'], ['marital', '婚姻'], ['health', '健康'],
-      ['specialty', '特长'],
-    ].filter(([k]) => b[k]).map(([k, label]) => `${label}：${b[k]}`);
-    if (parts.length) out.push(parts.join('    '));
-  }
-  return out;
 }
 
 const state = {
@@ -174,6 +125,10 @@ function apiErrorText(e) {
 /* ---------------- 载入 ---------------- */
 
 async function boot() {
+  try {
+    await ResumeKit.load();
+    syncDesigns();
+  } catch (e) { toast('模板令牌读取失败：' + e.message, true); }
   try {
     const health = await api('/api/health');
     state.mode = health.llm.configured ? 'llm' : 'rule';
@@ -554,6 +509,8 @@ function bindEvents() {
   $('#btnAnalyze').addEventListener('click', analyze);
   $('#btnRewrite').addEventListener('click', rewrite);
   $('#btnExport').addEventListener('click', exportDocx);
+  $('#previewPdf').addEventListener('click', exportPdf);
+  $('#previewDocx').addEventListener('click', exportDocx);
   $('#btnTata').addEventListener('click', openTata);
   $('#tataSyncBtn').addEventListener('click', syncTata);
   $('#tataRetryBtn').addEventListener('click', retryTata);
@@ -1295,8 +1252,23 @@ async function retryTata() {
 
 /* ---------------- 导出 / 预览 / 原文 ---------------- */
 
-async function exportDocx() {
-  const btn = $('#btnExport');
+function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = filename;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function filenameFrom(resp, fallback) {
+  const cd = resp.headers.get('content-disposition') || '';
+  const m = cd.match(/filename\*=UTF-8''([^;]+)/i) || cd.match(/filename="?([^";]+)"?/);
+  return m ? decodeURIComponent(m[1]) : fallback;
+}
+
+async function exportDocx(ev) {
+  const btn = (ev && ev.currentTarget) || $('#btnExport');
+  const label = btn.textContent;
   btn.disabled = true;
   btn.textContent = '导出中…';
   try {
@@ -1310,37 +1282,61 @@ async function exportDocx() {
       const j = await resp.json().catch(() => ({}));
       throw new Error(j.detail || `导出失败 (${resp.status})`);
     }
-    const blob = await resp.blob();
-    const cd = resp.headers.get('content-disposition') || '';
-    const m = cd.match(/filename\*=UTF-8''([^;]+)/i) || cd.match(/filename="?([^";]+)"?/);
-    const filename = m ? decodeURIComponent(m[1]) : '简历.docx';
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url; a.download = filename;
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    const filename = filenameFrom(resp, '简历.docx');
+    downloadBlob(await resp.blob(), filename);
     toast('已导出 ' + filename);
   } catch (e) {
     toast(e.message, true);
   } finally {
     btn.disabled = false;
-    btn.textContent = '导出 DOCX';
+    btn.textContent = label;
+  }
+}
+
+async function exportPdf() {
+  if (!state.rid) return;
+  const btn = $('#previewPdf');
+  const label = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = '排版中…';
+  try {
+    await saveNow();
+    const design = (state.resume.data.design) || 'wangsh';
+    const resp = await fetch(`/api/resumes/${encodeURIComponent(state.rid)}/pdf?design=${encodeURIComponent(design)}`);
+    if (!resp.ok) {
+      const j = await resp.json().catch(() => ({}));
+      throw new Error(j.detail || `PDF 生成失败 (${resp.status})`);
+    }
+    const filename = filenameFrom(resp, '简历.pdf');
+    downloadBlob(await resp.blob(), filename);
+    toast('已导出 ' + filename);
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = label;
   }
 }
 
 function openDesign() {
   if (!state.rid) return;
   const cur = state.resume.data.design || 'wangsh';
+  // 缩略图就是真实渲染结果，不是画出来的灰条，选之前看到什么导出就是什么
   $('#designGrid').innerHTML = DESIGNS.map((d) => `
     <div class="design-card${d.key === cur ? ' on' : ''}" data-design="${d.key}">
-      <div class="d-thumb t-${d.key}">
-        <div class="dn"></div><div class="dm"></div>
-        <div class="ds"></div><div class="dl lg"></div><div class="dl md"></div>
-        <div class="ds"></div><div class="dl lg"></div>
-      </div>
-      <div class="d-info"><b>${d.label}${d.key === cur ? '<i>当前</i>' : ''}</b><span>${d.desc}</span></div>
+      <div class="d-thumb">${sheetHTML(d.key)}<i class="d-mask"></i></div>
+      <div class="d-info"><b>${esc(d.label)}${d.key === cur ? '<i>当前</i>' : ''}</b><span>${esc(d.desc || '')}</span></div>
     </div>`).join('');
   $('#modalDesign').hidden = false;
+  requestAnimationFrame(scaleThumbs);
+}
+
+function scaleThumbs() {
+  $$('#designGrid .d-thumb').forEach((box) => {
+    const sheet = box.querySelector('.sheet');
+    if (!sheet || !box.clientWidth) return;
+    sheet.style.zoom = String(Math.round((box.clientWidth / SHEET_W) * 1000) / 1000);
+  });
 }
 
 function openModules() {
@@ -1589,63 +1585,42 @@ async function syncOnlineTata() {
   }
 }
 
-function previewHTML() {
+const SHEET_W = 793.7; // 210mm @96dpi：A4 在屏幕上的实际宽度
+
+function sheetHTML(design) {
   const d = state.resume && state.resume.data;
   if (!d) return '';
-  const b = d.basics || {};
-  const design = d.design || 'wangsh';
-  const photo = photoSrc(b);
-  const rows = design === 'wangsh' ? wangshRows(b) : null;
-  const lines = headerLines(b, design);
-  let secNo = 0;
-  const secTitle = (title) => {
-    if (design === 'wangsh') {
-      return `<div class="p-sec-t bar"><span class="p-ico">${SEC_ICONS[secIcon(title)]}</span><span>${esc(title)}</span></div>`;
-    }
-    if (design === 'modern') {
-      secNo += 1;
-      return `<div class="p-sec-t"><i class="p-idx">${String(secNo).padStart(2, '0')}</i>${esc(title)}</div>`;
-    }
-    return `<div class="p-sec-t">${esc(title)}</div>`;
-  };
-  const secs = (d.sections || []).filter((s) => !s.hidden).map((s) => {
-    if (s.type === 'text') {
-      if (!(s.text || '').trim()) return '';
-      return `<div class="p-sec">${secTitle(s.title)}
-        ${(s.text || '').split('\n').filter(Boolean).map((l) => `<div class="p-text">${esc(l)}</div>`).join('')}</div>`;
-    }
-    const entries = (s.entries || []).filter((x) => (x.header || '').trim() || (x.meta || '').trim()
-      || (x.bullets || []).some((y) => y && y.trim())).map((x) => `
-      <div class="p-entry">
-        <div class="p-entry-h"><span>${esc(x.header)}</span><span class="m">${esc(x.meta)}</span></div>
-        ${x.bullets.filter(Boolean).map((y) => `<div class="p-bullet">${esc(y)}</div>`).join('')}
-      </div>`).join('');
-    return entries ? `<div class="p-sec">${secTitle(s.title)}${entries}</div>` : '';
-  }).join('');
+  const data = design ? Object.assign({}, d, { design }) : d;
+  return ResumeKit.render(data, { photo: photoSrc(d.basics || {}) });
+}
 
-  return `<div class="preview-wrap"><div class="a4 tpl-${design}">
-    <div class="p-head${photo ? ' has-photo' : ''}">
-      <div class="p-id">
-        <div class="p-name">${esc(b.name || '姓名')}</div>
-        ${rows ? rows.map((r) => `<div class="p-meta-row">${r.map(([k, v], i) => `${i ? '<i class="mdot">·</i>' : ''}<span class="mi"><em>${esc(k)}</em><b>${esc(v)}</b></span>`).join('')}</div>`).join('')
-    : lines.map((l) => `<div class="p-meta">${esc(l)}</div>`).join('')}
-      </div>
-      ${photo ? `<img class="p-photo" src="${photo}" alt="">` : ''}
-    </div>
-    ${secs}
-  </div></div>`;
+function fitSheet(stage, maxWidth) {
+  const sheet = stage && stage.querySelector('.sheet');
+  if (!sheet) return;
+  const avail = Math.max(200, maxWidth || (stage.clientWidth - 44));
+  const scale = Math.min(1, avail / SHEET_W);
+  sheet.style.zoom = String(Math.round(scale * 1000) / 1000);
+}
+
+function previewHTML() {
+  return `<div class="preview-stage">${sheetHTML()}</div>`;
 }
 
 function preview() {
   const d = state.resume.data;
   const design = d.design || 'wangsh';
   $('#previewBody').innerHTML = previewHTML();
-  $('#previewMode').textContent = `A4 · ${DESIGNS.find((x) => x.key === design)?.label || '网申版'}`;
+  $('#previewMode').textContent = `A4 · ${(DESIGNS.find((x) => x.key === design) || {}).label || '网申版'}`;
   $('#modalPreview').hidden = false;
-  const a4 = $('#previewBody .a4');
-  const boxW = Math.min(860, window.innerWidth * 0.92) - 60;
-  const scale = Math.min(1, Math.max(0.42, boxW / 794));
-  if (scale < 1) a4.style.zoom = scale;
+  const stage = $('#previewBody .preview-stage');
+  requestAnimationFrame(() => {
+    fitSheet(stage, Math.min(880, window.innerWidth * 0.92) - 44);
+    const sheet = stage && stage.querySelector('.sheet');
+    if (sheet) {
+      const pages = Math.max(1, Math.ceil((sheet.scrollHeight - 2) / (296.8 * 3.7795)));
+      $('#previewMode').textContent = `A4 · ${(DESIGNS.find((x) => x.key === design) || {}).label || '网申版'} · ${pages} 页`;
+    }
+  });
 }
 
 /* ---------------- 排版总览 ---------------- */
@@ -1694,11 +1669,9 @@ function layoutItemHTML(sec, i, total) {
 function fitLayoutPreview() {
   const stage = $('#layoutPreview');
   if (!stage) return;
-  const a4 = stage.querySelector('.a4');
-  if (!a4) return;
-  const width = Math.max(220, stage.clientWidth - 18);
-  const scale = Math.min(1, Math.max(0.36, width / 794));
-  a4.style.zoom = scale;
+  const sheet = stage.querySelector('.sheet');
+  if (!sheet) return;
+  fitSheet(stage.querySelector('.preview-stage') || stage, Math.max(220, stage.clientWidth - 18));
 }
 
 function renderLayout() {

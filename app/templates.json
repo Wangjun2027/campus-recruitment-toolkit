@@ -1,0 +1,117 @@
+{
+  "version": 2,
+  "updated": "2026-11-16",
+  "note": "模板令牌的唯一来源：前端渲染（web/render.js 生成 CSS 变量）、打印/PDF（web/print.html）、DOCX 导出（app/export_docx.py）全部读这一份。字号用 pt，间距/尺寸用 mm，字距用 em，颜色用 hex。",
+  "fonts": {
+    "sans": "\"Noto Sans SC\", \"PingFang SC\", \"Microsoft YaHei\", system-ui, sans-serif",
+    "serif": "\"Noto Serif SC\", \"Songti SC\", \"STSong\", \"SimSun\", Georgia, serif",
+    "mono": "\"Cascadia Mono\", Consolas, \"Courier New\", monospace"
+  },
+  "word_fonts": {
+    "sans": "微软雅黑",
+    "serif": "宋体",
+    "mono": "Consolas"
+  },
+  "templates": {
+    "wangsh": {
+      "label": "网申版",
+      "desc": "深灰章节条 + 图标块，时间在左、机构在右；照 蒋文林 那份网申简历的版式。",
+      "family": "sans",
+      "page": { "top": 13, "side": 17 },
+      "color": {
+        "ink": "#1A1917", "soft": "#2E2B26", "muted": "#867F72",
+        "accent": "#3D3D3D", "bar": "#3D3D3D", "barText": "#FFFFFF",
+        "rule": "#D6D0C3", "tint": "#F3F1EB"
+      },
+      "name": { "size": 26, "weight": 700, "tracking": 0.02, "align": "left" },
+      "contact": { "size": 9.2, "label": 8.4, "line": 1.55, "layout": "rows", "gap": 1.1, "sep": "·" },
+      "photo": { "w": 26, "h": 36 },
+      "section": {
+        "style": "bar", "size": 10.5, "weight": 700, "tracking": 0.06,
+        "height": 7.2, "icon": true, "before": 5.2, "after": 2.6, "rule": 0.6
+      },
+      "entry": {
+        "order": "time-first", "title": 10, "titleWeight": 700,
+        "meta": 8.8, "metaWeight": 600, "metaColor": "muted",
+        "gap": 1.5, "before": 2.6, "after": 2.4
+      },
+      "bullet": { "size": 9.2, "line": 1.62, "indent": 3.0, "glyph": "•", "space": 0.7 },
+      "para": { "size": 9.2, "line": 1.7 }
+    },
+    "classic": {
+      "label": "经典",
+      "desc": "宋体正文、居中姓名、书名号式的绿色细分隔线。通用稳妥，适合国企 / 事业编。",
+      "family": "serif",
+      "page": { "top": 15, "side": 19 },
+      "color": {
+        "ink": "#1C1B18", "soft": "#33302A", "muted": "#6E675B",
+        "accent": "#1E5B4F", "bar": "#1E5B4F", "barText": "#FFFFFF",
+        "rule": "#1E5B4F", "tint": "#EFF2EF"
+      },
+      "name": { "size": 23, "weight": 700, "tracking": 0.16, "align": "center" },
+      "contact": { "size": 8.8, "label": 8.8, "line": 1.7, "layout": "inline", "gap": 3.4, "sep": "｜" },
+      "photo": { "w": 24, "h": 33 },
+      "section": {
+        "style": "rule", "size": 11, "weight": 700, "tracking": 0.08,
+        "height": 6.4, "icon": false, "before": 6.2, "after": 2.8, "rule": 0.8
+      },
+      "entry": {
+        "order": "title-first", "title": 10, "titleWeight": 700,
+        "meta": 8.8, "metaWeight": 400, "metaColor": "muted",
+        "gap": 1.4, "before": 2.6, "after": 2.2
+      },
+      "bullet": { "size": 9.8, "line": 1.6, "indent": 3.4, "glyph": "·", "space": 0.6 },
+      "para": { "size": 9.8, "line": 1.75 }
+    },
+    "modern": {
+      "label": "现代",
+      "desc": "大号无衬线姓名、01/02 编号章节、等宽日期。偏互联网 / 外企审美。",
+      "family": "sans",
+      "page": { "top": 14, "side": 18 },
+      "color": {
+        "ink": "#17181A", "soft": "#33363B", "muted": "#7A7671",
+        "accent": "#3F4A56", "bar": "#3F4A56", "barText": "#FFFFFF",
+        "rule": "#D8D5CF", "tint": "#F4F3F0"
+      },
+      "name": { "size": 30, "weight": 700, "tracking": -0.015, "align": "left" },
+      "contact": { "size": 8.6, "label": 8.6, "line": 1.7, "layout": "inline", "gap": 3.0, "sep": "／" },
+      "photo": { "w": 25, "h": 34 },
+      "section": {
+        "style": "index", "size": 10.8, "weight": 700, "tracking": 0.16,
+        "height": 5.6, "icon": false, "before": 6.4, "after": 2.8, "rule": 0.4
+      },
+      "entry": {
+        "order": "title-first", "title": 10.2, "titleWeight": 700,
+        "meta": 8.4, "metaWeight": 400, "metaColor": "muted", "metaFont": "mono",
+        "gap": 1.4, "before": 3.0, "after": 2.4
+      },
+      "bullet": { "size": 9.2, "line": 1.7, "indent": 3.4, "glyph": "·", "space": 0.6 },
+      "para": { "size": 9.2, "line": 1.78 }
+    },
+    "compact": {
+      "label": "紧凑",
+      "desc": "浅底色章节条、窄边距小字号，内容多时压到一页。",
+      "family": "sans",
+      "page": { "top": 11, "side": 14 },
+      "color": {
+        "ink": "#1A1917", "soft": "#2E2B26", "muted": "#7C7568",
+        "accent": "#2E2B26", "bar": "#EFEDE6", "barText": "#1A1917",
+        "rule": "#DCD6C9", "tint": "#EFEDE6"
+      },
+      "name": { "size": 18, "weight": 700, "tracking": 0.02, "align": "left" },
+      "contact": { "size": 8.2, "label": 8.2, "line": 1.65, "layout": "inline", "gap": 2.8, "sep": "·" },
+      "photo": { "w": 22, "h": 30 },
+      "section": {
+        "style": "tint", "size": 10, "weight": 700, "tracking": 0.04,
+        "height": 5.6, "icon": false, "before": 3.6, "after": 2.0, "rule": 0.4
+      },
+      "entry": {
+        "order": "title-first", "title": 9.8, "titleWeight": 700,
+        "meta": 8.4, "metaWeight": 400, "metaColor": "muted",
+        "gap": 1.2, "before": 2.2, "after": 1.8
+      },
+      "bullet": { "size": 8.9, "line": 1.5, "indent": 3.0, "glyph": "·", "space": 0.5 },
+      "para": { "size": 8.9, "line": 1.62 }
+    }
+  }
+}

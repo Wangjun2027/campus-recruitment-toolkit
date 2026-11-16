@@ -73,7 +73,6 @@ def _strip_tail(text: str) -> str:
 def _looks_like_company(text: str) -> bool:
     return any(text.endswith(suffix) for suffix in _SUFFIX)
 
-
 def _looks_like_slogan(text: str) -> bool:
     return any(word in text for word in _NOISE) or text.endswith(("！", "!"))
 
@@ -117,3 +116,17 @@ def clean_company(name: str, school: str = "") -> str:
     if not text:
         return original
     return text
+
+
+_LEAD_BULLET = re.compile(
+    r"^[\s\u3000]*(?:[•·▪◆●○◦※‣∙*]+[ \u3000]*)+"
+)
+
+
+def strip_bullet(text: str) -> str:
+    """去掉要点开头自带的项目符号。
+
+    解析 PDF / Word 时，原文里的「• 负责…」会被整行当成要点，渲染时再加一个项目符号
+    就变成「• ● 负责…」。只删符号本身，不动编号（1. 2. 这类可能是用户有意写的）。
+    """
+    return _LEAD_BULLET.sub("", str(text or "")).strip()

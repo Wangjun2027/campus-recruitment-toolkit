@@ -2,18 +2,19 @@
 """简历工作台后端：上传解析、结构化编辑、版本快照、JD 对齐、导出 DOCX。"""
 from __future__ import annotations
 
+import json
 import sys
 import uuid
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
 
-from fastapi import Body, FastAPI, File, HTTPException, UploadFile, Response
+from fastapi import Body, FastAPI, File, HTTPException, Request, UploadFile, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from . import analysis, db, export_docx, jobs, llm, parsing, report, tata
+from . import analysis, db, export_docx, jobs, llm, parsing, pdf_export, report, tata
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 WEB_DIR = BASE_DIR / "web"
@@ -40,6 +41,13 @@ MAX_UPLOAD = 15 * 1024 * 1024
 @app.get("/api/health")
 def health() -> dict:
     return {"ok": True, "llm": llm.info()}
+
+
+@app.get("/api/templates")
+def templates() -> dict:
+    """模板令牌。前端渲染、打印页、DOCX 导出都读这一份，改一处三边同步。"""
+    path = BASE_DIR / "app" / "templates.json"
+    return json.loads(path.read_text("utf-8"))
 
 
 @app.get("/api/resumes")
@@ -367,6 +375,33 @@ def export(payload: dict = Body(...)) -> FileResponse:
         filename=filename,
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     )
+
+
+@app.get("/api/resumes/{rid}/pdf")
+def export_pdf(rid: str, request: Request, design: str = "") -> Response:
+    """打印成 PDF。走的是 /print.html 那一份 DOM，所以和预览逐像素一致。"""
+    item = db.get_resume(rid)
+    if not item:
+        raise HTTPException(status_code=404, detail="简历不存在")
+    if not item["data"].get("sections"):
+        raise HTTPException(status_code=400, detail="简历还是空的，先上传或填内容")
+    base = str(request.base_url).rstrip("/")
+    url = f"{base}/print.html?id={quote(rid)}"
+    if design:
+        url += f"&design={quote(design)}"
+    try:
+        raw = pdf_export.render(url)
+    except pdf_export.PdfError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    name = ((item["data"].get("basics") or {}).get("name") or item["name"] or "简历").strip()
+    name = "".join(ch for ch in name if ch not in '\\/:*?"<>|') or "简历"
+    filename = f"{name}_{datetime.now().strftime('%Y%m%d')}.pdf"
+    return Response(
+        content=raw,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"},
+    )
+
 
 
 # ---------------------------------------------------------------- 塔塔网申同步

@@ -6,6 +6,7 @@
 <title>简历工作台</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' fill='%231e5b4f'/><text x='50' y='70' font-size='56' text-anchor='middle' fill='%23f4f1e8' font-family='serif'>简</text></svg>">
 <link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="resume.css">
 </head>
 <body>
 <header class="topbar">
@@ -175,7 +176,15 @@
 
 <div class="modal" id="modalPreview" hidden>
   <div class="modal-box">
-    <div class="modal-head"><div class="t">导出预览</div><span class="pill" id="previewMode">A4 单页</span><button class="icon-btn x" data-close>×</button></div>
+    <div class="modal-head">
+      <div class="t">导出预览</div>
+      <span class="pill" id="previewMode">A4 单页</span>
+      <div class="preview-actions">
+        <button class="btn ghost sm" id="previewDocx" type="button">下载 DOCX</button>
+        <button class="btn primary sm" id="previewPdf" type="button">下载 PDF</button>
+      </div>
+      <button class="icon-btn x" data-close>×</button>
+    </div>
     <div class="modal-body flush" id="previewBody"></div>
   </div>
 </div>
@@ -347,6 +356,7 @@
 </div>
 
 <input type="file" id="photoInput" accept="image/jpeg,image/png" hidden>
+<script src="render.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

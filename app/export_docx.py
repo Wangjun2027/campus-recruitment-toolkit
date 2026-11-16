@@ -1,14 +1,17 @@
-"""导出 ATS 友好的单列 DOCX。不用表格、不用文本框，招聘系统能直接读到正文。
+"""导出 ATS 友好的单列 DOCX。
 
-三套模板只改字体、字号、行距、标题样式和页边距，不改版式结构：
-- classic 经典：微软雅黑标题 + 宋体正文，标题带绿色下划线
-- modern 现代：全无衬线，标题编号 + 细灰线，名字更大
-- compact 紧凑：宋体小字号、窄边距，适合把内容压到一页
+几何与颜色全部来自 app/templates.json（和网页预览、PDF 同一份令牌）：
+字号 pt、间距 mm、颜色 hex。Word 做不到浏览器那样的排版精度，但字号、层级、
+留白节奏、章节样式必须对得上，否则会出现「预览好看、Word 变形」。
 
-照片只在名字旁边多一个无边框的两列布局，正文仍是单列。
+结构约定（ATS 相关）：
+- 正文单列，没有文本框；只有带照片时头部用一个无边框两列表格；
+- 章节标题用段落底纹/下划线模拟，不用图片、不用形状；
+- 要点用悬挂缩进 + 制表符，不用嵌套列表，避免招聘系统把层级读错。
 """
 from __future__ import annotations
 
+import json
 import re
 from datetime import datetime
 from io import BytesIO
@@ -22,94 +25,91 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Cm, Pt, RGBColor
 
-INK = RGBColor(0x1A, 0x19, 0x17)
-MUTED = RGBColor(0x6B, 0x66, 0x5C)
-ACCENT = RGBColor(0x1E, 0x5B, 0x4F)
-WHITE = RGBColor(0xFF, 0xFF, 0xFF)
+from .textnorm import strip_bullet
 
-THEMES: dict[str, dict] = {
-    "wangsh": {
-        "name_font": "微软雅黑", "name_size": 26, "name_bold": True,
-        "meta_font": "微软雅黑", "meta_size": 9.5,
-        "sec_font": "微软雅黑", "sec_size": 10, "sec_color": WHITE, "heading": "bar",
-        "body_font": "微软雅黑", "body_size": 9.5, "line": 1.35,
-        "sec_before": 12, "sec_after": 5,
-        "margin_top": 1.5, "margin_side": 1.8,
-        "photo_height": 4.2,
-    },
-    "classic": {
-        "name_font": "微软雅黑", "name_size": 19, "name_bold": True,
-        "meta_font": "微软雅黑", "meta_size": 9.5,
-        "sec_font": "微软雅黑", "sec_size": 11.5, "sec_color": ACCENT, "heading": "rule",
-        "body_font": "宋体", "body_size": 10.5, "line": 1.25,
-        "sec_before": 10, "sec_after": 4,
-        "margin_top": 1.8, "margin_side": 2.1,
-    },
-    "modern": {
-        "name_font": "微软雅黑", "name_size": 22, "name_bold": True,
-        "meta_font": "微软雅黑", "meta_size": 9,
-        "sec_font": "微软雅黑", "sec_size": 9, "sec_color": INK, "heading": "caps",
-        "body_font": "微软雅黑", "body_size": 9.5, "line": 1.32,
-        "sec_before": 13, "sec_after": 5,
-        "margin_top": 1.5, "margin_side": 1.9,
-    },
-    "compact": {
-        "name_font": "宋体", "name_size": 16, "name_bold": True,
-        "meta_font": "宋体", "meta_size": 8.5,
-        "sec_font": "宋体", "sec_size": 10.5, "sec_color": INK, "heading": "plain",
-        "body_font": "宋体", "body_size": 9.5, "line": 1.12,
-        "sec_before": 7, "sec_after": 2,
-        "margin_top": 1.2, "margin_side": 1.6,
-    },
-}
+TOKENS_PATH = Path(__file__).with_name("templates.json")
+_FALLBACK = "wangsh"
+_cache: dict = {"mtime": 0.0, "data": {}}
 
 
-def _theme(data: dict) -> tuple[str, dict]:
-    key = data.get("design") if isinstance(data.get("design"), str) else "wangsh"
-    if key not in THEMES:
-        key = "wangsh"
-    return key, THEMES[key]
+def tokens() -> dict:
+    """模板令牌。文件改了就重读，改模板不用重启服务。"""
+    try:
+        mtime = TOKENS_PATH.stat().st_mtime
+    except OSError:
+        return _cache["data"]
+    if mtime != _cache["mtime"]:
+        _cache["data"] = json.loads(TOKENS_PATH.read_text("utf-8"))
+        _cache["mtime"] = mtime
+    return _cache["data"]
 
 
-def _set_font(run, name: str, size: float, bold: bool = False, color: RGBColor = INK) -> None:
+def _mm(value: float):
+    return Cm(float(value) / 10.0)
+
+
+def _color(value: str) -> RGBColor:
+    return RGBColor.from_string(str(value).lstrip("#").upper())
+
+
+def _font_name(family: str) -> str:
+    return (tokens().get("word_fonts") or {}).get(family or "sans", "微软雅黑")
+
+
+def _resolve(data: dict) -> tuple[str, dict]:
+    tk = tokens()
+    table = tk.get("templates") or {}
+    key = data.get("design") if isinstance(data.get("design"), str) else _FALLBACK
+    if key not in table:
+        key = _FALLBACK if _FALLBACK in table else next(iter(table), "")
+    return key, table.get(key) or {}
+
+
+# ---------------------------------------------------------------- 基础排版工具
+
+def _set_font(run, name: str, size: float, bold: bool = False,
+              color: RGBColor | None = None, spacing_em: float = 0.0) -> None:
     run.font.name = name
     run.font.size = Pt(size)
     run.font.bold = bold
-    run.font.color.rgb = color
+    if color is not None:
+        run.font.color.rgb = color
     rpr = run._element.get_or_add_rPr()
     rfonts = rpr.find(qn("w:rFonts"))
     if rfonts is None:
         rfonts = OxmlElement("w:rFonts")
         rpr.append(rfonts)
     rfonts.set(qn("w:eastAsia"), name)
+    if spacing_em:
+        el = OxmlElement("w:spacing")
+        el.set(qn("w:val"), str(int(round(spacing_em * size * 20))))
+        rpr.append(el)
 
 
-def _letter_spacing(run, twips: int) -> None:
-    rpr = run._element.get_or_add_rPr()
-    el = OxmlElement("w:spacing")
-    el.set(qn("w:val"), str(twips))
-    rpr.append(el)
-
-
-def _bottom_border(paragraph, color: str = "1E5B4F", sz: str = "6") -> None:
+def _bottom_border(paragraph, color: str, width_pt: float) -> None:
     ppr = paragraph._p.get_or_add_pPr()
     borders = OxmlElement("w:pBdr")
     bottom = OxmlElement("w:bottom")
     bottom.set(qn("w:val"), "single")
-    bottom.set(qn("w:sz"), sz)
-    bottom.set(qn("w:space"), "4")
-    bottom.set(qn("w:color"), color)
+    bottom.set(qn("w:sz"), str(max(2, int(round(width_pt * 8)))))
+    bottom.set(qn("w:space"), "3")
+    bottom.set(qn("w:color"), color.lstrip("#").upper())
     borders.append(bottom)
     ppr.append(borders)
 
 
-def _shade(paragraph, color: str = "414141") -> None:
+def _shade(paragraph, color: str) -> None:
     ppr = paragraph._p.get_or_add_pPr()
     shd = OxmlElement("w:shd")
     shd.set(qn("w:val"), "clear")
     shd.set(qn("w:color"), "auto")
-    shd.set(qn("w:fill"), color)
+    shd.set(qn("w:fill"), color.lstrip("#").upper())
     ppr.append(shd)
+
+
+def _exact_line(paragraph, height_mm: float) -> None:
+    """把行高锁死成固定值，段落底纹才会成为一条等高色带。"""
+    paragraph.paragraph_format.line_spacing = Pt(float(height_mm) * 2.83465)
 
 
 def _safe_filename(name: str) -> str:
@@ -117,19 +117,23 @@ def _safe_filename(name: str) -> str:
     return f"{name}_{datetime.now().strftime('%Y%m%d')}.docx"
 
 
-def _photo_size(path: Path, theme: dict) -> dict:
-    """证件照按竖版给高度，横图改按宽度限制，避免撑破右侧单元格。"""
+def _photo_size(path: Path, spec: dict) -> dict:
+    """证件照按令牌给的高宽比出图，横图按宽度限制，避免撑破右侧单元格。"""
+    width = float((spec.get("photo") or {}).get("w", 26))
+    height = float((spec.get("photo") or {}).get("h", 36))
     try:
         img = DocxImage.from_file(str(path))
-        ratio = img.px_width / img.px_height if img.px_height else 0.75
+        ratio = img.px_width / img.px_height if img.px_height else width / height
     except Exception:  # noqa: BLE001
-        ratio = 0.75
+        ratio = width / height
     if ratio >= 0.95:
-        return {"width": Cm(3.2)}
-    return {"height": Cm(theme.get("photo_height", 2.9))}
+        return {"width": _mm(width)}
+    return {"height": _mm(height)}
 
 
-def _wangsh_rows(basics: dict) -> list[list[tuple[str, str]]]:
+# ---------------------------------------------------------------- 头部内容
+
+def _contact_rows(basics: dict) -> list[list[tuple[str, str]]]:
     rows: list[list[tuple[str, str]]] = []
 
     def add(pairs) -> None:
@@ -158,125 +162,239 @@ def _wangsh_rows(basics: dict) -> list[list[tuple[str, str]]]:
     return rows
 
 
-def _header_lines(theme_key: str, basics: dict) -> list[str]:
-    lines: list[str] = []
-    if theme_key == "wangsh":
-        return lines
-    else:
-        meta = " · ".join([x for x in (basics.get("headline"), basics.get("phone"), basics.get("email"), basics.get("city")) if x])
-        if meta:
-            lines.append(meta)
-        if basics.get("links"):
-            lines.append(" / ".join(basics["links"]))
-    intent = " · ".join([x for x in (basics.get("intent_role"), basics.get("intent_city"),
-                                      basics.get("intent_available"), basics.get("intent_salary")) if x])
-    if intent:
-        lines.append("求职意向：" + intent)
+def _contact_items(basics: dict) -> list[str]:
+    items: list[str] = []
+
+    def push(value) -> None:
+        if value and str(value).strip():
+            items.append(str(value).strip())
+
+    push(basics.get("phone"))
+    push(basics.get("email"))
+    push(basics.get("city"))
+    for link in basics.get("links") or []:
+        push(link)
+    push(basics.get("degree"))
+    push(basics.get("graduation"))
+    intent = " · ".join([str(x) for x in (basics.get("intent_role"), basics.get("intent_city"),
+                                          basics.get("intent_available"), basics.get("intent_salary")) if x])
+    for part in intent.split(" · ") if intent else []:
+        push(part)
     if basics.get("show_extra"):
-        extra = []
-        for key, label in (
-            ("gender", "性别"), ("birth", "出生"), ("ethnicity", "民族"), ("political", "政治面貌"),
-            ("native_place", "籍贯"), ("household", "户籍"), ("marital", "婚姻"), ("health", "健康"),
-            ("specialty", "特长"),
-        ):
-            if basics.get(key):
-                extra.append(f"{label}：{basics[key]}")
-        if extra:
-            lines.append("    ".join(extra))
-    return lines
+        for key in ("gender", "birth", "ethnicity", "political", "native_place",
+                    "household", "marital", "health"):
+            push(basics.get(key))
+        push(basics.get("specialty"))
+    return items
 
 
-def _header(doc, theme: dict, theme_key: str, basics: dict, photo: Path | None) -> None:
+def _header(doc, spec: dict, basics: dict, photo: Path | None) -> None:
     name = (basics.get("name") or "姓名").strip()
-    if theme_key == "wangsh":
-        rows = _wangsh_rows(basics)
-    else:
-        rows = [[(None, line)] for line in _header_lines(theme_key, basics)]
+    colors = spec.get("color") or {}
+    ink = _color(colors.get("ink", "#1A1917"))
+    soft = _color(colors.get("soft", colors.get("ink", "#1A1917")))
+    muted = _color(colors.get("muted", "#867F72"))
+    accent = _color(colors.get("accent", colors.get("ink", "#1A1917")))
+    name_font = _font_name(spec.get("family"))
+    name_spec = spec.get("name") or {}
+    ct = spec.get("contact") or {}
+    layout = ct.get("layout", "rows")
+    centered = (name_spec.get("align") or "left") == "center"
 
-    def fill(paragraphs) -> None:
-        p = paragraphs[0]
-        p.paragraph_format.space_after = Pt(4)
-        _set_font(p.add_run(name), theme["name_font"], theme["name_size"], bold=theme["name_bold"])
-        for i, row in enumerate(rows):
-            q = paragraphs[i + 1] if len(paragraphs) > i + 1 else p.add_paragraph()
-            q.paragraph_format.space_after = Pt(2 if i < len(rows) - 1 else 8)
-            q.paragraph_format.line_spacing = 1.45
-            for j, (label, value) in enumerate(row):
+    lines: list[list[tuple[str | None, str, str]]] = []
+    if layout == "rows":
+        for row in _contact_rows(basics):
+            lines.append([(k, v, "row") for k, v in row])
+    else:
+        items = _contact_items(basics)
+        if items:
+            lines.append([(None, v, "item") for v in items])
+
+    def fill(pool: list) -> None:
+        idx = 0
+        p = pool[idx]
+        idx += 1
+        p.alignment = WD_ALIGN_PARAGRAPH.CENTER if centered else WD_ALIGN_PARAGRAPH.LEFT
+        p.paragraph_format.space_after = Pt(0)
+        _set_font(p.add_run(name), name_font, name_spec.get("size", 26),
+                  bold=float(name_spec.get("weight", 700)) >= 600, color=ink,
+                  spacing_em=float(name_spec.get("tracking", 0) or 0))
+
+        if layout != "rows" and basics.get("headline"):
+            q = pool[idx]
+            idx += 1
+            q.alignment = WD_ALIGN_PARAGRAPH.CENTER if centered else WD_ALIGN_PARAGRAPH.LEFT
+            q.paragraph_format.space_before = Pt(3)
+            q.paragraph_format.space_after = Pt(0)
+            _set_font(q.add_run(str(basics["headline"]).strip()), name_font,
+                      float(ct.get("size", 9)) + 0.6, color=accent)
+
+        sep = ct.get("sep", "·")
+        for i, line in enumerate(lines):
+            q = pool[idx]
+            idx += 1
+            q.alignment = WD_ALIGN_PARAGRAPH.CENTER if centered else WD_ALIGN_PARAGRAPH.LEFT
+            q.paragraph_format.space_before = Pt(4 if i == 0 else 1)
+            q.paragraph_format.space_after = Pt(0)
+            q.paragraph_format.line_spacing = float(ct.get("line", 1.55))
+            for j, (label, value, kind) in enumerate(line):
                 if j:
-                    _set_font(q.add_run("  ·  "), theme["meta_font"], theme["meta_size"],
-                              color=RGBColor(0xB7, 0xAF, 0x9F))
+                    if kind == "item":
+                        _set_font(q.add_run(f"  {sep}  "), name_font, ct.get("size", 9), color=muted)
+                    elif layout == "rows":
+                        q.add_run("    ")
                 if label:
-                    _set_font(q.add_run(label + "  "), theme["meta_font"], theme["meta_size"] - 0.5,
-                              color=MUTED)
-                    _set_font(q.add_run(value), theme["meta_font"], theme["meta_size"],
-                              color=RGBColor(0x26, 0x24, 0x1F))
+                    _set_font(q.add_run(label + " "), name_font, ct.get("label", 8.4), color=muted)
+                    _set_font(q.add_run(value), name_font, ct.get("size", 9), color=soft)
                 else:
-                    _set_font(q.add_run(value), theme["meta_font"], theme["meta_size"], color=MUTED)
+                    _set_font(q.add_run(value), name_font, ct.get("size", 9), color=soft)
+
+        # 预建的段落池没用完的必须删掉，否则头部下面会多出一片空行
+        for extra in pool[idx:]:
+            parent = extra._element.getparent()
+            if parent is not None:
+                parent.remove(extra._element)
 
     if photo is None:
-        paras = [doc.add_paragraph()] + [doc.add_paragraph() for _ in rows]
-        fill(paras)
+        fill([doc.add_paragraph() for _ in range(12)])
         return
 
     table = doc.add_table(rows=1, cols=2)
     table.alignment = WD_TABLE_ALIGNMENT.LEFT
     table.autofit = False
-    text_w = 13.0 if theme_key == "wangsh" else 13.4
-    photo_w = 21 - 2 * theme["margin_side"] - text_w
-    table.columns[0].width = Cm(text_w)
-    table.columns[1].width = Cm(photo_w)
+    content_w = 210 - 2 * float((spec.get("page") or {}).get("side", 17))
+    photo_w = float((spec.get("photo") or {}).get("w", 26))
+    text_w = max(60.0, content_w - photo_w - 8)
+    table.columns[0].width = _mm(text_w)
+    table.columns[1].width = _mm(photo_w + 8)
     left, right = table.rows[0].cells
-    left.width = Cm(text_w)
-    right.width = Cm(photo_w)
-    fill([left.paragraphs[0]] + [left.add_paragraph() for _ in rows])
+    left.width = _mm(text_w)
+    right.width = _mm(photo_w + 8)
+    fill([left.paragraphs[0]] + [left.add_paragraph() for _ in range(11)])
     photo_p = right.paragraphs[0]
     photo_p.alignment = WD_ALIGN_PARAGRAPH.RIGHT
-    photo_p.add_run().add_picture(str(photo), **_photo_size(photo, theme))
+    photo_p.add_run().add_picture(str(photo), **_photo_size(photo, spec))
 
 
-def _section_heading(doc, theme: dict, title: str, index: int) -> None:
+# ---------------------------------------------------------------- 章节与条目
+
+def _section_heading(doc, spec: dict, title: str, index: int, content_w: float) -> None:
+    sec = spec.get("section") or {}
+    colors = spec.get("color") or {}
+    ink = _color(colors.get("ink", "#1A1917"))
+    font = _font_name(spec.get("family"))
+    style = sec.get("style", "rule")
+    size = float(sec.get("size", 10))
+    weight = float(sec.get("weight", 700))
+    tracking = float(sec.get("tracking", 0) or 0)
+
     p = doc.add_paragraph()
-    p.paragraph_format.space_before = Pt(theme["sec_before"])
-    p.paragraph_format.space_after = Pt(theme["sec_after"])
+    p.paragraph_format.space_before = Pt(float(sec.get("before", 5)) * 2.83465)
+    p.paragraph_format.space_after = Pt(float(sec.get("after", 2.5)) * 2.83465)
     p.paragraph_format.keep_with_next = True
-    if theme["heading"] == "caps":
-        num = p.add_run(f"{index:02d}  ")
-        _set_font(num, "Consolas", theme["sec_size"], bold=True, color=MUTED)
-        run = p.add_run(title)
-        _set_font(run, theme["sec_font"], theme["sec_size"], bold=True, color=theme["sec_color"])
-        _letter_spacing(run, 40)
-        _bottom_border(p, color="B9B2A3", sz="4")
-    elif theme["heading"] == "plain":
-        run = p.add_run(title)
-        _set_font(run, theme["sec_font"], theme["sec_size"], bold=True, color=theme["sec_color"])
-    elif theme["heading"] == "bar":
-        _shade(p, "414141")
-        p.paragraph_format.left_indent = Cm(0.2)
-        run = p.add_run("▍ " + title)
-        _set_font(run, theme["sec_font"], theme["sec_size"], bold=True, color=WHITE)
-    else:
-        run = p.add_run(title)
-        _set_font(run, theme["sec_font"], theme["sec_size"], bold=True, color=theme["sec_color"])
-        _bottom_border(p)
 
+    if style == "bar":
+        _shade(p, colors.get("bar", "#3D3D3D"))
+        _exact_line(p, float(sec.get("height", 7.2)))
+        _set_font(p.add_run("   " + title), font, size, bold=weight >= 600,
+                  color=_color(colors.get("barText", "#FFFFFF")), spacing_em=tracking)
+    elif style == "tint":
+        _shade(p, colors.get("tint", "#EFEDE6"))
+        _exact_line(p, float(sec.get("height", 5.6)))
+        _set_font(p.add_run("  " + title), font, size, bold=weight >= 600, color=ink, spacing_em=tracking)
+    elif style == "index":
+        _set_font(p.add_run(f"{index:02d}  "), _font_name("mono"), max(7.0, size - 1.4),
+                  color=_color(colors.get("accent", "#3F4A56")))
+        _set_font(p.add_run(title), font, size, bold=weight >= 600, color=ink, spacing_em=tracking)
+        _bottom_border(p, colors.get("rule", "#D8D5CF"), float(sec.get("rule", 0.4)))
+    elif style == "plain":
+        _set_font(p.add_run(title), font, size, bold=weight >= 600, color=ink, spacing_em=tracking)
+    else:  # rule
+        _set_font(p.add_run(title), font, size, bold=weight >= 600,
+                  color=_color(colors.get("accent", "#1E5B4F")), spacing_em=tracking)
+        _bottom_border(p, colors.get("rule", "#1E5B4F"), float(sec.get("rule", 0.8)))
+
+
+def _entry_head(doc, spec: dict, header: str, meta: str, content_w: float) -> None:
+    entry = spec.get("entry") or {}
+    colors = spec.get("color") or {}
+    ink = _color(colors.get("ink", "#1A1917"))
+    meta_color = _color(colors.get(
+        "muted" if entry.get("metaColor") == "muted" else "soft",
+        colors.get("muted", "#867F72")))
+    font = _font_name(spec.get("family"))
+    title_size = float(entry.get("title", 10))
+    meta_size = float(entry.get("meta", 8.8))
+
+    p = doc.add_paragraph()
+    p.paragraph_format.space_before = Pt(float(entry.get("before", 2.4)) * 2.83465)
+    p.paragraph_format.space_after = Pt(0)
+    p.paragraph_format.keep_with_next = True
+    p.paragraph_format.tab_stops.add_tab_stop(_mm(content_w), WD_TAB_ALIGNMENT.RIGHT)
+
+    if header and meta and entry.get("order") == "time-first":
+        _set_font(p.add_run(meta), font, meta_size, color=meta_color)
+        p.add_run("\t")
+        _set_font(p.add_run(header), font, title_size, bold=float(entry.get("titleWeight", 700)) >= 600, color=ink)
+    elif header and meta:
+        _set_font(p.add_run(header), font, title_size, bold=float(entry.get("titleWeight", 700)) >= 600, color=ink)
+        p.add_run("\t")
+        _set_font(p.add_run(meta), font, meta_size, color=meta_color)
+    elif header:
+        _set_font(p.add_run(header), font, title_size, bold=float(entry.get("titleWeight", 700)) >= 600, color=ink)
+    elif meta:
+        _set_font(p.add_run(meta), font, meta_size, color=meta_color)
+
+
+def _bullet(doc, spec: dict, text: str) -> None:
+    bullet = spec.get("bullet") or {}
+    colors = spec.get("color") or {}
+    font = _font_name(spec.get("family"))
+    indent = float(bullet.get("indent", 3.2))
+    p = doc.add_paragraph()
+    p.paragraph_format.left_indent = _mm(indent)
+    p.paragraph_format.first_line_indent = _mm(-indent)
+    p.paragraph_format.space_before = Pt(0)
+    p.paragraph_format.space_after = Pt(float(bullet.get("space", 0.6)) * 2.83465)
+    p.paragraph_format.line_spacing = float(bullet.get("line", 1.62))
+    p.paragraph_format.tab_stops.add_tab_stop(_mm(indent), WD_TAB_ALIGNMENT.LEFT)
+    glyph = bullet.get("glyph", "•")
+    _set_font(p.add_run(glyph + "\t"), font, float(bullet.get("size", 9.2)),
+              color=_color(colors.get("muted", "#867F72")))
+    _set_font(p.add_run(text), font, float(bullet.get("size", 9.2)),
+              color=_color(colors.get("soft", colors.get("ink", "#1A1917"))))
+
+
+# ---------------------------------------------------------------- 入口
 
 def build_docx(data: dict, photo: Path | None = None) -> tuple[bytes, str]:
-    theme_key, theme = _theme(data)
+    key, spec = _resolve(data)
+    colors = spec.get("color") or {}
+    page = spec.get("page") or {}
+    family = spec.get("family", "sans")
+    body_font = _font_name(family)
+    para = spec.get("para") or {}
+
     doc = Document()
     section = doc.sections[0]
     section.page_width, section.page_height = Cm(21), Cm(29.7)
-    section.top_margin = Cm(theme["margin_top"])
-    section.bottom_margin = Cm(theme["margin_top"])
-    section.left_margin = Cm(theme["margin_side"])
-    section.right_margin = Cm(theme["margin_side"])
+    side = float(page.get("side", 17))
+    top = float(page.get("top", 13))
+    section.top_margin = _mm(top)
+    section.bottom_margin = _mm(top)
+    section.left_margin = _mm(side)
+    section.right_margin = _mm(side)
+    content_w = 210 - 2 * side
 
     normal = doc.styles["Normal"]
-    normal.font.name = theme["body_font"]
-    normal.font.size = Pt(theme["body_size"])
-    normal.font.color.rgb = INK
+    normal.font.name = body_font
+    normal.font.size = Pt(float(para.get("size", 9.2)))
+    normal.font.color.rgb = _color(colors.get("ink", "#1A1917"))
+    normal.paragraph_format.space_after = Pt(0)
+    normal.paragraph_format.line_spacing = 1.0
 
     basics = data.get("basics", {})
-    _header(doc, theme, theme_key, basics, photo)
+    _header(doc, spec, basics, photo)
 
     visible_index = 0
     for sec in data.get("sections", []):
@@ -297,50 +415,36 @@ def build_docx(data: dict, photo: Path | None = None) -> tuple[bytes, str]:
         if not body_exists:
             continue
         visible_index += 1
-        _section_heading(doc, theme, title, visible_index)
+        _section_heading(doc, spec, title, visible_index, content_w)
 
         if sec.get("type") == "text":
             for raw in (sec.get("text") or "").splitlines():
-                if raw.strip():
-                    q = doc.add_paragraph()
-                    q.paragraph_format.space_after = Pt(1)
-                    q.paragraph_format.line_spacing = theme["line"]
-                    _set_font(q.add_run(raw.strip()), theme["body_font"], theme["body_size"])
+                if not raw.strip():
+                    continue
+                q = doc.add_paragraph()
+                q.paragraph_format.line_spacing = float(para.get("line", 1.7))
+                q.paragraph_format.space_after = Pt(1)
+                _set_font(q.add_run(strip_bullet(raw)), body_font,
+                          float(para.get("size", 9.2)),
+                          color=_color(colors.get("soft", colors.get("ink", "#1A1917"))))
             continue
 
-        for entry in sec.get("entries", []):
+        for entry in entries:
             header = (entry.get("header") or "").strip()
             meta = (entry.get("meta") or "").strip()
-            bullets = [str(b).strip() for b in (entry.get("bullets") or []) if str(b).strip()]
+            bullets = [strip_bullet(b) for b in (entry.get("bullets") or []) if str(b).strip()]
+            bullets = [b for b in bullets if b]
             if not header and not meta and not bullets:
                 continue
             if header or meta:
-                q = doc.add_paragraph()
-                q.paragraph_format.space_before = Pt(4)
-                q.paragraph_format.space_after = Pt(1)
-                q.paragraph_format.keep_with_next = True
-                q.paragraph_format.tab_stops.add_tab_stop(Cm(21 - 2 * theme["margin_side"]), WD_TAB_ALIGNMENT.RIGHT)
-                if theme_key == "wangsh":
-                    if meta:
-                        _set_font(q.add_run(meta), theme["name_font"], theme["body_size"], bold=True)
-                    if header:
-                        q.add_run("\t")
-                        _set_font(q.add_run(header), theme["body_font"], theme["body_size"], bold=True)
-                else:
-                    if header:
-                        _set_font(q.add_run(header), theme["name_font"], theme["body_size"], bold=True)
-                    if meta:
-                        q.add_run("\t")
-                        _set_font(q.add_run(meta), theme["meta_font"], max(8, theme["body_size"] - 1.2), color=MUTED)
-            for bullet in entry.get("bullets", []):
+                _entry_head(doc, spec, header, meta, content_w)
+            if bullets and (header or meta):
+                gap = Pt(float((spec.get("entry") or {}).get("gap", 1.4)) * 2.83465)
+                doc.paragraphs[-1].paragraph_format.space_after = gap
+            for bullet in (entry.get("bullets") or []):
                 if not isinstance(bullet, str) or not bullet.strip():
                     continue
-                r = doc.add_paragraph()
-                r.paragraph_format.left_indent = Cm(0.5)
-                r.paragraph_format.first_line_indent = Cm(-0.3)
-                r.paragraph_format.space_after = Pt(1)
-                r.paragraph_format.line_spacing = theme["line"]
-                _set_font(r.add_run("· " + bullet.strip()), theme["body_font"], theme["body_size"])
+                _bullet(doc, spec, strip_bullet(bullet))
 
     buf = BytesIO()
     doc.save(buf)

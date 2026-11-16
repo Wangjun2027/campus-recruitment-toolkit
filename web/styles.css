@@ -510,7 +510,7 @@ button { cursor: pointer; }
 .modal-head .x { margin-left: auto; }
 .modal-body { padding: 22px; overflow: auto; }
 .modal-body.flush { padding: 0; background: #ece6d9; }
-#modalDesign .modal-box { width: min(720px, 92vw); }
+#modalDesign .modal-box { width: min(780px, 94vw); }
 #modalJobs .modal-box { width: min(1000px, 96vw); }
 #modalApplications .modal-box { width: min(620px, 92vw); }
 #modalTata .modal-box { width: min(680px, 92vw); }
@@ -643,7 +643,7 @@ button { cursor: pointer; }
   display: flex; justify-content: center; align-items: flex-start;
 }
 .layout-preview-stage .preview-wrap { padding: 0; }
-.layout-preview-stage .a4 { transform-origin: top center; }
+.layout-preview-stage .sheet { margin: 0 auto; }
 .layout-foot {
   display: flex; align-items: center; justify-content: space-between;
   gap: 12px; padding: 10px 18px; border-top: 1px solid var(--line);
@@ -747,7 +747,7 @@ button { cursor: pointer; }
 .job-actions a:hover { color: var(--accent); }
 .job-empty { padding: 26px; text-align: center; color: var(--muted); font-size: 12.5px; }
 
-.design-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.design-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .design-card {
   display: grid; gap: 10px; padding: 10px; cursor: pointer; background: #fff;
   border: 1px solid var(--line); border-radius: 4px;
@@ -756,25 +756,13 @@ button { cursor: pointer; }
 .design-card:hover { border-color: #c9bea8; }
 .design-card.on { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(30,91,79,.09); }
 .d-thumb {
-  aspect-ratio: 3 / 4; background: #fff; border: 1px solid #e7e1d5; border-radius: 2px;
-  padding: 11px 10px; display: grid; gap: 4px; align-content: start;
+  position: relative; aspect-ratio: 210 / 297; overflow: hidden;
+  background: #fff; border: 1px solid #e7e1d5; border-radius: 2px;
   box-shadow: 0 3px 10px rgba(23,22,19,.06);
 }
-.dn { height: 9px; width: 52%; background: #1a1917; border-radius: 1px; }
-.dm { height: 3px; width: 74%; background: #cdc5b5; }
-.ds { height: 6px; width: 32%; background: #1e5b4f; margin-top: 5px; }
-.dl { height: 3px; background: #ded8c9; }
-.dl.lg { width: 94%; } .dl.md { width: 72%; }
-.t-modern { padding-top: 14px; }
-.t-modern .dn { height: 12px; width: 46%; }
-.t-modern .ds { background: #1a1917; width: 28%; height: 5px; border-bottom: 1px solid #cfc9bb; }
-.t-compact { padding: 8px; gap: 2.5px; }
-.t-compact .dn { height: 7px; width: 46%; }
-.t-compact .ds { height: 4px; width: 30%; margin-top: 2px; }
-.t-compact .dl { height: 2px; }
-.t-wangsh .dn { height: 12px; width: 48%; }
-.t-wangsh .ds { width: 94%; height: 8px; background: #414141; margin-top: 4px; }
-.t-wangsh .dl { background: #e2ddd2; }
+/* 缩略图只呈现第一页，多页简历不会被压成看不清的一条 */
+.d-thumb .sheet { position: absolute; top: 0; left: 0; margin: 0; box-shadow: none; height: 296.8mm; overflow: hidden; }
+.d-thumb .d-mask { position: absolute; inset: auto 0 0 0; height: 26px; background: linear-gradient(rgba(255,255,255,0), #fff); pointer-events: none; }
 .d-info { display: grid; gap: 3px; }
 .d-info b { display: flex; align-items: center; gap: 6px; font-size: 12.5px; }
 .d-info b i {
@@ -814,79 +802,12 @@ button { cursor: pointer; }
   white-space: pre-wrap; color: var(--ink-2);
 }
 
-/* A4 预览 */
-.preview-wrap { padding: 30px; display: grid; gap: 24px; justify-items: center; }
-.a4 {
-  width: 794px; min-height: 1123px; background: #fff; padding: 62px 70px;
-  box-shadow: 0 10px 30px -10px rgba(23,22,19,.35);
-  color: #191817;
-  font-family: var(--sans);
-}
-.a4 .p-name { font-family: var(--serif); font-size: 30px; font-weight: 600; letter-spacing: .02em; }
-.a4 .p-meta { font-size: 11.5px; color: #5f5a50; margin-top: 6px; }
-.a4 .p-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 26px; }
-.a4 .p-id { min-width: 0; }
-.a4 .p-photo { width: 96px; height: 128px; object-fit: cover; flex: none; border: 1px solid #d8d2c3; }
-.a4 .p-sec { margin-top: 24px; }
-.a4 .p-sec-t {
-  font-size: 13px; font-weight: 700; letter-spacing: .04em; color: #1e5b4f;
-  border-bottom: 1px solid #d8d2c3; padding-bottom: 5px; margin-bottom: 9px;
-}
-.a4 .p-idx { font-family: var(--mono); font-style: normal; font-size: 9px; letter-spacing: .08em; color: #9a9384; margin-right: 7px; vertical-align: 1px; }
-.a4 .p-entry { margin-bottom: 11px; }
-.a4 .p-entry-h { display: flex; justify-content: space-between; gap: 12px; font-size: 12.5px; font-weight: 600; }
-.a4 .p-entry-h .m { font-family: var(--mono); font-weight: 400; color: #6d675c; font-size: 10.5px; }
-.a4 .p-bullet { font-size: 11.8px; line-height: 1.75; padding-left: 12px; text-indent: -12px; color: #26231e; }
-.a4 .p-bullet::before { content: "· "; }
-.a4 .p-text { font-size: 11.8px; line-height: 1.8; color: #26231e; }
-
-/* 模板：现代 */
-.a4.tpl-modern { padding: 54px 64px; font-family: var(--sans); }
-.a4.tpl-modern .p-name { font-family: var(--sans); font-size: 34px; font-weight: 600; letter-spacing: -.01em; }
-.a4.tpl-modern .p-meta { font-size: 10.5px; color: #6b665c; letter-spacing: .02em; }
-.a4.tpl-modern .p-photo { width: 88px; height: 117px; border-color: #cfc9bb; }
-.a4.tpl-modern .p-sec { margin-top: 22px; }
-.a4.tpl-modern .p-sec-t {
-  color: #191817; font-size: 10.5px; font-weight: 700; letter-spacing: .18em;
-  border-bottom: 1px solid #cfc9bb; padding-bottom: 6px; margin-bottom: 10px;
-}
-.a4.tpl-modern .p-entry { margin-bottom: 12px; }
-.a4.tpl-modern .p-entry-h { font-size: 11.5px; }
-.a4.tpl-modern .p-entry-h .m { font-size: 9.5px; }
-.a4.tpl-modern .p-bullet, .a4.tpl-modern .p-text { font-size: 11px; line-height: 1.7; }
-
-/* 模板：网申版（参照蒋文林简历：大名字、右上照片、深灰章节条、左时间右机构） */
-.a4.tpl-wangsh { padding: 40px 52px; }
-.a4.tpl-wangsh .p-name { font-family: var(--sans); font-size: 34px; font-weight: 700; letter-spacing: .01em; }
-.a4.tpl-wangsh .p-meta { font-size: 10.6px; color: #2f2d28; margin-top: 7px; line-height: 1.65; }
-.a4.tpl-wangsh .p-meta-row {
-  display: flex; flex-wrap: wrap; align-items: baseline; gap: 1px 7px;
-  margin-top: 5px; font-size: 10.4px; line-height: 1.55;
-}
-.a4.tpl-wangsh .p-meta-row .mi { display: inline-flex; align-items: baseline; gap: 4px; }
-.a4.tpl-wangsh .p-meta-row em { font-style: normal; font-size: 9.4px; letter-spacing: .03em; color: #8a8377; }
-.a4.tpl-wangsh .p-meta-row b { font-weight: 400; color: #26241f; }
-.a4.tpl-wangsh .p-meta-row .mdot { font-style: normal; color: #b7af9f; }
-.a4.tpl-wangsh .p-photo { width: 104px; height: 144px; border: none; }
-.a4.tpl-wangsh .p-sec { margin-top: 22px; }
-.a4.tpl-wangsh .p-sec-t {
-  display: flex; align-items: center; height: 27px; padding: 0;
-  background: #414141; color: #fff; border: none; margin-bottom: 9px;
-  font-size: 11.5px; font-weight: 700; letter-spacing: .03em;
-}
-.a4.tpl-wangsh .p-ico {
-  width: 27px; height: 27px; flex: none; margin-right: 9px;
-  background: #2b2b2b; display: grid; place-items: center;
-}
-.a4.tpl-wangsh .p-ico svg { width: 13px; height: 13px; fill: none; stroke: #fff; stroke-width: 1.6; }
-.a4.tpl-wangsh .p-entry { margin-bottom: 10px; }
-.a4.tpl-wangsh .p-entry-h { flex-direction: row-reverse; font-size: 11.5px; }
-.a4.tpl-wangsh .p-entry-h span:first-child { text-align: right; font-weight: 700; }
-.a4.tpl-wangsh .p-entry-h .m { font-family: var(--sans); font-size: 11.5px; font-weight: 700; color: #191817; }
-.a4.tpl-wangsh .p-bullet { font-size: 10.6px; line-height: 1.7; padding-left: 11px; text-indent: -11px; }
-.a4.tpl-wangsh .p-bullet::before { content: "•  "; }
-.a4.tpl-wangsh .p-text { font-size: 10.6px; line-height: 1.7; }
-
+/* A4 预览：.sheet 的版式在 resume.css，这里只负责舞台 */
+.preview-wrap { padding: 0; display: grid; gap: 24px; justify-items: center; }
+.preview-stage { display: flex; justify-content: center; padding: 26px 22px 34px; }
+.preview-stage .sheet { box-shadow: 0 10px 30px -10px rgba(23,22,19,.35); }
+.preview-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+#modalPreview .modal-head .x { margin-left: 0; }
 /* 编辑区：求职意向与更多网申信息 */
 .sub-block { border-top: 1px dashed var(--line); padding-top: 12px; display: grid; gap: 10px; }
 .sub-label { font-size: 10.5px; letter-spacing: .12em; color: var(--muted); text-transform: uppercase; }
@@ -911,17 +832,6 @@ details.more[open] summary { margin-bottom: 10px; color: var(--ink); }
 .module-card span { font-size: 11px; color: var(--muted); line-height: 1.5; padding-right: 40px; }
 .module-card i { position: absolute; right: 12px; top: 11px; font-style: normal; font-size: 11px; color: var(--accent); }
 .module-card.has { opacity: .55; }
-
-/* 模板：紧凑 */
-.a4.tpl-compact { padding: 44px 54px; }
-.a4.tpl-compact .p-name { font-size: 24px; }
-.a4.tpl-compact .p-meta { font-size: 10.5px; margin-top: 4px; }
-.a4.tpl-compact .p-photo { width: 76px; height: 101px; }
-.a4.tpl-compact .p-sec { margin-top: 16px; }
-.a4.tpl-compact .p-sec-t { font-size: 11.5px; padding-bottom: 3px; margin-bottom: 6px; border-bottom-color: #e2dccd; }
-.a4.tpl-compact .p-entry { margin-bottom: 7px; }
-.a4.tpl-compact .p-entry-h { font-size: 11.5px; }
-.a4.tpl-compact .p-bullet, .a4.tpl-compact .p-text { font-size: 10.6px; line-height: 1.6; }
 
 /* Toast */
 .toast {
@@ -956,7 +866,7 @@ details.more[open] summary { margin-bottom: 10px; color: var(--ink); }
   .grid-3 { grid-template-columns: 1fr; }
 }
 @media (max-width: 760px) {
-  .design-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .design-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 }
 @media (max-width: 640px) {
   .actions .btn.ghost { padding: 6px 8px; }
@@ -967,7 +877,6 @@ details.more[open] summary { margin-bottom: 10px; color: var(--ink); }
   .entry-head { flex-wrap: wrap; }
   .entry-head .input.meta { max-width: none; text-align: left; }
   .design-grid { grid-template-columns: 1fr; }
-  .d-thumb { aspect-ratio: 16 / 7; }
   .module-grid { grid-template-columns: 1fr; }
   .photo-row { flex-wrap: wrap; }
   .photo-actions { margin-left: 0; }
