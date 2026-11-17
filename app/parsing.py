@@ -26,7 +26,9 @@ DATE_RANGE_RE = re.compile(
     r"(?:(?:19|20)\d{2}\s*[.\-/年]\s*(?:\d{1,2}\s*月?)?|至今|今|现在|在职)"
 )
 SINGLE_DATE_RE = re.compile(r"(?:19|20)\d{2}\s*[.\-/年]\s*\d{1,2}\s*月?")
-BULLET_RE = re.compile(r"^[\-•·▪◦*＊>＞]\s*|^\d{1,2}[.、)]\s*")
+# 符号集与 textnorm._LEAD_BULLET 保持一致：PDF / Word 里的实心圆点常被抽成
+# ● ○ ◆ ▪ ※ ‣，旧表只认 • · ▪ ◦，这些行会被当成正文并入上一条要点。
+BULLET_RE = re.compile(r"^[\-•·▪◦●○◆◇■□※‣∙*＊>＞]\s*|^\d{1,2}[.、)]\s*")
 URL_RE = re.compile(r"(?:https?://|www\.|github\.com/)[^\s，。；、）)]+")
 
 SECTION_KEYWORDS: list[tuple[str, tuple[str, ...]]] = [
@@ -54,6 +56,25 @@ TABLE_SECTION_ALIASES = {
 }
 
 BULLET_MARK = "\x00"
+
+# 「别名 -> 章节」扁平表：章节标题只认整行等于别名，不再用包含匹配。
+# 旧做法 `key in bare and len(bare) <= len(key)+4` 会把「熟悉技能要求」「参与项目」
+# 「获得荣誉」这类正文短句判成章节标题，整段正文被提前截断。
+_SECTION_ALIAS: dict[str, str] = {}
+for _title, _keys in SECTION_KEYWORDS:
+    for _key in _keys:
+        _SECTION_ALIAS.setdefault(_key, _title)
+for _alias, _title in TABLE_SECTION_ALIASES.items():
+    _SECTION_ALIAS.setdefault(_alias, _title)
+
+# 一个标题里同时写两个章节（「技能证书与荣誉奖项」）时，两段都必须是别名才算标题
+_SECTION_JOIN_RE = re.compile(r"[及与和、/]")
+
+# 以这些词开头的短句按正文处理，避免「熟悉技能要求」被认成「技能证书」章节
+_SECTION_VERB_PREFIX = (
+    "熟悉", "掌握", "了解", "熟练", "精通", "具备", "具有", "参与", "参加", "获得",
+    "荣获", "负责", "完成", "协助", "配合", "担任", "通过", "擅长", "能够", "独立",
+)
 
 CITIES = (
     "北京 上海 广州 深圳 杭州 南京 成都 武汉 西安 天津 重庆 苏州 长沙 郑州 青岛 合肥 "
@@ -392,17 +413,36 @@ def extract_text(filename: str, raw: bytes) -> str:
 
 
 def _is_section_header(line: str) -> str | None:
-    if len(line) > 16:
+    """只把「整行就是一个章节名」当成章节标题。
+
+    旧实现按包含匹配（`key in bare`）放宽，正文里出现「技能」「项目」「荣誉」的
+    短句会被当成章节标题，导致上一节被提前 flush、后续正文错挂到新章节下。
+    现在改为：去符号后的整行必须等于别名；两个别名用「及/与/和」连接也接受。
+    """
+    text = line.strip()
+    if not text or len(text) > 20:
         return None
-    if DATE_RANGE_RE.search(line) or SINGLE_DATE_RE.search(line):
+    if DATE_RANGE_RE.search(text) or SINGLE_DATE_RE.search(text):
         return None
-    if line.endswith(("。", "；", "，", ":")):
+    if text.endswith(("。", "；", "，", ",")):
         return None
-    bare = re.sub(r"[\s|·•\-—_:：]", "", line)
-    for title, keys in SECTION_KEYWORDS:
-        for key in keys:
-            if bare == key or (key in bare and len(bare) <= len(key) + 4):
-                return title
+    bare = re.sub(r"[\s|·•\-—_:：]", "", text)
+    bare = re.sub(r"[（(][^）)]{0,12}[）)]", "", bare).strip()
+    if not bare:
+        return None
+    # 以动词/程度词开头的短句是正文，不是标题（「熟悉技能要求」「参与项目管理」「获得荣誉」）。
+    # 这是旧包含匹配最主要的误判来源；合法标题不会以这些词开头。
+    if bare.startswith(_SECTION_VERB_PREFIX):
+        return None
+    if bare in _SECTION_ALIAS:
+        return _SECTION_ALIAS[bare]
+    parts = [p for p in _SECTION_JOIN_RE.split(bare) if p]
+    if len(parts) >= 2 and all(p in _SECTION_ALIAS for p in parts):
+        return _SECTION_ALIAS[parts[0]]
+    # 「科研项目经历」「技能专长」「校园经历一览」：章节名外加少量限定词，仍算标题。
+    for alias, title in _SECTION_ALIAS.items():
+        if alias in bare and len(bare) <= len(alias) + 4:
+            return title
     return None
 
 
@@ -472,7 +512,10 @@ def _split_entries(lines: list[str]) -> list[dict]:
         if DATE_RANGE_RE.search(line):
             return True
         if "|" in line or "｜" in line:
-            return True
+            # 竖线是「表头行」的弱信号，不能单独定案：「项目组完成 A | B | C 三个模块」这类
+            # 正文也会带竖线。要求分段不多、每段短，才认为是被摊平的条目头。
+            segs = [s for s in re.split(r"[|｜]", line) if s.strip()]
+            return len(segs) <= 3 and all(len(s) <= 30 for s in segs) and len(line) <= 60
         if len(line) <= 34 and re.search(r"(大学|学院|学校|中学|公司|集团|科技|有限|局|研究院|研究所|中心|银行|医院|事务所|实验室|项目组)", line):
             return True
         return False
@@ -527,9 +570,15 @@ def _split_entries(lines: list[str]) -> list[dict]:
             entries[-1]["bullets"].extend(pending)
         else:
             entries.append({"header": "", "meta": "", "bullets": pending})
+    cleaned: list[dict] = []
     for entry in entries:
         merge_wrapped(entry)
-    return [e for e in entries if e["header"] or e["bullets"]]
+        bullets = [b for b in entry["bullets"] if str(b).strip()]
+        header = (entry.get("header") or "").strip()
+        if not header and not bullets:
+            continue  # 空条目（只有 meta 或全是空行）不留在结构里
+        cleaned.append({"header": header, "meta": entry.get("meta", ""), "bullets": bullets})
+    return cleaned
 
 
 def parse_resume_text(text: str) -> dict:
