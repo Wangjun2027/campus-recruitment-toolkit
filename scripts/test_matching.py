@@ -110,12 +110,46 @@ def main() -> int:
     gate = next(g for g in other["gates"] if g["name"] == "工作地")
     check("异地仍判待确认", gate["status"], "unknown")
 
+    # ---- 门槛顺序：学历 → 专业 → 英语四六级 → 其他（工作地） ----
+    def with_english(text: str) -> dict:
+        data = resume("长沙理工大学 / 本科", ["交通学院 / 交通运输"])
+        data["sections"].append({"title": "技能证书", "type": "text", "text": text})
+        return data
+
+    en_job = {**SOFTWARE_JOB, "majors": "交通运输、交通工程", "degree": "本科",
+              "city": "长沙市", "require": "英语六级，能读写英文技术文档"}
+    six_data = with_english("英语六级 512；CET-6")
+    four_data = with_english("英语四级 486；CET-4")
+
+    six = jobs.match_one(six_data, en_job)
+    four = jobs.match_one(four_data, en_job)
+    check("六级过六级门槛",
+          next(g for g in six["gates"] if g["name"] == "英语")["status"], "pass")
+    check("四级卡在六级门槛",
+          next(g for g in four["gates"] if g["name"] == "英语")["status"], "fail")
+    check("英语门槛失败即不通过", four["verdict"]["key"], "blocked")
+    check("门槛顺序固定",
+          [g["name"] for g in six["gates"]][:3], ["学历", "专业", "英语"])
+
+    soft = jobs.match_one(four_data, {**en_job, "require": "英语六级优先"})
+    check("「优先」不算门槛", [g["name"] for g in soft["gates"]].count("英语"), 0)
+    blank_en = jobs.match_one(resume("长沙理工大学 / 本科", ["交通学院 / 交通运输"]), en_job)
+    check("简历未写四六级只标待确认",
+          next(g for g in blank_en["gates"] if g["name"] == "英语")["status"], "unknown")
+
+    # 专业明确限了而简历不在其中 → 硬门槛不通过；大类对不上仍只标待确认
+    mismatch_job = {**en_job, "majors": "软件工程、计算机科学与技术", "require": ""}
+    mismatch = jobs.match_one(six_data, mismatch_job)
+    check("专业不符按不通过处理",
+          next(g for g in mismatch["gates"] if g["name"] == "专业")["status"], "fail")
+    check("专业不符不通过判定", mismatch["verdict"]["key"], "blocked")
+
     if wrong:
         print("匹配回归测试失败：")
         for item in wrong:
             print("  -", item)
         return 1
-    print("匹配回归测试通过：专业抽取、学校名隔离、大类待确认、不限语义、缺失语义、城市归一")
+    print("匹配回归测试通过：专业抽取、学校名隔离、大类待确认、不限语义、缺失语义、城市归一、门槛顺序（学历→专业→四六级）")
     return 0
 
 

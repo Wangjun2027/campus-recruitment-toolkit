@@ -438,18 +438,6 @@ def _gates(data: dict, jd: str) -> list[dict]:
     if major_gate:
         out.append(major_gate)
 
-    m = re.search(r"(\d+)\s*年(?:以上|及以上)?(?:的)?(?:相关)?(?:工作|从业|项目)?(?:经验)", jd)
-    if m:
-        need_years = int(m.group(1))
-        months = _experience_months(data)
-        if months is None:
-            status, note = "unknown", "简历里的工作/实习时间段不足，无法判断累计年限"
-        elif months >= need_years * 12:
-            status, note = "pass", f"按时间区间估算约 {round(months / 12, 1)} 年"
-        else:
-            status, note = "fail", f"按时间区间估算约 {round(months / 12, 1)} 年，低于要求"
-        out.append({"name": "经验年限", "requirement": f"{need_years} 年", "status": status, "note": note})
-
     req_lang = [v for k, v in LANG_LEVELS.items() if k in jd.lower()]
     if req_lang:
         need = max(req_lang)
@@ -463,6 +451,20 @@ def _gates(data: dict, jd: str) -> list[dict]:
         else:
             note = "简历未写语言成绩"
         out.append({"name": "语言", "requirement": label, "status": status, "note": note})
+
+    # 门槛顺序：学历 → 专业 → 英语四六级 → 其他（经验年限、工作地）
+    m = re.search(r"(\d+)\s*年(?:以上|及以上)?(?:的)?(?:相关)?(?:工作|从业|项目)?(?:经验)", jd)
+    if m:
+        need_years = int(m.group(1))
+        months = _experience_months(data)
+        if months is None:
+            status, note = "unknown", "简历里的工作/实习时间段不足，无法判断累计年限"
+        elif months >= need_years * 12:
+            status, note = "pass", f"按时间区间估算约 {round(months / 12, 1)} 年"
+        else:
+            status, note = "fail", f"按时间区间估算约 {round(months / 12, 1)} 年，低于要求"
+        out.append({"name": "经验年限", "requirement": f"{need_years} 年",
+                    "status": status, "note": note})
 
     jd_cities = [c for c in CITIES if c in jd]
     resume_city = (data.get("basics") or {}).get("city", "")

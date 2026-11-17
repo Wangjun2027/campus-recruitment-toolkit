@@ -832,6 +832,43 @@ def city_match(resume_city: str, job_city: str) -> tuple[str, str]:
     return "mismatch", f"意向城市 {mine['cities'][0]}，岗位在 {job_city}"
 
 
+_EN_SIX = re.compile(r"cet[-_ ]?6|cet6|大学英语六级|英语六级|六级|专[业八]|tem[-_ ]?[468]", re.I)
+_EN_FOUR = re.compile(r"cet[-_ ]?4|cet4|大学英语四级|英语四级|四级", re.I)
+
+
+def english_level(text: str) -> int:
+    """文本里的英语等级：0 未写 / 4 四级 / 6 六级（专八按六级计）。
+
+    只认四六级这类可判定的等级；「英语良好」这种描述不给分，避免把模糊表述
+    当成硬条件。招聘公告里的「优先」由调用方另行排除。
+    """
+    raw = str(text or "")
+    if _EN_SIX.search(raw):
+        return 6
+    if _EN_FOUR.search(raw):
+        return 4
+    return 0
+
+
+def job_english_need(job: dict) -> tuple[int, str]:
+    """岗位要求的英语等级与原文依据。返回 (0|4|6, 依据片段)。
+
+    分段判断：「六级优先」「通过四级者优先」这类是加分项，不设门槛；
+    同一段里出现多个等级取最高。只看任职要求/职位描述/关键词/标题，不看福利。
+    """
+    text = " ".join(str(job.get(k) or "") for k in ("require", "descript", "keywords", "title"))
+    best, evidence = 0, ""
+    for segment in re.split(r"[。；;\n，,、/|]", text):
+        level = english_level(segment)
+        if not level:
+            continue
+        if "优先" in segment or "加分" in segment:
+            continue
+        if level > best:
+            best, evidence = level, segment.strip()[:40]
+    return best, evidence
+
+
 def resume_context(data: dict) -> dict:
     """把简历侧信号算一次，供成百上千次打分复用。
 
@@ -840,12 +877,14 @@ def resume_context(data: dict) -> dict:
     """
     level, level_word = resume_degree(data)
     basics = data.get("basics") or {}
+    text = plain_text(data).lower()
     return {
-        "text": plain_text(data).lower(),
+        "text": text,
         "major": resume_major(data),
         "level": level,
         "level_word": level_word,
         "city": (basics.get("intent_city") or basics.get("city") or "").strip(),
+        "english": english_level(text),
     }
 
 
@@ -933,6 +972,7 @@ def match_one(data: dict, job: dict, ctx: dict | None = None, terms: list[str] |
     major = ctx["major"]
     level, level_word = ctx["level"], ctx["level_word"]
     resume_city = ctx["city"]
+    resume_en = ctx.get("english", 0)
 
     gates: list[dict] = []
     degree_state, need = _degree_state(job.get("degree", ""))
@@ -986,9 +1026,25 @@ def match_one(data: dict, job: dict, ctx: dict | None = None, terms: list[str] |
                                   "是否覆盖需自行确认"})
             major_status = "broad"
         else:
-            gates.append({"name": "专业", "requirement": "、".join(job_majors[:3]), "status": "unknown",
-                          "note": f"简历专业是{major}，不在需求专业里，跨专业能否投递需自行确认"})
+            # 专业是硬门槛：明确限了专业而简历不在其中，按不通过处理。
+            # 「大类对得上」的情况已经走上面的 broad 分支，只标待确认，不误杀。
+            gates.append({"name": "专业", "requirement": "、".join(job_majors[:3]), "status": "fail",
+                          "note": f"简历专业是{major}，不在需求专业内；跨专业投递需自行确认"})
             major_status = "mismatch"
+
+    # 英语四六级：排在学历/专业之后、工作地之前，是第三道硬门槛
+    en_need, en_evidence = job_english_need(job)
+    if en_need:
+        label = "英语六级" if en_need == 6 else "英语四级"
+        if not resume_en:
+            gates.append({"name": "英语", "requirement": label, "status": "unknown",
+                          "note": f"简历未写四六级成绩；岗位明确要求{label}，补上后才能判断"})
+        elif resume_en >= en_need:
+            gates.append({"name": "英语", "requirement": label, "status": "pass",
+                          "note": f"简历为{'英语六级' if resume_en == 6 else '英语四级'}"})
+        else:
+            gates.append({"name": "英语", "requirement": label, "status": "fail",
+                          "note": f"简历为英语四级，低于岗位要求的{label}（依据：{en_evidence}）"})
 
     job_city = (job.get("city") or "").strip()
     city_state, city_note = city_match(resume_city, job_city)
