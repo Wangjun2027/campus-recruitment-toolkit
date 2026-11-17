@@ -28,7 +28,7 @@
 
 冒烟实测（`scripts/smoke_test.py`）：样例简历解析出 4 个章节（城市行归入 basics 后「概要」为空，不再单独成章），JD 分析能正常返回匹配分与缺失项、命中 2 条弱动词风险；导出 37,723 字节 / 16 段（段落数比旧版少 2，是因为头部预建段落池已按实际行数回收，不再留空白行）；版本 V1 创建成功。
 
-回归脚本：`test_matching.py`（专业抽取 / 缺失语义 / 城市归一）、`test_reparse.py`（章节 ID / 合并 / 保留用户章节）、`test_parsing.py`（姓名 / 城市 / 重复章节）、`test_cache.py`（二次查询结果一致，且二次查询、翻页、换筛选 <300ms、公司聚合 <500ms）。
+回归脚本：`test_matching.py`（专业抽取 / 缺失语义 / 城市归一）、`test_reparse.py`（章节 ID / 合并 / 保留用户章节）、`test_parsing.py`（姓名 / 城市 / 重复章节）、`test_analysis.py`（JD 招聘版头过滤）、`test_cache.py`（二次查询结果一致，且二次查询、翻页、换筛选 <300ms、公司聚合 <500ms）。
 
 另外用一份带硬门槛的 JD（硕士 / 3 年经验 / 英语六级 / 工作地北京）复测：学历与经验年限判 `fail`、语言 `pass`、工作地 `unknown`，结论直接落到「门槛不通过」，分数位显示 `—`。
 
@@ -95,7 +95,7 @@ Stop-Process -Id $c.OwningProcess
 │  └─ tata-link/            桥接扩展（MV3）
 ├─ scripts/
 │  ├─ smoke_test.py
-│  ├─ test_matching.py / test_reparse.py / test_parsing.py / test_cache.py
+│  ├─ test_matching.py / test_reparse.py / test_parsing.py / test_analysis.py / test_cache.py
 │  ├─ check_bullets.py   要点体检（只读，不写库）
 │  └─ test_tata_mapping.py
 ├─ data/             workbench.db、uploads/、exports/、photos/
@@ -219,7 +219,7 @@ data ─┬─ web/render.js ─┬─ 应用内预览（.sheet，按窗口缩�
 3. **同义词**：`土建` 归到 `土木`，`施工工艺` 归到 `施工`，`质量管理/质检/品质` 归到 `质量`；薪资（如 `6k-7k`）不参与关键词匹配。
 4. **结论**：75+ 强匹配、60-74 可投、45-59 谨慎、30-44 不建议、30 以下明显不匹配。
 
-「任职要求 / 任职资格 / 岗位要求」之后的段落才算硬性要求，岗位职责里的词只算加分项。
+「任职要求 / 任职资格 / 岗位要求」之后的段落才算硬性要求，岗位职责里的词只算加分项。JD 开头的「招聘岗位 / 招聘要求 / 招聘人数」按版头处理，不把「招聘」当能力；只有招聘专员 / 经理 / 主管等招聘岗才保留这个词。
 
 ## 岗位匹配分怎么算（`app/jobs.py`）
 

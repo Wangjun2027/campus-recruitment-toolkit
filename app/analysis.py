@@ -30,7 +30,13 @@ TERMS: dict[str, tuple[str, ...]] = {
 }
 
 MUST_HINTS = ("必须", "要求", "需要", "熟悉", "掌握", "精通", "具备", "优先", "加分", "任职资格", "岗位职责")
-REQ_HEAD_RE = re.compile(r"(任职要求|任职资格|岗位要求|职位要求|我们希望你|你需要具备|要求如下|任职条件)")
+REQ_HEAD_RE = re.compile(
+    r"(任职要求|任职资格|岗位要求|职位要求|我们希望你|你需要具备|要求如下|任职条件|"
+    r"招聘要求|招聘条件|招聘对象|应聘条件|应聘要求)"
+)
+# 只有真正的招聘岗（HR）才把“招聘”当能力；普通 JD 的“招聘岗位/招聘要求/招聘人数”
+# 是版头或动作词，不是要求。旧正则把“招聘岗”也算进来，导致每条 JD 都多一个假要求。
+RECRUIT_ROLE_RE = re.compile(r"招聘(?:专员|经理|主管|管理|渠道|策略|体系|顾问|官|HR|hr)")
 
 # 只做“词形归一”，不改变原词表：同一能力的不同写法算同一个要求。
 TERM_ALIASES: dict[str, str] = {
@@ -247,6 +253,9 @@ def _extract_terms_cached(jd: str) -> tuple[str, ...]:
         if low in found or any(low in f for f in found):
             continue
         found.append(low)
+    # “招聘”只在招聘岗里算能力；普通岗位 JD 的“招聘岗位/招聘要求”是版头，不应进关键词。
+    if "招聘" in found and not RECRUIT_ROLE_RE.search(jd_clean):
+        found.remove("招聘")
     return tuple(found[:32])
 
 
@@ -541,9 +550,10 @@ def _must_terms(jd: str, terms: list[str]) -> list[str]:
     block = jd[head.start():] if head else jd
     must = [t for t in terms if _term_matches(block.lower(), t)]
     # “招聘土木工程师”里的“招聘”是在说动作，不是要求；只有招聘专员/招聘管理这类岗位才保留。
-    if "招聘" in must and not re.search(r"招聘(专员|经理|主管|管理|渠道|策略|流程|体系|岗)", jd):
+    if "招聘" in must and not RECRUIT_ROLE_RE.search(jd):
         must.remove("招聘")
-    return must or terms
+    allowed = [t for t in terms if t != "招聘" or RECRUIT_ROLE_RE.search(jd)]
+    return must or allowed
 
 
 def analyze_rule(data: dict, jd: str) -> dict:
