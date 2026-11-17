@@ -71,6 +71,21 @@ def main() -> int:
     only_linked = portals.listing(status="linked", limit=500)
     check("linked 筛选只含已配置", all(row["has_url"] for row in only_linked["items"]))
 
+    # 「校招岗位 N」要能落到集团下属公司：集团名本身在岗位库里往往没有岗位
+    from app import jobs  # noqa: E402
+
+    group = next((row for row in listing["items"] if len(row["pool_keys"]) > 1), None)
+    check("存在多单位集团", group is not None)
+    if group:
+        scoped = jobs.company_rows(keys=group["pool_keys"], limit=60)
+        check("keys 限定公司范围", scoped["total"] == len(group["pool_keys"]),
+              f"{scoped['total']} != {len(group['pool_keys'])}")
+        check("keys 岗位合计与入口一致",
+              sum(item["job_count"] for item in scoped["items"]) == group["job_count"],
+              f"{sum(item['job_count'] for item in scoped['items'])} != {group['job_count']}")
+        plain = jobs.company_rows(keyword="不存在的企业名XYZ", limit=5)
+        check("无关键词时不串组", plain["total"] == 0)
+
     # 写回：用临时配置，避免测试把真配置改了
     tmp = Path(tempfile.mkdtemp(prefix="soe-portals-"))
     clone = tmp / "soe-portals.json"

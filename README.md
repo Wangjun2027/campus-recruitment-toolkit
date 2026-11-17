@@ -368,7 +368,7 @@ data ─┬─ web/render.js ─┬─ 应用内预览（.sheet，按窗口缩�
 | GET | `/api/jobs/meta` | 岗位库概况：`total`、`kinds`（宣讲会 / 校内 / 非校内各自的岗位数与场次数，宣讲会另给 `past/upcoming` 与 `events_past/events_upcoming`）、`schools`（每校 `jobs/xuan/campus/off`，宣讲会另给 `xuan_past/xuan_now`） |
 | POST | `/api/jobs/sync` | 从三份校内岗位 `jobs.json`、`<仓库根目录>\宣讲会岗位归档` 的宣讲会岗位快照（含江西 `jobs-platform.json` 与三份 `jobs_history.json`）、湖南/湖北/江西非校内公告、江西在线职位导入岗位库；校内岗位按扁平 `data[]` 读，宣讲会/非校内按 `data[].jobs[]` 读；未结束岗位整表替换，已结束的宣讲会保留；按文件路径打 `kind` 标签；设了 `JOBS_SOURCE` 就只用指定的文件 |
 | GET | `/api/jobs` | `school` / `q` / `kind` / `status` / `limit` / `offset`；`kind` 取 `宣讲会`、`校内`（也接受 `校内岗位`）或 `非校内`，不传为全部；`status` 取 `past`（已结束）或 `upcoming`（未开始），只对宣讲会生效；带 `resume_id` 时每条附匹配分 |
-| GET | `/api/companies` | 按公司分组：`school` / `q` / `kind` / `min_jobs` / `limit` / `offset`；返回公司名、性质、行业、规模、logo、岗位数、覆盖学校、前 6 个岗位名；带 `resume_id` 时附 `best`（该公司当前筛选下匹配最高的岗位与分数） |
+| GET | `/api/companies` | 按公司分组：`school` / `q` / `kind` / `min_jobs` / `limit` / `offset`，`keys`（逗号分隔 `company_key`）把范围限定到某家集团的下属公司（国企入口「校招岗位 N」用它）；返回公司名、性质、行业、规模、logo、岗位数、覆盖学校、前 6 个岗位名；带 `resume_id` 时附 `best`（该公司当前筛选下匹配最高的岗位与分数） |
 | GET | `/api/companies/{key}` | 某家公司下的全部岗位（已按 `publish_id` 合并，`schools` 为投放范围）；`kind` / `limit` / `offset`；带 `resume_id` 时每条附匹配分 |
 | GET | `/api/portals` | 国企招聘入口：`q` / `status`（`linked` 已配链接、`missing` 待补充，留空全部）/ `limit` / `offset`；返回 `items`（企业、`url`、`has_url`、岗位数、覆盖学校、分公司列表、`in_pool`）、`configured`、`missing`、`jobs`、`config_path` |
 | POST | `/api/portals/link` | `{name, url, note?, id?}` → 校验 http(s) 后写入 `config/soe-portals.json`（写前备份、原子替换）；没有对应条目时按企业名新建，`match` 取全名 |

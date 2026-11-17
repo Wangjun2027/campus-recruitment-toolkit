@@ -1972,7 +1972,7 @@ $('#libraryBody').addEventListener('click', async (e) => {
 /* ---------------- 找岗位 ---------------- */
 
 const jobState = { items: [], total: 0, limit: 40, school: '', q: '', kind: '', meta: null, timer: null, view: 'jobs' };
-const companyState = { items: [], total: 0, expanded: new Set(), jobs: new Map(), loading: new Set() };
+const companyState = { items: [], total: 0, expanded: new Set(), jobs: new Map(), loading: new Set(), keys: [], scope: '' };
 // 国企招聘入口：与「按岗位 / 按公司」两套学校岗位视图并列的第三类，数据来自 config/soe-portals.json
 const portalState = { items: [], total: 0, configured: 0, missing: 0, jobs: 0, status: '', editing: '', config: '' };
 // 带简历时后端要对全池打分，首查数秒；用户连着改筛选会让旧请求晚到，
@@ -2105,6 +2105,7 @@ async function loadCompanies(reset) {
     school: jobState.school, q: jobState.q,
     kind: uiKind === '宣讲会-已结束' ? '宣讲会' : uiKind,
   });
+  if (companyState.keys.length) params.set('keys', companyState.keys.join(','));
   if (state.rid) params.set('resume_id', state.rid);
   try {
     const res = await api('/api/companies?' + params.toString(), { signal });
@@ -2184,7 +2185,11 @@ function renderCompanies() {
     return;
   }
   const totalJobs = companyState.items.reduce((sum, c) => sum + (c.job_count || 0), 0);
-  $('#jobsSummary').textContent = `${jobState.kind ? jobKindLabel(jobState.kind) : '全部来源'} · ${jobState.school || '全部学校'}`
+  const scope = companyState.scope && companyState.keys.length
+    ? `仅看「${companyState.scope}」下属 ${companyState.keys.length} 家单位 · `
+    : '';
+  $('#jobsSummary').textContent = scope
+    + `${jobState.kind ? jobKindLabel(jobState.kind) : '全部来源'} · ${jobState.school || '全部学校'}`
     + ` · 显示 ${companyState.items.length}/${companyState.total} 家公司（${totalJobs} 个岗位）`
     + (state.rid ? ' · 分数取该公司最高匹配岗' : ' · 打开一份简历后才有匹配分');
   body.innerHTML = companyState.items.map(companyCard).join('');
@@ -2325,11 +2330,15 @@ async function clearPortalLink(pid) {
   } catch (e) { toast('清除失败：' + apiErrorText(e), true); }
 }
 
-// 显式的次级入口：只有用户自己点，才切到学校岗位视图，默认绝不跳过去
-function openCompanyFor(name) {
+// 显式的次级入口：只有用户自己点，才切到学校岗位视图，默认绝不跳过去。
+// 传整行而不是企业名：集团行的公司名在岗位库里对不上（「中国建筑集团」没有岗位，
+// 岗位挂在 30 多家工程局上），必须按 company_key 限定范围才点得开。
+function openCompanyFor(row) {
   jobState.view = 'companies';
-  jobState.q = name;
-  $('#jobSearch').value = name;
+  jobState.q = '';
+  $('#jobSearch').value = '';
+  companyState.keys = (row.pool_keys || []).slice(0, 200);
+  companyState.scope = row.name || '';
   [...$('#jobView').querySelectorAll('.vs-btn')].forEach((b) => b.classList.toggle('on', b.dataset.view === 'companies'));
   syncJobsToolbar();
   loadJobs(true);
@@ -2464,6 +2473,9 @@ $('#jobView').addEventListener('click', (e) => {
   const btn = e.target.closest('[data-view]');
   if (!btn || btn.dataset.view === jobState.view) return;
   jobState.view = btn.dataset.view;
+  // 手动切换视图即退出「只看某家国企」的限定范围
+  companyState.keys = [];
+  companyState.scope = '';
   [...$('#jobView').querySelectorAll('.vs-btn')].forEach((b) => b.classList.toggle('on', b === btn));
   syncJobsToolbar();
   loadJobs(true);
@@ -2479,6 +2491,9 @@ $('#jobSearch').addEventListener('input', (e) => {
   const value = e.target.value.trim();
   jobState.timer = setTimeout(() => {
     jobState.q = value;
+    // 手动输入关键词视为新的检索，不再限定在某家国企的下属单位里
+    companyState.keys = [];
+    companyState.scope = '';
     loadJobs(true);
   }, 320);
 });
@@ -2527,7 +2542,11 @@ $('#jobsBody').addEventListener('click', (e) => {
   const portalCancel = e.target.closest('[data-portal-cancel]');
   if (portalCancel) { portalState.editing = ''; renderPortals(); return; }
   const portalJobs = e.target.closest('[data-portal-jobs]');
-  if (portalJobs) { openCompanyFor(portalJobs.dataset.portalJobs); return; }
+  if (portalJobs) {
+    const row = portalState.items.find((p) => p.name === portalJobs.dataset.portalJobs);
+    if (row) openCompanyFor(row);
+    return;
+  }
   const portalOpen = e.target.closest('[data-portal-open]');
   if (portalOpen && !e.target.closest('a, button, input, .portal-edit')) {
     window.open(portalOpen.dataset.portalOpen, '_blank', 'noopener');

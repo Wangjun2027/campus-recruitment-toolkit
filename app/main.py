@@ -461,18 +461,25 @@ def jobs_list(school: str = "", q: str = "", limit: int = 120, offset: int = 0,
 
 @app.get("/api/companies")
 def companies_list(school: str = "", q: str = "", kind: str = "", limit: int = 30,
-                   offset: int = 0, resume_id: str = "", min_jobs: int = 1) -> dict:
-    """按公司分组浏览岗位：公司为一级入口，点进去再取其全部岗位。"""
+                   offset: int = 0, resume_id: str = "", min_jobs: int = 1,
+                   keys: str = "") -> dict:
+    """按公司分组浏览岗位：公司为一级入口，点进去再取其全部岗位。
+
+    `keys` 用逗号分隔 company_key，把范围限定到某家集团的下属公司——国企入口点
+    「校招岗位 N」时用它落到子公司，普通浏览不传。
+    """
     data = None
     if resume_id:
         item = db.get_resume(resume_id)
         if not item:
             raise HTTPException(status_code=404, detail="简历不存在")
         data = item["data"]
+    scope = [k.strip() for k in keys.split(",") if k.strip()][:200]
     return jobs.company_rows(
         school=school, keyword=q, kind=kind,
         limit=max(1, min(limit, 60)), offset=max(0, offset),
         data=data, min_jobs=max(1, min(min_jobs, 50)),
+        keys=scope or None,
     )
 
 

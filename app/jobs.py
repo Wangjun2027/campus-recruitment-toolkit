@@ -1051,12 +1051,16 @@ def match_one(data: dict, job: dict, ctx: dict | None = None, terms: list[str] |
 
 
 def company_rows(kind: str = "", school: str = "", keyword: str = "", limit: int = 30,
-                 offset: int = 0, data: dict | None = None, min_jobs: int = 1) -> dict:
+                 offset: int = 0, data: dict | None = None, min_jobs: int = 1,
+                 keys: list[str] | None = None) -> dict:
     """按公司分组：岗位数、公司画像、覆盖学校、前几个岗位名，带简历时附最佳匹配分。
 
     带简历时先对全部命中岗位打分、再按公司取最高分排序，不能只对当前页的公司算分——
     否则高分公司可能因为岗位数少而排不进第一页，用户永远看不到它。
     为了不让这一步变成 N+1 查询，这里一次性把命中岗位读出来，在内存里聚合。
+
+    `keys` 限定公司范围：国企入口点「校招岗位 N」时传该集团下属公司的 company_key，
+    才能把「中国建筑集团」这类聚合行落到它的几十家子公司上；只用关键词搜不到。
     """
     if kind == "校内岗位":
         kind = KIND_CAMPUS
@@ -1067,6 +1071,9 @@ def company_rows(kind: str = "", school: str = "", keyword: str = "", limit: int
     if school:
         where.append("instr('、' || COALESCE(NULLIF(schools, ''), school) || '、', ?) > 0")
         params.append(_school_match(school))
+    if keys:
+        where.append(f"company_key IN ({','.join('?' * len(keys))})")
+        params.extend(keys)
     if keyword:
         like = f"%{keyword}%"
         where.append("(company LIKE ? OR title LIKE ? OR majors LIKE ? OR city LIKE ? "
