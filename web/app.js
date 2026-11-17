@@ -548,6 +548,9 @@ function bindEvents() {
   $('#onlineFields').addEventListener('click', onOnlineClick);
   $('#onlinePrefill').addEventListener('click', prefillOnline);
   $('#onlineTata').addEventListener('click', syncOnlineTata);
+  $('#onlineExport').addEventListener('click', exportOnline);
+  $('#onlineImport').addEventListener('click', () => $('#onlineImportFile').click());
+  $('#onlineImportFile').addEventListener('change', importOnline);
   $('#onlineDone').addEventListener('click', async () => {
     $('#modalOnline').hidden = true;
     await saveNow();
@@ -1638,6 +1641,80 @@ async function syncOnlineTata() {
     await openTata();
   } catch (e) {
     toast('同步准备失败：' + e.message, true);
+  }
+}
+
+async function exportOnline() {
+  if (!state.rid) return;
+  // 导出读的是库里那份，先把 900ms 防抖内的改动落库，免得导出的 Excel 少几个字段
+  clearTimeout(state.saveTimer);
+  if (state.dirty) await saveNow();
+  const a = document.createElement('a');
+  a.href = `/api/resumes/${encodeURIComponent(state.rid)}/online-export`;
+  a.rel = 'noopener';
+  a.style.display = 'none';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  toast('已导出 Excel：只改「值」列，改完点「导入 Excel」');
+}
+
+function importPreviewText(preview) {
+  const d = preview.diff || {};
+  const stats = preview.stats || {};
+  const lines = [
+    `基本信息：新增 ${d.basic_new || 0} 项，修改 ${d.basic_changed || 0} 项，未变 ${d.basic_same || 0} 项`,
+    `模块：${d.entries || 0} 条记录、${d.fields || 0} 个字段`,
+    stats.ignored ? `忽略无法识别的单元格：${stats.ignored} 个` : '没有无法识别的单元格',
+    '',
+    '空单元格不会清空原有内容（合并模式）。',
+  ];
+  if ((preview.warnings || []).length) {
+    lines.push('', '提醒：', ...preview.warnings.slice(0, 5).map((w) => `· ${w}`));
+  }
+  return lines.join('\n');
+}
+
+async function importOnline(e) {
+  const input = e.target;
+  const file = input.files && input.files[0];
+  input.value = '';                       // 允许再次选同一个文件
+  if (!file || !state.rid) return;
+  const btn = $('#onlineImport');
+  btn.disabled = true;
+  btn.textContent = '解析中…';
+  try {
+    clearTimeout(state.saveTimer);
+    if (state.dirty) await saveNow();
+
+    const probe = new FormData();
+    probe.append('file', file);
+    const preview = await api(`/api/resumes/${state.rid}/online-import`, { method: 'POST', body: probe });
+    if (!(preview.diff && (preview.diff.basic_new || preview.diff.basic_changed || preview.diff.entries))) {
+      confirm('这份文件没有可写入的新内容。\n\n' + importPreviewText(preview));
+      return;
+    }
+    if (!confirm('把这份 Excel 导入当前简历？\n\n' + importPreviewText(preview))) return;
+
+    const form = new FormData();
+    form.append('file', file);
+    form.append('apply', 'true');
+    form.append('mode', 'merge');
+    if (state.resume.revision != null) form.append('revision', String(state.resume.revision));
+    const done = await api(`/api/resumes/${state.rid}/online-import`, { method: 'POST', body: form });
+
+    const fresh = await api(`/api/resumes/${state.rid}`);
+    state.resume = fresh;
+    renderOnline();
+    if (done.revision != null) state.resume.revision = done.revision;
+    saveStatus('已导入', 'ok');
+    const d = done.diff || {};
+    toast(`导入完成：基本信息 ${(d.basic_new || 0) + (d.basic_changed || 0)} 项，模块 ${d.entries || 0} 条`);
+  } catch (e) {
+    toast('导入失败：' + apiErrorText(e), true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '导入 Excel';
   }
 }
 

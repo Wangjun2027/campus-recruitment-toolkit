@@ -214,27 +214,30 @@ def get_schema(force: bool = False) -> dict:
         return _remember(_bundled())
 
 
+def _field_meta(key: str, meta: dict) -> dict:
+    """单个字段的展示信息。options 只给下拉字段，导出 Excel 时用作候选值校验。"""
+    mapping = meta.get("mapping")
+    options = list(mapping.keys()) if meta.get("strategy") == "drop_down_box" and isinstance(mapping, dict) else []
+    return {
+        "key": key,
+        "chinese": meta.get("chinese", key),
+        "strategy": meta.get("strategy", ""),
+        "options": options,
+    }
+
+
 def schema_summary(schema: dict | None = None) -> dict:
     schema = schema or get_schema()
     formatter = schema["formatter"]
-    basic = [
-        {"key": k, "chinese": v.get("chinese", k), "strategy": v.get("strategy", "")}
-        for k, v in formatter.items() if v.get("level") == 0
-    ]
-    basic += [
-        {"key": k, "chinese": v.get("chinese", k), "strategy": v.get("strategy", "")}
-        for k, v in formatter.items() if v.get("level") == 1
-    ]
+    basic = [_field_meta(k, v) for k, v in formatter.items() if v.get("level") == 0]
+    basic += [_field_meta(k, v) for k, v in formatter.items() if v.get("level") == 1]
     modules = []
     for key, name in MODULE_NAMES.items():
         sec = formatter.get(key) or {}
         modules.append({
             "key": key,
             "chinese": sec.get("chinese", name),
-            "fields": [
-                {"key": fk, "chinese": fv.get("chinese", fk), "strategy": fv.get("strategy", "")}
-                for fk, fv in (sec.get("keys") or {}).items()
-            ],
+            "fields": [_field_meta(fk, fv) for fk, fv in (sec.get("keys") or {}).items()],
         })
     return {
         "source": schema.get("source", ""),

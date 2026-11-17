@@ -9,12 +9,12 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
 
-from fastapi import Body, FastAPI, File, HTTPException, Request, UploadFile, Response
+from fastapi import Body, FastAPI, File, Form, HTTPException, Request, UploadFile, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from . import analysis, db, export_docx, jobs, llm, parsing, pdf_export, portals, report, tata
+from . import analysis, db, export_docx, jobs, llm, online_sheet, parsing, pdf_export, portals, report, tata
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 WEB_DIR = BASE_DIR / "web"
@@ -669,6 +669,75 @@ def export_pdf(rid: str, request: Request, design: str = "") -> Response:
 
 
 # ---------------------------------------------------------------- 塔塔网申同步
+
+@app.get("/api/resumes/{rid}/online-export")
+def online_export(rid: str) -> StreamingResponse:
+    """导出「网申填写」为 xlsx：51 个基础字段 + 15 个模块，空字段也留着。"""
+    item = db.get_resume(rid)
+    if not item:
+        raise HTTPException(status_code=404, detail="简历不存在")
+    schema = tata.schema_summary()
+    online = (item.get("data") or {}).get("online") or {}
+    name = ((item.get("data") or {}).get("basics") or {}).get("name") or item.get("name") or "简历"
+    name = "".join(ch for ch in str(name) if ch not in '\\/:*?"<>|').strip() or "简历"
+    raw = online_sheet.build_workbook(schema, online, {"name": name, "resume_id": rid})
+    filename = f"网申填写_{name}_{datetime.now():%Y%m%d}.xlsx"
+    return StreamingResponse(
+        iter([raw]),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f"attachment; filename=online.xlsx; filename*=UTF-8''{quote(filename)}"},
+    )
+
+
+@app.post("/api/resumes/{rid}/online-import")
+async def online_import(
+    rid: str,
+    file: UploadFile = File(...),
+    apply: bool = Form(False),
+    mode: str = Form("merge"),
+    revision: int | None = Form(None),
+) -> dict:
+    """导入 xlsx。apply=false 只解析并返回将发生的改动，确认后再传 apply=true 落库。"""
+    item = db.get_resume(rid)
+    if not item:
+        raise HTTPException(status_code=404, detail="简历不存在")
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="文件是空的")
+    if len(raw) > online_sheet.MAX_BYTES:
+        raise HTTPException(status_code=400, detail="文件超过 4 MB，可能选错了文件")
+
+    schema = tata.schema_summary()
+    try:
+        parsed = online_sheet.parse_workbook(raw, schema)
+        merged, diff = online_sheet.apply_to_online(
+            (item.get("data") or {}).get("online") or {}, parsed, mode,
+        )
+    except online_sheet.SheetError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    result = {
+        "ok": True,
+        "apply": bool(apply),
+        "mode": mode,
+        "filename": file.filename or "",
+        "diff": diff,
+        "stats": parsed["stats"],
+        "warnings": parsed["warnings"],
+        "version": parsed["version"],
+    }
+    if not apply:
+        return result
+
+    data = dict(item.get("data") or {})
+    data["online"] = merged
+    try:
+        updated = db.update_resume(rid, revision=revision, data=data)
+    except db.RevisionConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    result["revision"] = (updated or {}).get("revision")
+    return result
+
 
 @app.get("/api/tata/schema")
 def tata_schema(refresh: int = 0) -> dict:
