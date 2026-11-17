@@ -1346,7 +1346,7 @@ async function reparseResume() {
     const fmt = (n) => `${n[0]} 条 / ${n[1]} 要点`;
     const rows = (info.sections || []).filter((s) => s.action !== '不变').slice(0, 6).map((s) => (
       s.action === '新增' ? `+ ${s.title}（新增 ${fmt(s.after)}）`
-        : s.action === '删除' ? `- ${s.title}（旧重复章节，将删除；原 ${fmt(s.before)}）`
+        : s.action === '删除' ? `- ${s.title}（${s.reason === 'blank' ? '空白章节，将清理' : '旧重复章节，将删除'}；原 ${fmt(s.before)}）`
           : s.action === '保留' ? `= ${s.title}（源文件里没有，原样保留）`
             : `~ ${s.title}：${fmt(s.before)} → ${fmt(s.after)}`
     ));
@@ -1973,6 +1973,21 @@ $('#libraryBody').addEventListener('click', async (e) => {
 
 const jobState = { items: [], total: 0, limit: 40, school: '', q: '', kind: '', meta: null, timer: null, view: 'jobs' };
 const companyState = { items: [], total: 0, expanded: new Set(), jobs: new Map(), loading: new Set() };
+// 带简历时后端要对全池打分，首查数秒；用户连着改筛选会让旧请求晚到，
+// 把已经渲染好的新列表覆盖成旧结果。这里每次请求先中止上一次，再用序号掐掉过期响应。
+const jobReq = { ctl: null, seq: 0 };
+
+function newJobSignal() {
+  if (jobReq.ctl) jobReq.ctl.abort();
+  jobReq.ctl = new AbortController();
+  return { signal: jobReq.ctl.signal, seq: ++jobReq.seq };
+}
+
+function staleJobReply(seq) {
+  return seq !== jobReq.seq;
+}
+
+const isAbort = (e) => e && (e.name === 'AbortError' || e.code === 20);
 
 function jobScoreClass(score) {
   return score >= 70 ? 's-hi' : score >= 50 ? 's-mid' : 's-low';
@@ -2029,6 +2044,7 @@ async function refreshJobsMeta() {
 
 async function loadJobs(reset) {
   if (jobState.view === 'companies') return loadCompanies(reset);
+  const { signal, seq } = newJobSignal();
   if (reset) jobState.items = [];
   if (reset && state.rid) {
     $('#jobsBody').innerHTML = '<div class="job-empty">正在按当前简历给全池岗位打分并排序…</div>';
@@ -2043,14 +2059,19 @@ async function loadJobs(reset) {
   else if (uiKind === '宣讲会-已结束') params.set('status', 'past');
   if (state.rid) params.set('resume_id', state.rid);
   try {
-    const res = await api('/api/jobs?' + params.toString());
+    const res = await api('/api/jobs?' + params.toString(), { signal });
+    if (staleJobReply(seq)) return;   // 已有更新的筛选，丢掉这次晚到的结果
     jobState.total = res.total;
     jobState.items = jobState.items.concat(res.items);
     renderJobs();
-  } catch (e) { toast('读取岗位失败：' + apiErrorText(e), true); }
+  } catch (e) {
+    if (isAbort(e) || staleJobReply(seq)) return;
+    toast('读取岗位失败：' + apiErrorText(e), true);
+  }
 }
 
 async function loadCompanies(reset) {
+  const { signal, seq } = newJobSignal();
   if (reset) {
     companyState.items = [];
     companyState.expanded.clear();
@@ -2068,11 +2089,15 @@ async function loadCompanies(reset) {
   });
   if (state.rid) params.set('resume_id', state.rid);
   try {
-    const res = await api('/api/companies?' + params.toString());
+    const res = await api('/api/companies?' + params.toString(), { signal });
+    if (staleJobReply(seq)) return;
     companyState.total = res.total;
     companyState.items = companyState.items.concat(res.items);
     renderCompanies();
-  } catch (e) { toast('读取公司失败：' + apiErrorText(e), true); }
+  } catch (e) {
+    if (isAbort(e) || staleJobReply(seq)) return;
+    toast('读取公司失败：' + apiErrorText(e), true);
+  }
 }
 
 async function loadCompanyJobs(key) {
