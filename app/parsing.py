@@ -90,8 +90,26 @@ CITIES = (
     "北京 上海 广州 深圳 杭州 南京 成都 武汉 西安 天津 重庆 苏州 长沙 郑州 青岛 合肥 "
     "厦门 福州 济南 大连 沈阳 哈尔滨 长春 石家庄 太原 南昌 南宁 昆明 贵阳 兰州 乌鲁木齐 "
     "呼和浩特 银川 西宁 拉萨 海口 无锡 宁波 佛山 东莞 珠海 中山 惠州 常州 徐州 温州 嘉兴 "
-    "岳阳 株洲 湘潭 衡阳 常德 益阳 娄底 邵阳 郴州 永州 怀化 张家界 湘西"
+    "岳阳 株洲 湘潭 衡阳 常德 益阳 娄底 邵阳 郴州 永州 怀化 张家界 湘西 邢台 邯郸 保定 "
+    "唐山 秦皇岛 廊坊 沧州 张家口 承德 衡水"
 ).split()
+
+# 机构词：这些行是学校/公司/单位，不是姓名，也不是城市
+INSTITUTION_WORDS = (
+    "大学", "学院", "学校", "中学", "高中", "职业技术", "公司", "集团", "科技",
+    "有限", "银行", "医院", "事务所", "研究院", "研究所", "中心", "实验室",
+)
+
+_CITY_LABEL_RE = re.compile(
+    r"(籍贯|现居(?:地)?|居住地|所在地|所在城市|城市|意向城市|期望城市|目标城市|"
+    r"期望工作地|工作地点|求职城市)\s*[|｜:：]?\s*([^\s|｜,，;；]{2,24})"
+)
+_CN_NAME_RE = re.compile(r"^[\u4e00-\u9fa5·]{2,5}$")
+_EN_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z.'\- ]{1,28}$")
+_NOT_NAME_WORDS = {
+    "个人简历", "求职简历", "简历", "基本信息", "个人信息", "联系方式", "求职意向",
+    "教育经历", "工作经历", "项目经历", "技能证书", "自我评价", "荣誉奖项",
+}
 
 WEAK_VERBS = ("负责", "参与", "协助", "配合", "跟着", "帮忙", "了解", "熟悉")
 
@@ -462,6 +480,46 @@ def _table_section_title(line: str) -> str | None:
     return TABLE_SECTION_ALIASES.get(bare)
 
 
+def _is_institution(text: str) -> bool:
+    return any(word in text for word in INSTITUTION_WORDS)
+
+
+def _city_from_value(value: str) -> str:
+    """从「河北省邢台市威县」「长沙市」「长沙」这类值里取出城市名。
+
+    先剥省份前缀再匹配「X市」，否则正则会从「河北省邢台」整体吞进去。
+    """
+    value = re.sub(r"[\u4e00-\u9fa5]{2,3}(?:省|自治区|特别行政区)", "", value)
+    # 城市白名单优先：能正确处理「湘西土家族苗族自治州」这类多字自治州，
+    # 不会让「X自治州」的正则截出一个「苗族」。
+    for city in CITIES:
+        if city in value:
+            return city
+    for pattern in (r"([\u4e00-\u9fa5]{2,4})市", r"([\u4e00-\u9fa5]{2,4})(?:地区|自治州|盟)"):
+        m = re.search(pattern, value)
+        if m:
+            return m.group(1)
+    return ""
+
+
+def _name_candidate(line: str) -> str:
+    """判断一行是否像姓名：学校/公司/章节名/带数字的都不算。"""
+    cand = re.sub(r"\s*(简历|个人简历|RESUME|Curriculum Vitae|CV)\s*", "", line, flags=re.I)
+    cand = re.sub(r"[|｜].*$", "", cand).strip()
+    cand = re.sub(r"^(姓名|名字)\s*[|｜:：]?\s*", "", cand).strip()
+    if not 1 < len(cand) <= 28 or re.search(r"\d|@|http|www\.", cand, re.I):
+        return ""
+    if _is_institution(cand) or cand in _NOT_NAME_WORDS or cand in CITIES:
+        return ""
+    if _is_section_header(cand):
+        return ""
+    if _CN_NAME_RE.fullmatch(cand):
+        return cand
+    if _EN_NAME_RE.fullmatch(cand) and 2 <= len(cand.split()) <= 3:
+        return cand
+    return ""
+
+
 def _extract_basics(lines: list[str]) -> dict:
     basics = {"name": "", "phone": "", "email": "", "city": "", "links": [], "headline": ""}
     for line in lines[:12]:
@@ -474,26 +532,34 @@ def _extract_basics(lines: list[str]) -> dict:
         for url in URL_RE.findall(line):
             if url not in basics["links"]:
                 basics["links"].append(url)
-    for line in lines[:6]:
-        for city in CITIES:
-            if city in line:
+    # 城市优先看明确标签（籍贯/现居/意向城市），再看头几行里的城市名；
+    # 学校行（长沙理工大学）不再贡献城市，避免把校名当成所在地。
+    for line in lines[:12]:
+        m = _CITY_LABEL_RE.search(line)
+        if m:
+            city = _city_from_value(m.group(2))
+            if city:
                 basics["city"] = city
                 break
-        if basics["city"]:
+    if not basics["city"]:
+        for line in lines[:6]:
+            if _is_institution(line) or _is_section_header(line):
+                continue
+            city = _city_from_value(line)
+            if city:
+                basics["city"] = city
+                break
+    # 姓名先认「姓名」标签，再从头部几行猜；学校/公司/章节名一律排除
+    for line in lines[:12]:
+        m = re.search(r"姓名\s*[|｜:：]?\s*([^\s|｜:：]{2,8})", line)
+        if m and _CN_NAME_RE.fullmatch(m.group(1)) and m.group(1) not in _NOT_NAME_WORDS:
+            basics["name"] = m.group(1)
             break
-    for line in lines[:4]:
-        cand = re.sub(r"\s*(简历|个人简历|RESUME|Curriculum Vitae|CV)\s*", "", line, flags=re.I)
-        cand = re.sub(r"[|｜].*$", "", cand).strip()
-        cand = re.sub(r"^(姓名|名字)\s*[|｜:：]?\s*", "", cand).strip()
-        if 1 < len(cand) <= 12 and not re.search(r"\d|@", cand) and not _is_section_header(cand):
-            basics["name"] = cand
-            break
-    # 表格型 OCR 常把一行拼成「姓名 | 张伟 | 生日 | 2006/03」，姓名不是独立一行。
     if not basics["name"]:
-        for line in lines[:12]:
-            m = re.search(r"姓名\s*[|｜:：]?\s*([^\s|｜:：]{2,12})", line)
-            if m and not _is_section_header(m.group(1)):
-                basics["name"] = m.group(1).strip()
+        for line in lines[:4]:
+            cand = _name_candidate(line)
+            if cand:
+                basics["name"] = cand
                 break
     for line in lines[:10]:
         m = re.match(r"(求职意向|意向岗位|目标岗位|求职目标|应聘岗位|意向方向|求职方向)\s*[:：]\s*(.+)", line)
@@ -621,6 +687,24 @@ def parse_resume_text(text: str) -> dict:
 
     title_seq: dict[str, int] = {}
 
+    def append_section(section: dict) -> None:
+        """同名章节合并：源文件里重复出现「工作/实习经历」时不该产出两份。
+
+        合并保留第一次出现的位置和 ID；entries 直接拼接，text 换行相连。
+        旧库里的重复章节会在 reparse 时按「同名序号」对齐后丢弃，内容已在合并结果里。
+        """
+        for existing in sections:
+            if (existing.get("title") or "") != (section.get("title") or ""):
+                continue
+            if existing.get("type") == section.get("type") == "entries":
+                existing["entries"].extend(section.get("entries") or [])
+                return
+            if existing.get("type") == section.get("type") == "text":
+                existing["text"] = (existing.get("text", "").rstrip() + "\n"
+                                    + section.get("text", "")).strip()
+                return
+        sections.append(section)
+
     def flush():
         nonlocal current_lines
         if not current_lines:
@@ -633,15 +717,18 @@ def parse_resume_text(text: str) -> dict:
         if current_title == "概要":
             kept = strip_basics(current_lines)
             if kept:
-                sections.append({"id": sid, "title": "概要", "type": "text", "text": "\n".join(kept)})
+                append_section({"id": sid, "title": "概要", "type": "text", "text": "\n".join(kept)})
         elif current_title in text_titles:
-            sections.append({"id": sid, "title": current_title, "type": "text", "text": "\n".join(current_lines)})
+            append_section({"id": sid, "title": current_title, "type": "text",
+                            "text": "\n".join(current_lines)})
         else:
             entries = _split_entries(current_lines)
             if entries:
-                sections.append({"id": sid, "title": current_title, "type": "entries", "entries": entries})
+                append_section({"id": sid, "title": current_title, "type": "entries",
+                                "entries": entries})
             else:
-                sections.append({"id": sid, "title": current_title, "type": "text", "text": "\n".join(current_lines)})
+                append_section({"id": sid, "title": current_title, "type": "text",
+                                "text": "\n".join(current_lines)})
         current_lines = []
 
     for line in lines:

@@ -13,10 +13,12 @@ r"""岗位库：导入宣讲会岗位 + 校内岗位 + 非校内招聘公告，�
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
 import sqlite3
+import threading
 from datetime import datetime
 from pathlib import Path
 
@@ -855,7 +857,79 @@ def resume_context(data: dict) -> dict:
     }
 
 
-def match_one(data: dict, job: dict, ctx: dict | None = None) -> dict:
+# ---- 打分开销的缓存层 ----
+# 全池 19847 条 × 每条几十个术语，实测一次要 5 秒左右；翻页、切学校、切公司视图
+# 都会重复算同一批 (简历, 岗位)。按「岗位池 + 简历」缓存术语和分数，再按筛选条件
+# 缓存一次排好序的 job_id 列表，后续只用 SQL 取当页 120 条。
+_CACHE_LOCK = threading.Lock()
+_CACHE_STATE = {"pool": "", "resume": "", "scores": {}, "terms": {}, "queries": {}}
+_QUERY_CACHE_MAX = 8
+
+
+def _pool_key() -> str:
+    """岗位池指纹：同步后条数或最大 id 变化就全部失效。"""
+    with _conn() as conn:
+        row = conn.execute("SELECT COUNT(*) c, COALESCE(MAX(id), 0) m FROM jobs").fetchone()
+    return f"{row['c']}-{row['m']}"
+
+
+def _resume_key(ctx: dict) -> str:
+    raw = "\x1f".join([ctx.get("text", ""), ctx.get("major", ""),
+                       str(ctx.get("level", 0)), ctx.get("city", "")])
+    return hashlib.md5(raw.encode()).hexdigest()
+
+
+def _cache_for(ctx: dict) -> dict:
+    """取当前 (岗位池, 简历) 的缓存。
+
+    术语只取决于岗位本身，换简历时保留；分数与排序结果随简历失效。
+    """
+    pool, resume = _pool_key(), _resume_key(ctx)
+    with _CACHE_LOCK:
+        if _CACHE_STATE["pool"] != pool:
+            _CACHE_STATE.update(pool=pool, resume=resume, scores={}, terms={}, queries={})
+        elif _CACHE_STATE["resume"] != resume:
+            _CACHE_STATE.update(resume=resume, scores={}, queries={})
+    return _CACHE_STATE
+
+
+def _job_terms(job: dict) -> list[str]:
+    """岗位全文里的术语（与 match_one 的关键词维度同源）。"""
+    return extract_terms(" ".join(filter(None, [
+        job.get("title", ""), job.get("require", ""), job.get("descript", ""),
+        job.get("majors", ""), job.get("keywords", ""),
+    ])))
+
+
+def _cached_terms(job: dict, state: dict) -> list[str]:
+    jid = job.get("id")
+    terms = state["terms"].get(jid)
+    if terms is None:
+        terms = _job_terms(job)
+        state["terms"][jid] = terms
+    return terms
+
+
+def _cached_score(data: dict, job: dict, ctx: dict, state: dict) -> dict:
+    jid = job.get("id")
+    hit = state["scores"].get(jid)
+    if hit is None:
+        hit = match_one(data, job, ctx, terms=_cached_terms(job, state))
+        state["scores"][jid] = hit
+    return hit
+
+
+def _jobs_by_ids(ids: list[int]) -> dict[int, dict]:
+    """按 id 取岗位原文；只取当前这一页，不再把两万条全塞进内存。"""
+    if not ids:
+        return {}
+    sql = f"SELECT * FROM jobs WHERE id IN ({','.join('?' * len(ids))})"
+    with _conn() as conn:
+        rows = conn.execute(sql, list(ids)).fetchall()
+    return {row["id"]: dict(row) for row in rows}
+
+
+def match_one(data: dict, job: dict, ctx: dict | None = None, terms: list[str] | None = None) -> dict:
     """岗位 → 简历打分。门槛先行，再算维度。ctx 由 resume_context() 预计算。
 
     缺失值语义见 _degree_state / job_major_state：岗位没提供数据时不再当「不限」
@@ -930,12 +1004,8 @@ def match_one(data: dict, job: dict, ctx: dict | None = None) -> dict:
                   "status": "pass" if city_state in ("pass", "nationwide") else "unknown",
                   "note": city_note})
 
-    # 岗位全文的术语，和简历文本比对
-    jd = " ".join(filter(None, [
-        job.get("title", ""), job.get("require", ""), job.get("descript", ""),
-        job.get("majors", ""), job.get("keywords", ""),
-    ]))
-    terms = extract_terms(jd)
+    # 岗位全文的术语，和简历文本比对；terms 由缓存层预计算，避免每条岗位重跑正则
+    terms = _job_terms(job) if terms is None else terms
     hit = [t for t in terms if _contains(text, t)]
     if terms:
         cover = round(len(hit) / len(terms) * 100)
@@ -1013,6 +1083,7 @@ def company_rows(kind: str = "", school: str = "", keyword: str = "", limit: int
     where_sql = (" WHERE " + " AND ".join(where)) if where else ""
 
     ctx = resume_context(data) if data else None
+    state = _cache_for(ctx) if ctx else None
     groups: dict[str, dict] = {}
     with _conn() as conn:
         for row in conn.execute("SELECT * FROM jobs" + where_sql, params):
@@ -1050,7 +1121,7 @@ def company_rows(kind: str = "", school: str = "", keyword: str = "", limit: int
                 if not entry[field] and job.get(source):
                     entry[field] = job[source]
             if ctx:
-                result = match_one(data, job, ctx)
+                result = _cached_score(data, job, ctx, state)
                 current = entry["best"]
                 if current is None or result["score"] > current["score"]:
                     entry["best"] = {"score": result["score"], "verdict": result["verdict"],
@@ -1080,51 +1151,78 @@ def company_jobs(key: str, kind: str = "", limit: int = 60, offset: int = 0,
         ).fetchall()
     items = []
     ctx = resume_context(data) if data else None
+    state = _cache_for(ctx) if ctx else None
     for row in rows:
         job = dict(row)
         job["past"] = 1 if is_past(job.get("date", ""), job.get("time", "")) else 0
         # 卡片用它区分「有职责原文 / 仅摘要」，与 /api/jobs 保持同一口径
         job["has_detail"] = bool(job.get("require") or job.get("descript"))
         if ctx:
-            job["match"] = match_one(data, job, ctx)
+            job["match"] = _cached_score(data, job, ctx, state)
         items.append(job)
     return {"items": items, "total": total}
+
+
+def _job_item(job: dict, match: dict | None = None) -> dict:
+    """岗位卡片字段。match 有值时才附带打分，避免无简历查询也构造一遍。"""
+    past = job.get("past")
+    if past is None:
+        past = 1 if is_past(job.get("date", ""), job.get("time", "")) else 0
+    item = {
+        "id": job["id"], "kind": job.get("kind") or KIND_XUAN,
+        "school": job["school"], "company": job["company"],
+        "company_key": job.get("company_key") or "",
+        "company_property": job.get("company_property") or "",
+        "company_industry": job.get("company_industry") or "",
+        "company_scale": job.get("company_scale") or "",
+        "schools": job.get("schools") or job["school"],
+        "date": job["date"], "time": job["time"], "loc": job["loc"],
+        "event_url": job["event_url"], "title": job["title"], "salary": job["salary"],
+        "degree": job["degree"], "majors": job["majors"], "city": job["city"],
+        "headcount": job["headcount"], "keywords": job["keywords"],
+        "welfare": job["welfare"], "job_url": job["job_url"],
+        "has_detail": bool(job["require"] or job["descript"]),
+        "past": past,
+    }
+    if match is not None:
+        item["match"] = match
+    return item
 
 
 def query(school: str = "", keyword: str = "", limit: int = 120, offset: int = 0,
           data: dict | None = None, kind: str = "", status: str = "") -> dict:
     if kind == "校内岗位":
         kind = KIND_CAMPUS
-    if data:
+    if not data:
+        items, total = rows(school, keyword, kind, limit, offset, status=status)
+        return {"items": [_job_item(job) for job in items], "total": total, "kind": kind}
+
+    ctx = resume_context(data)
+    state = _cache_for(ctx)
+    cache_key = (school, keyword, kind, status, datetime.now().strftime("%Y-%m-%d"))
+    cached = state["queries"].get(cache_key)
+    if cached is None:
         # 带简历时要对全部命中岗位打分再排序，分页不能先切后排；也不能只取前 N 条，
         # 否则高分岗位只要不在最新 N 条里就永远排不出来（实测只取 1000 条时，
-        # 全池最高分 73 会被截到 66）。简历侧信号已缓存，全量打分的成本可以接受。
+        # 全池最高分 73 会被截到 66）。分数与术语都缓存，第二次查询不再重算。
         items, total = rows(school, keyword, kind, limit=100000, offset=0, status=status)
-    else:
-        items, total = rows(school, keyword, kind, limit, offset, status=status)
+        ranked = []
+        for job in items:
+            match = _cached_score(data, job, ctx, state)
+            ranked.append((job["id"], match["score"], job.get("date") or ""))
+        ranked.sort(key=lambda row: (-row[1], row[2]))
+        cached = ([row[0] for row in ranked], total)
+        state["queries"][cache_key] = cached
+        while len(state["queries"]) > _QUERY_CACHE_MAX:  # 筛选组合不能无限堆积
+            state["queries"].pop(next(iter(state["queries"])))
+
+    ordered, total = cached
+    page_ids = ordered[offset:offset + limit]
+    by_id = _jobs_by_ids(page_ids)
     out = []
-    ctx = resume_context(data) if data else None
-    for job in items:
-        item = {
-            "id": job["id"], "kind": job.get("kind") or KIND_XUAN,
-            "school": job["school"], "company": job["company"],
-            "company_key": job.get("company_key") or "",
-            "company_property": job.get("company_property") or "",
-            "company_industry": job.get("company_industry") or "",
-            "company_scale": job.get("company_scale") or "",
-            "schools": job.get("schools") or job["school"],
-            "date": job["date"], "time": job["time"], "loc": job["loc"],
-            "event_url": job["event_url"], "title": job["title"], "salary": job["salary"],
-            "degree": job["degree"], "majors": job["majors"], "city": job["city"],
-            "headcount": job["headcount"], "keywords": job["keywords"],
-            "welfare": job["welfare"], "job_url": job["job_url"],
-            "has_detail": bool(job["require"] or job["descript"]),
-            "past": job.get("past", 0),
-        }
-        if data:
-            item["match"] = match_one(data, job, ctx)
-        out.append(item)
-    if data:
-        out.sort(key=lambda x: (-x["match"]["score"], x["date"]))
-        out = out[offset:offset + limit]
+    for jid in page_ids:
+        job = by_id.get(jid)
+        if job is None:
+            continue
+        out.append(_job_item(job, state["scores"].get(jid)))
     return {"items": out, "total": total, "kind": kind}
