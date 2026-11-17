@@ -1206,7 +1206,9 @@ def query(school: str = "", keyword: str = "", limit: int = 120, offset: int = 0
         cached = ([row[0] for row in ranked], total)
         state["queries"][cache_key] = cached
         while len(state["queries"]) > _QUERY_CACHE_MAX:  # 筛选组合不能无限堆积
-            state["queries"].pop(next(iter(state["queries"])))
+            # popitem 是原子操作：next(iter(...)) 会先建迭代器，若另一线程同时在
+            # 写入，可能在迭代中触发 "dictionary changed size during iteration"。
+            state["queries"].popitem()
 
     ordered, total = cached
     page_ids = ordered[offset:offset + limit]
