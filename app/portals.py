@@ -25,7 +25,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
-from . import db
+from . import db, jobs
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 CONFIG_PATH = Path(os.environ.get("SOE_PORTALS", str(BASE_DIR / "config" / "soe-portals.json")))
@@ -294,12 +294,48 @@ def _snapshot() -> list[dict]:
     return _CACHE["rows"]
 
 
+_SCORE_CACHE: dict = {"key": "", "best": {}}
+
+
+def _apply_scores(rows: list[dict], data: dict) -> bool:
+    """给每行挂上「本企业最高匹配岗位」。返回是否真的评了分。
+
+    只看这些国企下面的岗位，不为了一个入口把全池 2 万条都打一遍；取分走
+    `jobs._cached_score`，和「按岗位 / 按公司」共用同一份缓存，先开过岗位列表
+    再进国企入口不会二次计算。
+    """
+    keys = [key for row in rows for key in row.get("pool_keys") or []]
+    if not keys:
+        return False
+    ctx = jobs.resume_context(data)
+    cache_key = f"{jobs._pool_key()}|{jobs._resume_key(ctx)}"
+    if _SCORE_CACHE["key"] != cache_key:
+        _SCORE_CACHE.update(key=cache_key, best=jobs.best_by_company(data, keys))
+    best = _SCORE_CACHE["best"]
+    for row in rows:
+        found = None
+        for key in row.get("pool_keys") or []:
+            item = best.get(key)
+            if item and (found is None or item["score"] > found["score"]):
+                found = item
+        row["match"] = found
+    return True
+
+
 # ------------------------------------------------------------------ 查询与维护
 
 
-def listing(keyword: str = "", status: str = "", limit: int = 80, offset: int = 0) -> dict:
-    """入口列表。status：linked 只看已配链接，missing 只看待补充，留空为全部。"""
-    rows = _snapshot()
+def listing(keyword: str = "", status: str = "", limit: int = 80, offset: int = 0,
+            data: dict | None = None) -> dict:
+    """入口列表。status：linked 只看已配链接，missing 只看待补充，留空为全部。
+
+    带 `data`（当前简历）时给每行附 `match`（该公司最高分岗位与结论），并按分数
+    从高到低排——国企有三百多家，不排序等于让人自己猜投哪家。
+    """
+    # 必须是副本：_snapshot() 的行对象是跨请求复用的缓存，直接在上面挂 match 或排序，
+    # 会把「带简历」的分数与顺序漏给下一次「不带简历」的请求，换份简历还会读到旧分数。
+    rows = [dict(row) for row in _snapshot()]
+    scored = _apply_scores(rows, data) if data else False
     text = (keyword or "").strip()
     if text:
         def hit(row: dict) -> bool:
@@ -311,8 +347,18 @@ def listing(keyword: str = "", status: str = "", limit: int = 80, offset: int = 
         rows = [row for row in rows if row["has_url"]]
     elif status == "missing":
         rows = [row for row in rows if not row["has_url"]]
-    # 已配链接的排前面：那是可以直接投的入口；同一组内按岗位量降序
-    rows.sort(key=lambda row: (not row["has_url"], -row["job_count"], row["name"]))
+    if scored:
+        # 有匹配分的排前面；同分时已配招聘链接的优先，再按岗位量
+        rows.sort(key=lambda row: (
+            (row.get("match") or {}).get("score") is None,
+            -int((row.get("match") or {}).get("score") or 0),
+            not row["has_url"],
+            -row["job_count"],
+            row["name"],
+        ))
+    else:
+        # 没开简历时没有分数可排：已配链接的排前面，那是可以直接投的入口
+        rows.sort(key=lambda row: (not row["has_url"], -row["job_count"], row["name"]))
     configured = sum(1 for row in rows if row["has_url"])
     return {
         "items": rows[offset:offset + limit],
@@ -320,6 +366,7 @@ def listing(keyword: str = "", status: str = "", limit: int = 80, offset: int = 
         "configured": configured,
         "missing": len(rows) - configured,
         "jobs": sum(row["job_count"] for row in rows),
+        "scored": scored,
         "config_path": str(config_path()),
         "config_exists": config_path().exists(),
         "updated_at": load_config()["updated_at"],

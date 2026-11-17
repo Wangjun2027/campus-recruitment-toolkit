@@ -1162,6 +1162,39 @@ def company_jobs(key: str, kind: str = "", limit: int = 60, offset: int = 0,
     return {"items": items, "total": total}
 
 
+def best_by_company(data: dict, keys: list[str] | None = None) -> dict[str, dict]:
+    """按 company_key 取「该公司最高匹配的一条岗位」，给国企入口用。
+
+    与 `company_rows` 同一口径：分数取该公司当前岗位池里的最高分，门槛不通过的
+    岗位分数为 0，不会顶到前面。只算传入的公司键，避免为了一个入口把全池都打一遍；
+    实际取分仍走 `_cached_score`，和「按岗位 / 按公司」共用同一份缓存。
+    """
+    if not data:
+        return {}
+    ctx = resume_context(data)
+    state = _cache_for(ctx)
+    where, params = [], []
+    if keys:
+        where.append(f"company_key IN ({','.join('?' * len(keys))})")
+        params.extend(keys)
+    sql = "SELECT * FROM jobs" + ((" WHERE " + " AND ".join(where)) if where else "")
+    best: dict[str, dict] = {}
+    with _conn() as conn:
+        for row in conn.execute(sql, params):
+            job = dict(row)
+            key = job.get("company_key") or ""
+            result = _cached_score(data, job, ctx, state)
+            current = best.get(key)
+            if current is None or result["score"] > current["score"]:
+                best[key] = {
+                    "score": result["score"],
+                    "verdict": result["verdict"],
+                    "job_id": job["id"],
+                    "title": job["title"],
+                }
+    return best
+
+
 def _job_item(job: dict, match: dict | None = None) -> dict:
     """岗位卡片字段。match 有值时才附带打分，避免无简历查询也构造一遍。"""
     past = job.get("past")

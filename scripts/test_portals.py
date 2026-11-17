@@ -86,6 +86,39 @@ def main() -> int:
         plain = jobs.company_rows(keyword="不存在的企业名XYZ", limit=5)
         check("无关键词时不串组", plain["total"] == 0)
 
+    # 打分：带简历时每行挂最高匹配岗位，排序按分数降序；不带简历时不能残留分数
+    from app import db  # noqa: E402
+
+    resumes = db.list_resumes()
+    if resumes:
+        data = db.get_resume(resumes[0]["id"])["data"]
+        plain = portals.listing(limit=500)
+        scored = portals.listing(limit=500, data=data)
+        check("带简历时 scored=True", scored["scored"] is True)
+        check("不带简历时 scored=False", plain["scored"] is False)
+        check("不带简历不带分数", all(row.get("match") is None for row in plain["items"]))
+        with_jobs = [row for row in scored["items"] if row["job_count"]]
+        check("有岗位的国企都有匹配分", all(row.get("match") for row in with_jobs))
+        no_jobs = [row for row in scored["items"] if not row["job_count"]]
+        check("无岗位的国企不带分数", all(row.get("match") is None for row in no_jobs))
+        scores = [(row.get("match") or {}).get("score") for row in scored["items"]]
+        ranked = [s for s in scores if s is not None]
+        check("按匹配分降序", ranked == sorted(ranked, reverse=True), str(ranked[:8]))
+        # 分数不能写回缓存：先带简历查一次，再不带简历查，必须干净
+        again = portals.listing(limit=500)
+        check("评分不污染缓存", all(row.get("match") is None for row in again["items"]))
+        # 与「按公司」视图同口径：入口分数等于该集团下属公司的最高分
+        group = next((row for row in scored["items"] if len(row["pool_keys"]) > 1), None)
+        if group:
+            scoped = jobs.company_rows(keys=group["pool_keys"], data=data, limit=60)
+            best = max((item["best"] for item in scoped["items"] if item.get("best")),
+                       key=lambda item: item["score"], default=None)
+            check("入口分数与公司视图一致",
+                  bool(best) and best["score"] == (group.get("match") or {}).get("score"),
+                  f"{best} vs {group.get('match')}")
+    else:
+        print("跳过打分用例：简历库为空")
+
     # 写回：用临时配置，避免测试把真配置改了
     tmp = Path(tempfile.mkdtemp(prefix="soe-portals-"))
     clone = tmp / "soe-portals.json"
