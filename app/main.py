@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from . import analysis, db, export_docx, jobs, llm, parsing, pdf_export, report, tata
+from . import analysis, db, export_docx, jobs, llm, parsing, pdf_export, portals, report, tata
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 WEB_DIR = BASE_DIR / "web"
@@ -487,6 +487,42 @@ def companies_detail(key: str, kind: str = "", limit: int = 60, offset: int = 0,
         data = item["data"]
     return jobs.company_jobs(key, kind=kind, limit=max(1, min(limit, 300)),
                              offset=max(0, offset), data=data)
+
+
+@app.get("/api/portals")
+def portals_list(q: str = "", status: str = "", limit: int = 80, offset: int = 0) -> dict:
+    """国有企业招聘入口：企业为一级条目，链接指向企业自有招聘页，不进学校招聘信息页。
+
+    `status` 取 `linked`（已配招聘链接）/ `missing`（待补充），留空为全部。
+    条目由「岗位库里性质为国有」与「配置文件登记的集团」两路合并，前者保证不漏，
+    后者能把平台没填性质的子公司按集团归并。
+    """
+    return portals.listing(keyword=q, status=status,
+                           limit=max(1, min(limit, 300)), offset=max(0, offset))
+
+
+@app.post("/api/portals/link")
+def portals_set_link(payload: dict = Body(...)) -> dict:
+    """登记 / 更新企业招聘链接：只接受 http(s) 地址，写回 config/soe-portals.json。"""
+    try:
+        cfg = portals.set_link(
+            name=str(payload.get("name") or ""),
+            url=str(payload.get("url") or ""),
+            note=str(payload.get("note") or ""),
+            entry_id_text=str(payload.get("id") or ""),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"ok": True, "config": cfg["path"], "entries": len(cfg["entries"])}
+
+
+@app.delete("/api/portals/{pid}/link")
+def portals_clear_link(pid: str) -> dict:
+    try:
+        cfg = portals.clear_link(pid)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="招聘入口不存在") from None
+    return {"ok": True, "config": cfg["path"], "entries": len(cfg["entries"])}
 
 
 @app.post("/api/jobs/jd")
