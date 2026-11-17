@@ -2049,7 +2049,7 @@ $('#libraryBody').addEventListener('click', async (e) => {
 /* ---------------- 找岗位 ---------------- */
 
 const jobState = { items: [], total: 0, limit: 40, school: '', q: '', kind: '', meta: null, timer: null, view: 'jobs' };
-const companyState = { items: [], total: 0, expanded: new Set(), jobs: new Map(), loading: new Set(), keys: [], scope: '' };
+const companyState = { items: [], total: 0, expanded: new Set(), jobs: new Map(), loading: new Set(), keys: [], scope: '', fromPortal: null };
 // 国企招聘入口：与「按岗位 / 按公司」两套学校岗位视图并列的第三类，数据来自 config/soe-portals.json
 const portalState = { items: [], total: 0, configured: 0, missing: 0, jobs: 0, status: '', editing: '', config: '', scored: false };
 // 带简历时后端要对全池打分，首查数秒；用户连着改筛选会让旧请求晚到，
@@ -2255,6 +2255,7 @@ function companyCard(c) {
 
 function renderCompanies() {
   const body = $('#jobsBody');
+  renderJobsBack();
   if (!companyState.items.length) {
     body.innerHTML = '<div class="job-empty">没有符合条件的公司。换个学校、来源或关键词试试。</div>';
     $('#jobMore').hidden = true;
@@ -2278,6 +2279,9 @@ function renderCompanies() {
 const portalKey = (p) => p.id || ('n:' + p.name);
 
 async function loadPortals(reset) {
+  // 和其它两个视图共用同一个请求序号：切到国企分类时，先前没回来的岗位请求
+  // 必须判为过期，否则它晚到一步会把国企列表覆盖成岗位列表
+  const { signal, seq } = newJobSignal();
   if (reset) {
     portalState.items = [];
     portalState.editing = '';
@@ -2288,7 +2292,8 @@ async function loadPortals(reset) {
   });
   if (state.rid) params.set('resume_id', state.rid);
   try {
-    const res = await api('/api/portals?' + params.toString());
+    const res = await api('/api/portals?' + params.toString(), { signal });
+    if (staleJobReply(seq)) return;
     portalState.total = res.total;
     portalState.configured = res.configured || 0;
     portalState.missing = res.missing || 0;
@@ -2298,6 +2303,7 @@ async function loadPortals(reset) {
     portalState.items = reset ? res.items : portalState.items.concat(res.items);
     renderPortals();
   } catch (e) {
+    if (isAbort(e) || staleJobReply(seq)) return;
     toast('读取国企招聘入口失败：' + apiErrorText(e), true);
   }
 }
@@ -2382,6 +2388,7 @@ function portalEditor(p) {
 
 function renderPortals() {
   const body = $('#jobsBody');
+  renderJobsBack();
   const label = portalState.status === 'linked' ? '已配置链接'
     : portalState.status === 'missing' ? '待补充链接' : '全部国企';
   if (!portalState.items.length) {
@@ -2428,14 +2435,37 @@ async function clearPortalLink(pid) {
   } catch (e) { toast('清除失败：' + apiErrorText(e), true); }
 }
 
+// 「找岗位」整块内容的滚动容器：返回时要恢复它的位置，不是 window
+const jobsScroller = () => $('#modalJobs .modal-body');
+
+function renderJobsBack() {
+  const bar = $('#jobsBack');
+  if (!bar) return;
+  const from = companyState.fromPortal;
+  const show = !!(from && jobState.view === 'companies');
+  bar.hidden = !show;
+  if (show) {
+    $('#jobsBackHint').textContent = (companyState.keys.length && from.name)
+      ? `当前只看「${from.name}」下属单位的校园招聘；返回后回到进入前的位置`
+      : '返回国有企业入口，回到进入前的位置';
+  }
+}
+
 // 显式的次级入口：只有用户自己点，才切到学校岗位视图，默认绝不跳过去。
 // 传整行而不是企业名：集团行的公司名在岗位库里对不上（「中国建筑集团」没有岗位，
 // 岗位挂在 30 多家工程局上），必须按 company_key 限定范围才点得开。
-function openCompanyFor(row) {
+async function openCompanyFor(row) {
   if (!row || !(row.pool_keys || []).length) {
     toast('这家企业暂无校园招聘岗位，可以先补充招聘链接', true);
     return;
   }
+  const scroller = jobsScroller();
+  // 记下进入前的视图位置与关键词，返回时原样还原（不重新请求，列表高度不变）
+  companyState.fromPortal = {
+    scroll: scroller ? scroller.scrollTop : 0,
+    q: jobState.q,
+    name: row.name || '',
+  };
   jobState.view = 'companies';
   jobState.q = '';
   $('#jobSearch').value = '';
@@ -2443,7 +2473,32 @@ function openCompanyFor(row) {
   companyState.scope = row.name || '';
   [...$('#jobView').querySelectorAll('.vs-btn')].forEach((b) => b.classList.toggle('on', b.dataset.view === 'companies'));
   syncJobsToolbar();
-  loadJobs(true);
+  await loadJobs(true);
+  if (scroller) scroller.scrollTop = 0;
+  renderJobsBack();
+}
+
+function backToPortals() {
+  const from = companyState.fromPortal;
+  const scroller = jobsScroller();
+  jobState.view = 'portals';
+  jobState.q = from ? (from.q || '') : '';
+  $('#jobSearch').value = jobState.q;
+  companyState.keys = [];
+  companyState.scope = '';
+  companyState.fromPortal = null;
+  portalState.editing = '';
+  [...$('#jobView').querySelectorAll('.vs-btn')].forEach((b) => b.classList.toggle('on', b.dataset.view === 'portals'));
+  syncJobsToolbar();
+  const restore = () => { if (scroller) scroller.scrollTop = from ? from.scroll : 0; };
+  if (portalState.items.length) {
+    // 用已加载的列表回渲染，避免重新请求导致位置与高度变化
+    renderPortals();
+    restore();
+  } else {
+    loadPortals(true).then(restore);
+  }
+  renderJobsBack();
 }
 
 function jobCard(j) {
@@ -2519,6 +2574,7 @@ function jobCard(j) {
 
 function renderJobs() {
   const body = $('#jobsBody');
+  renderJobsBack();
   if (!jobState.items.length) {
     body.innerHTML = '<div class="job-empty">没有符合条件的岗位。换个学校或关键词试试；「已结束宣讲会」只显示开场时间已过的场次。整个岗位池为空时，点右上「同步岗位数据」从爬虫的 jobs.json 导入。</div>';
     $('#jobMore').hidden = true;
@@ -2575,13 +2631,17 @@ $('#jobView').addEventListener('click', (e) => {
   const btn = e.target.closest('[data-view]');
   if (!btn || btn.dataset.view === jobState.view) return;
   jobState.view = btn.dataset.view;
-  // 手动切换视图即退出「只看某家国企」的限定范围
+  // 手动切换视图即退出「只看某家国企」的限定范围，也不再显示返回条
   companyState.keys = [];
   companyState.scope = '';
+  companyState.fromPortal = null;
   [...$('#jobView').querySelectorAll('.vs-btn')].forEach((b) => b.classList.toggle('on', b === btn));
   syncJobsToolbar();
+  renderJobsBack();
   loadJobs(true);
 });
+
+$('#btnJobsBack').addEventListener('click', backToPortals);
 
 $('#portalFilter').addEventListener('change', (e) => {
   portalState.status = e.target.value;
