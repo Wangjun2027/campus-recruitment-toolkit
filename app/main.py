@@ -110,6 +110,23 @@ def _section_size(section: dict) -> tuple[int, int]:
     return len([l for l in (section.get("text") or "").splitlines() if l.strip()]), 0
 
 
+def _is_blank_section(section: dict) -> bool:
+    """章节里一个字都没有。
+
+    旧版解析器会给「奖惩情况」这类识别到标题但抽不出正文的章节留一个
+    `entries: [{header: '', bullets: ['']}]` 的空壳；按标题保留用户章节时
+    必须把这种空壳排除，否则重解析会把垃圾章节复活，还算进「已保留」误导人。
+    """
+    if section.get("type") == "entries":
+        for entry in section.get("entries") or []:
+            if (entry.get("header") or "").strip():
+                return False
+            if any(str(b).strip() for b in (entry.get("bullets") or [])):
+                return False
+        return True
+    return not (section.get("text") or "").strip()
+
+
 def _section_diff(old_sections: list[dict], new_sections: list[dict]) -> list[dict]:
     """逐章节差异：新增 / 删除 / 变化 / 保留（源文件里没有、按原样保留的旧章节）。"""
     old_index = _section_index(old_sections)
@@ -134,11 +151,18 @@ def _section_diff(old_sections: list[dict], new_sections: list[dict]) -> list[di
             continue
         title = (section.get("title") or "").strip() or key[0]
         before_entries, before_bullets = _section_size(section)
-        # 同标题的旧章节若只剩多出来的一份，视为解析器旧版残留（重复章节），不再保留；
-        # 标题在新解析里完全没有的，才判定为用户自己加的章节，原样保留。
-        action = "保留" if title not in new_titles else "删除"
-        rows.append({"title": title, "action": action,
-                     "before": [before_entries, before_bullets], "after": [0, 0]})
+        blank = _is_blank_section(section)
+        if title in new_titles:
+            action, reason = "删除", "duplicate"   # 旧版解析器的重复章节
+        elif blank:
+            action, reason = "删除", "blank"       # 空壳章节，保留下来只是垃圾
+        else:
+            action, reason = "保留", ""
+        row = {"title": title, "action": action,
+               "before": [before_entries, before_bullets], "after": [0, 0]}
+        if reason:
+            row["reason"] = reason
+        rows.append(row)
     return rows
 
 
@@ -146,7 +170,8 @@ def _merge_sections(old_sections: list[dict], new_sections: list[dict]) -> tuple
     """用新解析结果替换匹配到的章节，保留其 ID / 隐藏状态；用户自己加的章节原样接在后面。
 
     不做文本比对猜测：只按「标题 + 同名序号」认章节。同标题多出来的旧章节是旧版解析器
-    产生的重复章节，丢弃并在 diff 里标「删除」；标题对不上的旧章节保留，绝不静默删。
+    产生的重复章节，丢弃并在 diff 里标「删除」；空壳章节同样丢弃；标题对不上且有内容的
+    旧章节保留，绝不静默删。
     """
     old_index = _section_index(old_sections)
     new_titles = {parsing.canonical_section_title(s.get("title")) for s in new_sections}
@@ -167,6 +192,8 @@ def _merge_sections(old_sections: list[dict], new_sections: list[dict]) -> tuple
     for key, section in old_index.items():
         title = key[0]
         if title in new_titles:
+            continue
+        if _is_blank_section(section):
             continue
         section["kept"] = True
         merged.append(section)

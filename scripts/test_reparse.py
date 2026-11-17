@@ -87,6 +87,21 @@ def main_test() -> int:
     check("别名章节沿用旧 ID", merged[0]["id"], "old1")
     check("别名章节不算用户新增", kept, 0)
 
+    # 6. 空壳章节不保留：旧解析对「奖惩情况」只留了 entries:[{header:'',bullets:['']}]。
+    #    按标题保留用户章节时若不排除空壳，重解析会把垃圾章节复活，还算进 kept。
+    blank_old = old_sections + [
+        {"id": "blank1", "title": "奖惩情况", "type": "entries",
+         "entries": [{"header": "", "meta": "", "bullets": [""]}]},
+        {"id": "blank2", "title": "空白文本节", "type": "text", "text": "   "},
+    ]
+    merged, kept = main._merge_sections(blank_old, new_sections)
+    check("空壳章节不算保留", kept, 1)
+    check("空壳章节不进合并结果", [s["title"] for s in merged],
+          ["教育经历", "工作/实习经历", "我的补充"])
+    blank_rows = [r for r in main._section_diff(blank_old, new_sections) if r["title"] == "奖惩情况"]
+    check("空壳章节判删除", blank_rows[0]["action"], "删除")
+    check("空壳章节删除原因", blank_rows[0].get("reason"), "blank")
+
     if wrong:
         print("重解析回归失败：")
         for item in wrong:
