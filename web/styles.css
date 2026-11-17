@@ -736,6 +736,7 @@ button { cursor: pointer; }
 .job-gates span.g-pass { color: #1e5b4f; }
 .job-gates span.g-fail { color: #8c3a26; }
 .job-gates span.g-unknown { color: #8a7340; }
+.job-coverage { font-size: 11px; color: var(--muted); margin-top: 6px; line-height: 1.5; }
 .job-actions { display: flex; gap: 8px; align-items: center; margin-top: 10px; }
 .job-actions .btn { padding: 3px 9px; font-size: 11.5px; }
 .job-actions .app-add { color: var(--accent); border-color: #b9d0c6; }

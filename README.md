@@ -34,20 +34,28 @@
 
 双击 `run.bat`：首次运行会自动建 `.venv` 并装依赖（需联网），之后直接起服务并打开浏览器。
 
+端口不再写死：`scripts/run_server.pyw` 先看 `data/port.txt` 和 8765 上有没有本工作台在跑（`/api/health` 返回 `app: resume-workbench` 才算），已在跑就复用并提示；8765 被别的程序占用时自动换到 8766 起的空闲端口，实际端口写入 `data/port.txt`，`run.bat` 按这个文件开浏览器。项目根目录由脚本位置推出，换盘符不用改代码。
+
 手动启动：
 
 ```bat
 cd /d <仓库根目录>\简历工作台
+.venv\Scripts\python.exe scripts\run_server.pyw
+```
+
+或固定端口：
+
+```bat
 .venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8765
 ```
 
-然后打开 <http://127.0.0.1:8765>。健康检查：`GET /api/health`。
+然后打开 `data\port.txt` 里的地址（默认 <http://127.0.0.1:8765>）。健康检查：`GET /api/health`。
 
-依赖：`fastapi` / `uvicorn` / `python-docx` / `python-multipart` / `httpx` / `pypdf` / `pymupdf` / `rapidocr_onnxruntime` / `openpyxl`（投递库导出 Excel 用）。
+依赖：`fastapi` / `uvicorn` / `python-docx` / `python-multipart` / `httpx` / `pypdf` / `pymupdf` / `rapidocr_onnxruntime` / `openpyxl`（投递库导出 Excel 用）/ `opencv-python-headless` + `numpy`（扫描件表格横线恢复；缺了就只剩纯文本 OCR）。
 
 ## 停止
 
-- 最省事：双击根目录的 `stop.bat`。它会检查 8765 是不是 `python` 占用，是才关；被别的程序占用就不动。
+- 最省事：双击根目录的 `stop.bat`。它按 `data/port.txt` 找到实际端口，检查是不是 `python` 占用，是才关；被别的程序占用就不动。
 - 如果 `run.bat` 是在一个命令行窗口里跑着：在那个窗口按 `Ctrl+C`，或者直接关掉窗口。
 - 如果是后台启动、找不到窗口，又没有 `stop.bat`：在 PowerShell 里按端口找进程，确认是 `python` 再停。
 
@@ -107,12 +115,14 @@ PDF 优先用 `pypdf` 的 layout 模式按页面几何位置重排文本，避�
 旧版解析会把 PDF 的换行当成一条新要点，库里留下「、排列方式及接缝宽度等7类参数…」「究；结合有限元…」这类半句。可靠路径只有一条：
 
 1. **体检（只读）**：`scripts/check_bullets.py` 列出「以标点开头」或「顶到栏宽却没有句末标点」的要点，不写任何数据。
-2. **看差异**：`POST /api/resumes/{id}/reparse?dry=1` 返回章节 / 要点 / 残句的前后计数，不写库。
-3. **重建**：`dry=0` 才写入，写前把整份简历存到 `data/backup/{id}_before_reparse_{时间}.json`。界面入口是「更多 → 重新解析源文件」，确认框里显示的就是这份差异。
+2. **看差异**：`POST /api/resumes/{id}/reparse?dry=1` 返回章节 / 要点 / 残句的前后计数，以及逐章节的「新增 / 变化 / 删除 / 保留」，不写库。
+3. **重建**：`dry=0` 才写入，写前把整份简历存到 `data/backup/{id}_before_reparse_{时间}.json`。界面入口是「更多 → 重新解析源文件」，确认框里显示的就是这份逐章节差异。
 
 为什么不在库里用文本规则直接合并：入库时项目符号（`● • ·`）已经被剥掉了，「换行续写」和「新的一条」在数据里长得一样。实测反例——张涛「…分析传力杆直径/长度、」是换行，张伟「…提升单帧处理效率」（44 字）正好等于该条目栏宽，却是独立的一条；两者长度特征完全一致，任何长度/标点阈值都会误伤其中一个。重新解析时符号还在，能判准。
 
-已知取舍：重解析按当前解析器重建章节，**章节顺序与分组可能变化**；解析器不认识的头部字段（年龄、政治面貌、外语等级）会从「概要」里消失，需要手工补回。空白创建、或旧版上传（没有 `file_path` 且上传目录里找不到同名文件）的简历没有源文件，只能手工改。
+重解析的合并口径：只替换「归一标题 + 同名序号」能对上的章节，章节 `id` 与 `hidden` 保留；`实习经历` 这类别名归到 `工作/实习经历`，不会留下重复章节；源文件里完全没有对应标题的旧章节（用户自己加的）原样保留，确认框里标「保留」。章节 `id` 由「标题 + 同名序号」生成，不再依赖全局章节数，插入/删除别的章节不会让后面的 ID 全部变化。
+
+已知取舍：重解析后章节顺序以新解析结果为准；解析器不认识的头部字段（年龄、政治面貌、外语等级）会从「概要」里消失，需要手工补回。空白创建、或旧版上传（没有 `file_path` 且上传目录里找不到同名文件）的简历没有源文件，只能手工改。
 
 ## 渲染管线与模板令牌（`app/templates.json` / `web/render.js` / `app/export_docx.py`）
 
@@ -210,11 +220,12 @@ data ─┬─ web/render.js ─┬─ 应用内预览（.sheet，按窗口缩�
 
 岗位侧和 JD 分析是两套口径：JD 是「一份简历对一段文字」，岗位库是「一份简历对上万条记录」，要能排序。
 
-1. **硬门槛**：学历（按 `degree_require` 判，`及以上` 取最高档、并列写取最低档）、专业（`about_major` 拆成专业列表，和简历专业互相包含即命中）、工作地（和 `intent_city` / `city` 比对）。
+1. **硬门槛**：学历（按 `degree` 判，`及以上` 取最高档、并列写取最低档）、专业（`majors` 拆成专业列表，和简历专业互相包含即命中；学校名不参与命中，「不限专业」按不限处理，「理工类」这种大类只标待确认）、工作地（和 `intent_city` / `city` 比对，先做城市归一：去掉「市/省/区/县」后缀、拆「长沙、武汉」多城市、「全国/不限」按全国岗处理，所以「长沙」和「长沙市」能互相匹配，1665 条全国岗不再被判异地）。
 2. **权重**：专业 45、学历 20、工作地 15、关键词 20。专业是校招最硬的筛子，所以权重最高。
 3. **关键词分**按证据量折算：命中率 × `min(1, 词数/6)`。原因是现有词表按 IT / 运营 / 职能写的，土木、材料、机械类岗位常常只抽得出 1–3 个词，直接算命中率会虚高（实测「营销类管培生」只有 1 个词、命中 1 个，按原算法能排到 87 分）。
-4. **专业维度**：明确命中 100、不限专业 65、简历没写专业 50、岗位限了专业但简历不在其中 25。
-5. **专业怎么来**：`basics.major` 没填时，从「教育经历」条目标题抽（`… | 土木工程硕士` → 土木工程）。学历同理，取简历里出现的最高一档。
+4. **缺失值 ≠ 不限**：岗位没填专业（24.5%）、没填学历（3.1%）、没填城市（8.7%）、没有 JD 文本时，不再当成「不限」给 65/100 分，也不按零分惩罚，统一记 50 分中性值并标 `unknown`；只有源数据明确写「不限/不限专业/学历不限」才判 pass。每条结果带 `coverage`（4 个维度里有几个真有数据），卡片上显示「该岗位 2/4 个维度有数据，分数仅供参考」——排序分不是录用概率。
+5. **专业维度**：明确命中 100、不限专业 65、岗位只写了大类 50、简历没写专业 50、岗位限了专业但简历不在其中 25。命中的条目会直接写在门槛行上（只列命中的，不再固定取前三条）。
+6. **专业怎么来**：`basics.major` 没填时，从「教育经历」条目抽（`… | 土木工程硕士` → 土木工程）；标题只写「长沙理工大学 / 本科」时，取首条要点里的「交通学院 / 交通运输」。学校和学院名不算专业，`analysis.looks_like_institution()` 统一挡掉，避免「理工」二字落在「长沙理工大学」里造成假命中。学历同理，取简历里出现的最高一档。
 
 词表在 `analysis.TERMS`，原来按 IT / 运营 / 职能写的，2026-11-14 补了「土木/建筑」「机械/材料」两组（土木、结构、施工、造价、给排水、暖通、焊接、数控…），否则施工类岗位的 JD 一个词都抽不出来。
 
@@ -272,7 +283,7 @@ data ─┬─ web/render.js ─┬─ 应用内预览（.sheet，按窗口缩�
 | GET | `/api/resumes` | 简历列表 |
 | POST | `/api/resumes/upload` | multipart 上传解析 |
 | POST | `/api/resumes/new` | 空白简历（带默认章节） |
-| GET/PUT/DELETE | `/api/resumes/{id}` | 读取 / 更新 / 删除（删除会一并清掉源文件与照片） |
+| GET/PUT/DELETE | `/api/resumes/{id}` | 读取 / 更新 / 删除（删除会一并清掉源文件与照片）。PUT 带 `revision` 时走乐观锁：与库内不一致返回 409，成功后 `revision+1`，不再静默覆盖另一窗口的修改 |
 | POST | `/api/resumes/{id}/photo` | multipart 上传证件照（JPG/PNG，≤5MB） |
 | GET/DELETE | `/api/resumes/{id}/photo` | 读取 / 移除照片 |
 | GET/POST | `/api/resumes/{id}/versions` | 版本列表 / 冻结快照 |
@@ -281,7 +292,7 @@ data ─┬─ web/render.js ─┬─ 应用内预览（.sheet，按窗口缩�
 | POST | `/api/rewrite` | `{resume_id, jd, section_id, entry_index, bullet_index}` |
 | POST | `/api/export` | `{resume_id}` → 下载 DOCX（ATS 版） |
 | GET | `/api/resumes/{id}/pdf` | `design` 可选 → 用本机 Chrome/Edge 把 `/print.html` 打成 A4 PDF（和预览一致） |
-| POST | `/api/resumes/{id}/reparse` | `dry=1`（默认）只返回前后差异；`dry=0` 用原始上传文件重新解析并写库，写前备份到 `data/backup/` |
+| POST | `/api/resumes/{id}/reparse` | `dry=1`（默认）只返回前后差异与逐章节 diff（新增/变化/删除/保留）；`dry=0` 用原始上传文件重新解析并写库，保留章节 id/hidden 与用户自己加的章节，写前备份到 `data/backup/` |
 | GET | `/api/jobs/meta` | 岗位库概况：`total`、`kinds`（宣讲会 / 校内 / 非校内各自的岗位数与场次数，宣讲会另给 `past/upcoming` 与 `events_past/events_upcoming`）、`schools`（每校 `jobs/xuan/campus/off`，宣讲会另给 `xuan_past/xuan_now`） |
 | POST | `/api/jobs/sync` | 从三份校内岗位 `jobs.json`、`<仓库根目录>\宣讲会岗位归档` 的宣讲会岗位快照（含江西 `jobs-platform.json` 与三份 `jobs_history.json`）、湖南/湖北/江西非校内公告、江西在线职位导入岗位库；校内岗位按扁平 `data[]` 读，宣讲会/非校内按 `data[].jobs[]` 读；未结束岗位整表替换，已结束的宣讲会保留；按文件路径打 `kind` 标签；设了 `JOBS_SOURCE` 就只用指定的文件 |
 | GET | `/api/jobs` | `school` / `q` / `kind` / `status` / `limit` / `offset`；`kind` 取 `宣讲会`、`校内`（也接受 `校内岗位`）或 `非校内`，不传为全部；`status` 取 `past`（已结束）或 `upcoming`（未开始），只对宣讲会生效；带 `resume_id` 时每条附匹配分 |

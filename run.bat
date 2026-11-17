@@ -6,7 +6,7 @@ if not exist ".venv\Scripts\python.exe" (
   python -m venv .venv
   ".venv\Scripts\python.exe" -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
 )
-echo [2/2] Starting Resume Workbench at http://127.0.0.1:8765
-start "" powershell -NoProfile -WindowStyle Hidden -Command "Start-Sleep -Seconds 2; Start-Process 'http://127.0.0.1:8765'"
-".venv\Scripts\python.exe" -m uvicorn app.main:app --host 127.0.0.1 --port 8765
+echo [2/2] Starting Resume Workbench... (port is chosen by scripts\run_server.pyw, see data\port.txt)
+start "" /b powershell -NoProfile -WindowStyle Hidden -Command "for($i=0;$i -lt 30;$i++){Start-Sleep -Milliseconds 250; if(Test-Path 'data\port.txt'){ $p=(Get-Content 'data\port.txt' -Raw).Trim(); if($p){ Start-Process ('http://127.0.0.1:'+$p); break } }}"
+".venv\Scripts\python.exe" "scripts\run_server.pyw"
 pause

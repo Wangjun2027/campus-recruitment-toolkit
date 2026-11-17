@@ -70,6 +70,16 @@ for _alias, _title in TABLE_SECTION_ALIASES.items():
 # 一个标题里同时写两个章节（「技能证书与荣誉奖项」）时，两段都必须是别名才算标题
 _SECTION_JOIN_RE = re.compile(r"[及与和、/]")
 
+
+def canonical_section_title(title: str) -> str:
+    """章节标题归一：实习经历/实践经历等别名映射到统一标题，未知标题原样返回。
+
+    重解析合并按这个归一后的标题认章节，否则旧库的「实习经历」和新解析的
+    「工作/实习经历」会被当成两个不同章节，出现两份重复内容。
+    """
+    text = (title or "").strip()
+    return _SECTION_ALIAS.get(text, text)
+
 # 以这些词开头的短句按正文处理，避免「熟悉技能要求」被认成「技能证书」章节
 _SECTION_VERB_PREFIX = (
     "熟悉", "掌握", "了解", "熟练", "精通", "具备", "具有", "参与", "参加", "获得",
@@ -609,11 +619,17 @@ def parse_resume_text(text: str) -> dict:
             keep.append(line)
         return keep
 
+    title_seq: dict[str, int] = {}
+
     def flush():
         nonlocal current_lines
         if not current_lines:
             return
-        sid = hashlib.md5(f"{current_title}-{len(sections)}".encode()).hexdigest()[:8]
+        # 章节 ID 只由「标题 + 同名序号」决定：插入或删除别的章节时本章节 ID 不变，
+        # 重解析才能按 ID 找回用户改过的 hidden / 顺序。原来用全局章节数，任何增删都会串号。
+        seq = title_seq.get(current_title, 0)
+        title_seq[current_title] = seq + 1
+        sid = hashlib.md5(f"{current_title}-{seq}".encode()).hexdigest()[:8]
         if current_title == "概要":
             kept = strip_basics(current_lines)
             if kept:

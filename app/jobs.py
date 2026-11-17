@@ -21,7 +21,8 @@ from datetime import datetime
 from pathlib import Path
 
 from . import companies as company_index, db, llm
-from .analysis import EDU_LEVELS, _contains, extract_terms, _verdict, _degree_from_text
+from .analysis import (EDU_LEVELS, _contains, education_major_name, extract_terms,
+                       looks_like_institution, _verdict, _degree_from_text)
 from .parsing import plain_text
 from .textnorm import clean_company
 
@@ -141,6 +142,40 @@ def _kind_of(path: Path) -> str:
     return KIND_OFF if "非校内" in text else KIND_XUAN
 
 
+def _majors_text(value) -> str:
+    """统一需求专业字段：兼容 list / 字符串，去掉「【本】【硕】」标签并去重。
+
+    云就业的岗位接口给的是 list；江西理工 jobs-platform.json 给的是
+    以「、」分隔的字符串，且每段带「【本】/【硕】」前缀。直接 join 字符串
+    会把每个字拆开，显示成「【、本、】、金、属…」，必须在这里收口。
+    """
+    if isinstance(value, str):
+        raw = value
+    elif isinstance(value, (list, tuple, set)):
+        parts = []
+        for item in value:
+            if item is None:
+                continue
+            if isinstance(item, (list, tuple)):
+                parts.append(" ".join(str(x).strip() for x in item if x is not None))
+            else:
+                parts.append(str(item))
+        raw = "、".join(parts)
+    else:
+        return ""
+    seen = set()
+    out = []
+    for part in re.split(r"、", raw):
+        part = part.strip()
+        part = re.sub(r"^【[本硕博研究生]+】", "", part).strip()
+        part = part.strip("、 ")
+        if not part or part in seen:
+            continue
+        seen.add(part)
+        out.append(part)
+    return "、".join(out)
+
+
 def is_past(date: str, time: str = "") -> bool:
     """场次是否已开场：日期早于今天，或就是今天且已到开场时间。"""
     d = (date or "").strip()
@@ -208,11 +243,18 @@ def _job_key(row) -> tuple:
     """
     kind = (_field(row, "kind") or KIND_XUAN).strip()
     if kind != KIND_XUAN:
-        pid = _field(row, "publish_id").strip()
-        if pid:
-            return ("岗位", "pid", pid)
-        return ("岗位", "sig", _field(row, "company_key"), _field(row, "title").strip().lower(),
-                _field(row, "city").strip(), _field(row, "salary").strip())
+        # 同一岗位会在多所学校重复投放（例如湘潭大学、湖南师范大学各有一条），
+        # 只按 publish_id 合并会把这些投放记录压成一条。按「类别+学校+企业+岗位+
+        # 城市+发布日期」认身份，既去掉同校重复，又保留各校的投放记录。
+        return (
+            "岗位",
+            kind,
+            _field(row, "school").strip(),
+            _field(row, "company_key"),
+            _field(row, "title").strip().lower(),
+            _field(row, "city").strip(),
+            _field(row, "date").strip(),
+        )
     return (
         kind,
         _field(row, "school").strip(),
@@ -303,7 +345,7 @@ def sync() -> dict:
                 recs.append(rec(
                     kind, job.get("school", ""), job.get("company", ""),
                     title=job.get("title", ""), salary=job.get("salary", ""),
-                    degree=job.get("degree", ""), majors="、".join(job.get("majors") or []),
+                    degree=job.get("degree", ""), majors=_majors_text(job.get("majors")),
                     city=job.get("city", ""), headcount=job.get("headcount", ""),
                     descript=job.get("descript", ""), require=job.get("require", ""),
                     keywords=job.get("keywords", ""), welfare=job.get("welfare", ""),
@@ -322,7 +364,7 @@ def sync() -> dict:
                 recs.append(rec(
                     kind, ev.get("school", ""), ev.get("company", ""),
                     title=job.get("title", ""), salary=job.get("salary", ""),
-                    degree=job.get("degree", ""), majors="、".join(job.get("majors") or []),
+                    degree=job.get("degree", ""), majors=_majors_text(job.get("majors")),
                     city=job.get("city", ""), headcount=job.get("headcount", ""),
                     descript=job.get("descript", ""), require=job.get("require", ""),
                     keywords=job.get("keywords", ""), welfare=job.get("welfare", ""),
@@ -624,28 +666,18 @@ def jd_text(job: dict) -> str:
 
 # ---- 简历侧的三个信号：专业、学历、意向城市 ----
 
-DEGREE_WORDS = ("博士", "硕士", "研究生", "本科", "学士", "大专", "专科")
-
 
 def resume_major(data: dict) -> str:
+    """basics.major 优先，其次从教育经历标题 / 首条要点抽（口径与 analysis 一致）。
+
+    以前这里直接把标题竖线后的那段当专业，「长沙理工大学 / 本科」这类写法会把
+    学校名当成专业，进而和田里的「理工」二字撞上，把跨专业岗位算成命中。
+    """
     basics = data.get("basics") or {}
-    if (basics.get("major") or "").strip():
-        return basics["major"].strip()
-    for sec in data.get("sections", []):
-        if sec.get("hidden"):
-            continue
-        if "教育" not in (sec.get("title") or ""):
-            continue
-        for entry in sec.get("entries", []):
-            header = entry.get("header") or ""
-            tail = header.split("|")[-1]
-            tail = re.sub(r"[（(][^）)]*[）)]", "", tail)
-            for word in DEGREE_WORDS:
-                tail = tail.replace(word, "")
-            tail = tail.strip(" ·-/|")
-            if tail:
-                return tail
-    return ""
+    explicit = (basics.get("major") or "").strip()
+    if explicit:
+        return explicit
+    return education_major_name(data)
 
 
 def resume_degree(data: dict) -> tuple[int, str]:
@@ -663,23 +695,54 @@ def resume_degree(data: dict) -> tuple[int, str]:
     return best, word
 
 
+# 「理工类 / 经济类」是专业大类，不是具体专业：字符串判断不了它是否覆盖交通运输，
+# 只能标成待确认，不能直接算命中。
+_BROAD_MAJOR_WORDS = {"理工", "工科", "理科", "文科", "经管", "管理", "经济", "金融",
+                      "财会", "法学", "语言", "医学", "艺术", "农林"}
+_UNLIMITED_MAJORS = {"不限", "不限专业", "专业不限"}
+
+
 def _norm_major(name: str) -> str:
     name = re.sub(r"[（(][^）)]*[）)]", "", name or "")
     name = re.sub(r"(大类|类|专业)$", "", name.strip())
     return name.strip()
 
 
-def major_match(resume: str, job_majors: list[str]) -> bool:
+def job_major_items(raw: str) -> list[str]:
+    """岗位需求专业 → 列表。「不限专业」归一成空列表，交给「专业不限」分支。"""
+    items = [m.strip() for m in re.split(r"、", raw or "") if m.strip()]
+    return [m for m in items if _norm_major(m) and _norm_major(m) not in _UNLIMITED_MAJORS]
+
+
+def _is_broad_major(item: str) -> bool:
+    text = (item or "").strip()
+    return bool(re.search(r"(?:类|门类)$", text)) or _norm_major(text) in _BROAD_MAJOR_WORDS
+
+
+def major_match_items(resume: str, job_majors: list[str]) -> tuple[list[str], list[str]]:
+    """返回 (命中的具体专业, 只能算大类待确认的条目)。
+
+    互相包含即命中（口径见 README）；学校名不参与命中——「理工」这种两字词落在
+    「长沙理工大学」里就是假阳性，跨专业岗位会被抬成强匹配。
+    """
     r = _norm_major(resume)
-    if not r:
-        return False
+    if not r or looks_like_institution(r):
+        return [], []
+    hits: list[str] = []
+    broad: list[str] = []
     for item in job_majors:
         j = _norm_major(item)
         if not j:
             continue
-        if r in j or j in r:
-            return True
-    return False
+        if _is_broad_major(item):
+            broad.append(item)
+        elif r in j or j in r:
+            hits.append(item)
+    return hits, broad
+
+
+def major_match(resume: str, job_majors: list[str]) -> bool:
+    return bool(major_match_items(resume, job_majors)[0])
 
 
 def _degree_need(text: str) -> int:
@@ -687,6 +750,92 @@ def _degree_need(text: str) -> int:
     if not text:
         return 0
     return _degree_from_text(text)
+
+
+# 岗位侧字段的三种状态：有数据（required / specified）、明确写「不限」、数据缺失。
+# 以前把「缺失」和「不限」混在一起，24.5% 没填专业的岗位会被无条件加 65 分，
+# 跨专业岗位因此排到前面；这里把两者拆开，缺失按中性处理，不给正分。
+_UNLIMITED_RE = re.compile(r"(?:不限|无要求|无此要求|均可)")
+
+
+def _degree_state(raw: str) -> tuple[str, int]:
+    """岗位学历要求 → (状态, 门槛等级)。状态：missing / unlimited / required / unparsed。"""
+    text = (raw or "").strip()
+    if not text:
+        return "missing", 0
+    need = _degree_from_text(text)
+    if need:
+        return "required", need
+    if _UNLIMITED_RE.search(text):
+        return "unlimited", 0
+    return "unparsed", 0
+
+
+def job_major_state(raw: str) -> tuple[list[str], str]:
+    """岗位专业要求 → (专业列表, 状态 specified / unlimited / missing / unparsed)。"""
+    text = (raw or "").strip()
+    if not text:
+        return [], "missing"
+    items = job_major_items(text)
+    if items:
+        return items, "specified"
+    if _UNLIMITED_RE.search(text):
+        return [], "unlimited"
+    return [], "unparsed"
+
+
+# 库内同一城市有「长沙」与「长沙市」两种写法（1671 条 / 2 条），另有 1665 条写「全国」。
+# 不做归一化时，简历写「长沙市」、岗位写「长沙」互为子串不成立，工作地会被判 unknown。
+_CITY_SPLIT_RE = re.compile(r"[、,，/／|｜;；]+")
+_CITY_TAIL_RE = re.compile(r"(?:特别行政区|自治区|自治州|地区|省|市|区|县)$")
+_NATIONWIDE_WORDS = {"全国", "全国各地", "全国范围", "多地", "不限", "不限城市", "不限地点"}
+
+
+def normalize_city(text: str) -> dict:
+    """城市文本 → {"cities": [...], "nationwide": bool}。
+
+    去「市/省/区/县」后缀、拆多城市、识别「全国/不限」。只做归一，不做省份补全，
+    避免把「长沙」和「湖南」当成同一个词。
+    """
+    raw = (text or "").strip()
+    if not raw:
+        return {"cities": [], "nationwide": False}
+    cities: list[str] = []
+    nationwide = False
+    for token in (t.strip() for t in _CITY_SPLIT_RE.split(raw)):
+        if not token:
+            continue
+        token = re.sub(r"\s+", "", token)
+        if token in _NATIONWIDE_WORDS:
+            nationwide = True
+            continue
+        for part in re.split(r"[-—–·]", token):
+            part = part.strip()
+            while part:
+                trimmed = _CITY_TAIL_RE.sub("", part)
+                if trimmed == part:
+                    break
+                part = trimmed
+            if part and part not in cities:
+                cities.append(part)
+    return {"cities": cities, "nationwide": nationwide}
+
+
+def city_match(resume_city: str, job_city: str) -> tuple[str, str]:
+    """返回 (状态, 说明)。状态：nationwide / pass / mismatch / no_resume / missing。"""
+    job = normalize_city(job_city)
+    if not (job["cities"] or job["nationwide"]):
+        return "missing", "岗位数据没有工作地"
+    if job["nationwide"]:
+        return "nationwide", "全国岗位，工作地不受限"
+    mine = normalize_city(resume_city)
+    if not mine["cities"]:
+        return "no_resume", "简历没填城市或意向城市"
+    for a in mine["cities"]:
+        for b in job["cities"]:
+            if a in b or b in a:
+                return "pass", f"与意向城市 {a} 一致"
+    return "mismatch", f"意向城市 {mine['cities'][0]}，岗位在 {job_city}"
 
 
 def resume_context(data: dict) -> dict:
@@ -707,7 +856,12 @@ def resume_context(data: dict) -> dict:
 
 
 def match_one(data: dict, job: dict, ctx: dict | None = None) -> dict:
-    """岗位 → 简历打分。门槛先行，再算维度。ctx 由 resume_context() 预计算。"""
+    """岗位 → 简历打分。门槛先行，再算维度。ctx 由 resume_context() 预计算。
+
+    缺失值语义见 _degree_state / job_major_state：岗位没提供数据时不再当「不限」
+    给正分，也不按零分惩罚，统一记 50 分中性值并标 unknown；返回 coverage 说明
+    四个维度里有几个真有数据，前端据此提示「分数仅供参考」。
+    """
     ctx = ctx or resume_context(data)
     text = ctx["text"]
     major = ctx["major"]
@@ -715,52 +869,66 @@ def match_one(data: dict, job: dict, ctx: dict | None = None) -> dict:
     resume_city = ctx["city"]
 
     gates: list[dict] = []
-    need = _degree_need(job.get("degree", ""))
-    if job.get("degree"):
-        if need == 0:
-            gates.append({"name": "学历", "requirement": job["degree"], "status": "pass",
-                          "note": "岗位不限学历"})
-        elif level >= need:
-            gates.append({"name": "学历", "requirement": job["degree"], "status": "pass",
-                          "note": f"简历为{level_word or '未标明学历'}"})
-        elif level == 0:
-            gates.append({"name": "学历", "requirement": job["degree"], "status": "unknown",
-                          "note": "简历没写学历，补上后才能判断"})
-        else:
-            gates.append({"name": "学历", "requirement": job["degree"], "status": "fail",
-                          "note": f"简历为{level_word}，低于岗位要求"})
+    degree_state, need = _degree_state(job.get("degree", ""))
+    if degree_state == "missing":
+        gates.append({"name": "学历", "requirement": "未提供", "status": "unknown",
+                      "note": "岗位数据没有学历要求（不等于不限），该维度按中性计"})
+    elif degree_state == "unlimited":
+        gates.append({"name": "学历", "requirement": job["degree"], "status": "pass",
+                      "note": "岗位不限学历"})
+    elif degree_state == "unparsed":
+        gates.append({"name": "学历", "requirement": job["degree"], "status": "unknown",
+                      "note": "学历要求写法无法解析，该维度按中性计"})
+    elif level >= need:
+        gates.append({"name": "学历", "requirement": job["degree"], "status": "pass",
+                      "note": f"简历为{level_word or '未标明学历'}"})
+    elif level == 0:
+        gates.append({"name": "学历", "requirement": job["degree"], "status": "unknown",
+                      "note": "简历没写学历，补上后才能判断"})
+    else:
+        gates.append({"name": "学历", "requirement": job["degree"], "status": "fail",
+                      "note": f"简历为{level_word}，低于岗位要求"})
 
-    job_majors = [m for m in (job.get("majors") or "").split("、") if m]
+    job_majors, major_job_state = job_major_state(job.get("majors") or "")
     major_status = "unknown"
-    if not job_majors:
-        gates.append({"name": "专业", "requirement": "不限", "status": "pass", "note": "岗位未限定专业"})
-        major_status = "pass"
+    if major_job_state == "missing":
+        gates.append({"name": "专业", "requirement": "未提供", "status": "unknown",
+                      "note": "岗位数据没有专业要求（不等于不限），该维度按中性计"})
+        major_status = "missing"
+    elif major_job_state == "unlimited":
+        gates.append({"name": "专业", "requirement": "不限", "status": "pass",
+                      "note": "岗位不限专业"})
+        major_status = "unlimited"
+    elif major_job_state == "unparsed":
+        gates.append({"name": "专业", "requirement": "未提供", "status": "unknown",
+                      "note": "专业要求写法无法解析，该维度按中性计"})
+        major_status = "missing"
     elif not major:
         gates.append({"name": "专业", "requirement": "、".join(job_majors[:3]),
                       "status": "unknown", "note": "简历没识别到专业，在教育经历里补一句"})
-    elif major_match(major, job_majors):
-        gates.append({"name": "专业", "requirement": "、".join(job_majors[:3]), "status": "pass",
-                      "note": f"简历专业：{major}"})
-        major_status = "pass"
+        major_status = "no_resume"
     else:
-        gates.append({"name": "专业", "requirement": "、".join(job_majors[:3]), "status": "unknown",
-                      "note": f"简历专业是{major}，不在需求专业里，跨专业能否投递需自行确认"})
+        hits, broad = major_match_items(major, job_majors)
+        if hits:
+            # 只列命中的条目：原来固定写前 3 条，会把真正命中的那条藏起来，看着像误判
+            gates.append({"name": "专业", "requirement": "、".join(hits[:3]), "status": "pass",
+                          "note": f"简历专业：{major}，命中「{'、'.join(hits[:3])}」"})
+            major_status = "pass"
+        elif broad:
+            gates.append({"name": "专业", "requirement": "、".join(broad[:2]), "status": "unknown",
+                          "note": f"简历专业是{major}，岗位只写了大类「{'、'.join(broad[:2])}」，"
+                                  "是否覆盖需自行确认"})
+            major_status = "broad"
+        else:
+            gates.append({"name": "专业", "requirement": "、".join(job_majors[:3]), "status": "unknown",
+                          "note": f"简历专业是{major}，不在需求专业里，跨专业能否投递需自行确认"})
+            major_status = "mismatch"
 
     job_city = (job.get("city") or "").strip()
-    city_score, city_state = 70, "none"
-    if job_city:
-        if not resume_city:
-            city_state = "missing"
-            gates.append({"name": "工作地", "requirement": job_city, "status": "unknown",
-                          "note": "简历没填城市或意向城市"})
-        elif resume_city in job_city or any(resume_city in c for c in job_city.split()):
-            city_state = "pass"
-            gates.append({"name": "工作地", "requirement": job_city, "status": "pass",
-                          "note": f"与意向城市 {resume_city} 一致"})
-        else:
-            city_state = "mismatch"
-            gates.append({"name": "工作地", "requirement": job_city, "status": "unknown",
-                          "note": f"意向城市 {resume_city}，岗位在 {job_city}"})
+    city_state, city_note = city_match(resume_city, job_city)
+    gates.append({"name": "工作地", "requirement": job_city or "未提供",
+                  "status": "pass" if city_state in ("pass", "nationwide") else "unknown",
+                  "note": city_note})
 
     # 岗位全文的术语，和简历文本比对
     jd = " ".join(filter(None, [
@@ -769,32 +937,45 @@ def match_one(data: dict, job: dict, ctx: dict | None = None) -> dict:
     ]))
     terms = extract_terms(jd)
     hit = [t for t in terms if _contains(text, t)]
-    cover = round(len(hit) / len(terms) * 100) if terms else 0
-    # 术语太少时命中率不可信（土木、材料这类岗位现有的词表本来就抽不出几个词），
-    # 按证据量打折：6 个词以上才算满权重。
-    keyword_score = round(cover * min(1, len(terms) / 6)) if terms else 0
-
-    if not job_majors:
-        major_score = 65          # 不限专业：中性偏正
-    elif major_status == "pass":
-        major_score = 100         # 专业明确命中
-    elif not major:
-        major_score = 50          # 简历没写专业
+    if terms:
+        cover = round(len(hit) / len(terms) * 100)
+        # 术语太少时命中率不可信（土木、材料这类岗位现有的词表本来就抽不出几个词），
+        # 按证据量打折：6 个词以上才算满权重。
+        keyword_score = round(cover * min(1, len(terms) / 6))
     else:
-        major_score = 25          # 岗位限了专业但简历不在其中
+        keyword_score = 50          # 没有 JD 证据：中性，不当零分
 
-    if not job.get("degree") or need == 0:
-        degree_score = 100
-    elif level >= need:
-        degree_score = 100
-    elif level == 0:
+    major_score = {
+        "pass": 100,                # 专业明确命中
+        "unlimited": 65,            # 不限专业：中性偏正
+        "broad": 50,                # 岗位只写了大类，字符串判断不了
+        "missing": 50,              # 岗位没提供专业数据
+        "no_resume": 50,            # 简历没写专业
+        "mismatch": 25,             # 岗位限了专业但简历不在其中
+    }.get(major_status, 50)
+
+    if degree_state == "required":
+        degree_score = 100 if level >= need else (50 if level == 0 else 0)
+    elif degree_state == "unlimited":
+        degree_score = 70
+    else:
         degree_score = 50
-    else:
-        degree_score = 0
 
-    city_score = {"pass": 100, "missing": 55, "mismatch": 40, "none": 70}[city_state]
+    city_score = {"pass": 100, "nationwide": 100, "mismatch": 40,
+                  "no_resume": 50, "missing": 50}[city_state]
+
     score = round(keyword_score * 0.20 + major_score * 0.45 + degree_score * 0.20 + city_score * 0.15)
     gate_failed = any(g["status"] == "fail" for g in gates)
+
+    # 四个维度里真拿到岗位数据的有几个；缺数据的维度权重不计入「有据可依」的部分
+    known_dims = (
+        degree_state in ("required", "unlimited"),
+        major_job_state in ("specified", "unlimited"),
+        bool(job_city),
+        bool(terms),
+    )
+    known_weight = sum(w for w, ok in zip((20, 45, 15, 20), known_dims) if ok)
+
     return {
         "score": 0 if gate_failed else score,
         "verdict": _verdict(score, gate_failed),
@@ -803,6 +984,7 @@ def match_one(data: dict, job: dict, ctx: dict | None = None) -> dict:
         "missing": [t for t in terms if t not in hit][:12],
         "terms": len(terms),
         "keyword_score": keyword_score,
+        "coverage": {"known": sum(known_dims), "total": 4, "percent": known_weight},
     }
 
 

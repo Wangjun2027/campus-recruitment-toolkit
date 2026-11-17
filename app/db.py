@@ -92,9 +92,17 @@ def init_db() -> None:
         cols = {r["name"] for r in conn.execute("PRAGMA table_info(resumes)").fetchall()}
         if "file_path" not in cols:
             conn.execute("ALTER TABLE resumes ADD COLUMN file_path TEXT DEFAULT ''")
+        if "revision" not in cols:
+            # 保存冲突检测：前端每次 PUT 带上自己读到的 revision，条件更新失败即 409。
+            conn.execute("ALTER TABLE resumes ADD COLUMN revision INTEGER NOT NULL DEFAULT 0")
         acols = {r["name"] for r in conn.execute("PRAGMA table_info(applications)").fetchall()}
         if "kind" not in acols:
             conn.execute("ALTER TABLE applications ADD COLUMN kind TEXT DEFAULT '宣讲会'")
+
+
+class RevisionConflict(Exception):
+    """乐观锁冲突：调用方手里的 revision 与库内不一致，说明别处已经改过这份简历。"""
+
 
 
 def row_to_resume(row: sqlite3.Row, with_raw: bool = True) -> dict:
@@ -106,6 +114,7 @@ def row_to_resume(row: sqlite3.Row, with_raw: bool = True) -> dict:
         "data": json.loads(row["data_json"]),
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
+        "revision": row["revision"] if "revision" in row.keys() else 0,
     }
     if with_raw:
         item["raw_text"] = row["raw_text"]
@@ -138,7 +147,12 @@ def create_resume(name: str, target: str, source: str, raw_text: str, data: dict
     return get_resume(rid)
 
 
-def update_resume(resume_id: str, **fields) -> dict | None:
+def update_resume(resume_id: str, revision: int | None = None, **fields) -> dict | None:
+    """更新简历。传 revision 时走乐观锁：版本不一致抛 RevisionConflict，不静默覆盖。
+
+    前端每次保存都带上读到的 revision，慢请求或多标签页同时编辑时，后到的旧内容
+    会被 409 挡住，而不是把新内容覆盖掉。
+    """
     allowed = {"name", "target", "raw_text"}
     sets, vals = [], []
     for key in allowed:
@@ -150,11 +164,22 @@ def update_resume(resume_id: str, **fields) -> dict | None:
         vals.append(json.dumps(fields["data"], ensure_ascii=False))
     if not sets:
         return get_resume(resume_id)
+    sets.append("revision=revision+1")
     sets.append("updated_at=?")
     vals.append(now())
-    vals.append(resume_id)
+    if revision is None:
+        vals.append(resume_id)
+        with _conn() as conn:
+            conn.execute(f"UPDATE resumes SET {', '.join(sets)} WHERE id=?", vals)
+        return get_resume(resume_id)
+
+    vals.extend([resume_id, int(revision)])
     with _conn() as conn:
-        conn.execute(f"UPDATE resumes SET {', '.join(sets)} WHERE id=?", vals)
+        cur = conn.execute(f"UPDATE resumes SET {', '.join(sets)} WHERE id=? AND revision=?", vals)
+        if cur.rowcount == 0:
+            if get_resume(resume_id) is None:
+                return None
+            raise RevisionConflict("简历已在别处被修改，当前版本号与库里不一致")
     return get_resume(resume_id)
 
 

@@ -7,6 +7,7 @@ from functools import lru_cache
 
 from . import llm
 from .parsing import CITIES, WEAK_VERBS, plain_text
+from .textnorm import strip_bullet
 
 
 def _live_sections(data: dict) -> list[dict]:
@@ -47,6 +48,7 @@ TERM_ALIASES: dict[str, str] = {
 # 专业门槛按大类判断。简历只认教育经历里的专业，不把项目里的“建筑”当前专业。
 MAJOR_GROUPS: dict[str, tuple[str, ...]] = {
     "土木": ("土木工程", "土木", "土建", "道路桥梁", "交通工程", "市政工程", "岩土工程", "结构工程", "工程管理", "工程造价", "工程力学"),
+    "交通": ("交通运输", "交通运输工程", "交通工程", "交通设备与控制工程", "轨道交通信号与控制", "智能交通"),
     "建筑": ("建筑学", "建筑设计", "城乡规划", "建筑环境与能源应用工程"),
     "机械": ("机械工程", "机械设计", "机械制造", "车辆工程", "材料成型", "工业设计"),
     "材料": ("材料科学与工程", "材料工程", "高分子材料", "金属材料"),
@@ -125,18 +127,93 @@ def _major_groups_near_profession(text: str) -> set[str]:
     return found
 
 
-def _education_major_text(data: dict) -> str:
+# 教育经历里的学校/学院是机构名，不能当专业。标题常见三种写法：
+#   「长沙理工大学 | 交通运输（本科）」        竖线后是专业 + 学历
+#   「长沙理工大学 / 本科」                    只有学校 + 学历，专业写在首条要点
+#   「对外经济贸易大学（211） 应用数学 | 硕士」  学校与专业挤在同一段
+_INSTITUTION_WORDS = ("大学", "学院", "学校", "中学", "小学", "研究院", "研究所", "分校", "校区")
+_DEGREE_ONLY = {"本科", "硕士", "博士", "学士", "研究生", "专科", "大专", "学位", "在读", "全日制", "非全日制"}
+_MAJOR_NOISE = ("课程", "GPA", "绩点", "排名", "学制", "学时", "奖学金", "实习", "工作")
+_MAJOR_SPLIT_RE = re.compile(r"[|｜/／]")
+_MAJOR_LABEL_RE = re.compile(r"^(?:所学专业|专业名称|主修专业|专业方向|专业)[：:]\s*")
+_MAJOR_DEGREE_RE = re.compile(r"(?:硕士|博士|学士|本科|研究生|专科|大专|学位|在读)$")
+_SCHOOL_TAIL_RE = re.compile(r"(?:研究院|研究所|大学|学院|学校|分校|校区)[\s\u3000]+(.+)$")
+
+
+def looks_like_institution(text: str) -> bool:
+    """学校 / 学院 / 研究院这类机构名，不能当成专业名。"""
+    return any(word in (text or "") for word in _INSTITUTION_WORDS)
+
+
+def _clean_major(text: str) -> str:
+    """把标题/要点里的一段收敛成专业名；不像专业的一律返回空，宁可判 unknown。"""
+    text = re.sub(r"[（(][^）)]*[）)]", "", text or "").strip()
+    text = re.sub(r"\s*(?:19|20)\d{2}[.\-/年].*$", "", text).strip()   # 标题里若混进「2021.09 - …」
+    text = _MAJOR_LABEL_RE.sub("", text).strip(" ·-/|｜:：,，;；")
+    text = re.sub(r"^(?:硕士|博士|学士|本科|研究生|专科|大专)", "", text).strip()
+    text = _MAJOR_DEGREE_RE.sub("", text).strip(" ·-/|｜:：,，;；")
+    if not 2 <= len(text) <= 16:
+        return ""
+    if text in _DEGREE_ONLY or looks_like_institution(text):
+        return ""
+    if re.search(r"[，。；、,.;：]", text) or re.fullmatch(r"[0-9./／\-]+", text):
+        return ""
+    if any(word in text for word in _MAJOR_NOISE):
+        return ""
+    return text
+
+
+def _major_from_header(header: str) -> str:
+    for part in _MAJOR_SPLIT_RE.split(header or ""):
+        text = part.strip()
+        if not text:
+            continue
+        # 「对外经济贸易大学（211） 应用数学」：摘掉校级后缀，留下后半段的专业名
+        match = _SCHOOL_TAIL_RE.search(re.sub(r"[（(][^）)]*[）)]", "", text))
+        if match:
+            text = match.group(1)
+        major = _clean_major(text)
+        if major:
+            return major
+    return ""
+
+
+def _major_from_bullets(entry: dict) -> str:
+    """标题只写「学校 / 学历」时，专业常落在教育经历首条要点（交通学院 / 交通运输）。
+
+    只认提到学院 / 系 / 专业的行，避免把「班长 / 团支书」这类任职写成专业。
+    """
+    for bullet in (entry.get("bullets") or [])[:3]:
+        text = strip_bullet(str(bullet))
+        if not text or len(text) > 60 or not re.search(r"(学院|专业|学科|系\s*[/／|｜])", text):
+            continue
+        for part in _MAJOR_SPLIT_RE.split(text):
+            major = _clean_major(part)
+            if major:
+                return major
+    return ""
+
+
+def _education_major_parts(data: dict) -> list[str]:
     parts: list[str] = []
     for sec in _live_sections(data):
         if "教育" not in (sec.get("title") or ""):
             continue
         for entry in sec.get("entries", []):
-            header = entry.get("header") or ""
-            # 教育条目常见格式：学校/学院 | 专业+学历。只取竖线后的专业段，避免把学院名当专业。
-            major = header.split("|")[-1] if "|" in header else header
-            major = re.sub(r"(硕士|学士|博士|本科|研究生|专科|专业)$", "", major.strip()).strip()
-            parts.append(major)
-    return "\n".join(dict.fromkeys(p for p in parts if p))
+            major = _major_from_header(entry.get("header") or "") or _major_from_bullets(entry)
+            if major:
+                parts.append(major)
+    return list(dict.fromkeys(parts))
+
+
+def education_major_name(data: dict) -> str:
+    """简历里的专业名（单值），给岗位池匹配用；识别不到时返回空串。"""
+    parts = _education_major_parts(data)
+    return parts[0] if parts else ""
+
+
+def _education_major_text(data: dict) -> str:
+    return "\n".join(_education_major_parts(data))
 
 
 def extract_terms(jd: str) -> list[str]:
@@ -317,7 +394,11 @@ def _major_gate(data: dict, jd: str) -> dict | None:
     resume_major = _education_major_text(data)
     resume_groups = _major_groups_in_text(resume_major)
     req = re.search(r"(?:专业要求|所学专业|专业方向|专业)[：:]\s*([^\n。；;]{1,60})", block)
-    requirement = (req.group(1).strip() if req else "、".join(sorted(jd_groups)) + "相关专业")[:80]
+    if not req:
+        # 「交通运输、交通工程、统计学等相关专业」没有「专业：」前缀，取「相关专业」前面那串
+        req = re.search(r"([\u4e00-\u9fa5A-Za-z0-9（）()、 ]{2,60})[等]?相关专业", block)
+    requirement = (req.group(1).strip(" 、，。；") if req
+                   else "、".join(sorted(jd_groups)) + "相关专业")[:80]
 
     if not resume_groups:
         return {"name": "专业", "requirement": requirement, "status": "unknown",

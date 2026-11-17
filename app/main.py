@@ -40,7 +40,7 @@ MAX_UPLOAD = 15 * 1024 * 1024
 
 @app.get("/api/health")
 def health() -> dict:
-    return {"ok": True, "llm": llm.info()}
+    return {"ok": True, "app": "resume-workbench", "llm": llm.info()}
 
 
 @app.get("/api/templates")
@@ -86,6 +86,94 @@ def _source_file(item: dict) -> Path | None:
     return None
 
 
+def _section_index(sections: list[dict]) -> dict[tuple[str, int], dict]:
+    """按「归一标题 + 同名序号」给章节编号。序号只在同名标题内递增，插别的章节不会串位。
+
+    标题先过 parsing.canonical_section_title：实习经历/实践经历这类别名算同一章节，
+    否则旧库的「实习经历」会和新解析的「工作/实习经历」重复保留。
+    """
+    index: dict[tuple[str, int], dict] = {}
+    seq: dict[str, int] = {}
+    for section in sections:
+        title = parsing.canonical_section_title(section.get("title"))
+        order = seq.get(title, 0)
+        seq[title] = order + 1
+        index[(title, order)] = section
+    return index
+
+
+def _section_size(section: dict) -> tuple[int, int]:
+    """(条目数/行数, 要点数)，用于前后对比。"""
+    if section.get("type") == "entries":
+        entries = section.get("entries") or []
+        return len(entries), sum(len(e.get("bullets") or []) for e in entries)
+    return len([l for l in (section.get("text") or "").splitlines() if l.strip()]), 0
+
+
+def _section_diff(old_sections: list[dict], new_sections: list[dict]) -> list[dict]:
+    """逐章节差异：新增 / 删除 / 变化 / 保留（源文件里没有、按原样保留的旧章节）。"""
+    old_index = _section_index(old_sections)
+    new_index = _section_index(new_sections)
+    new_titles = {key[0] for key in new_index}
+    rows: list[dict] = []
+    for key, section in new_index.items():
+        title = (section.get("title") or "").strip() or key[0]
+        before = old_index.get(key)
+        after_entries, after_bullets = _section_size(section)
+        if before is None:
+            rows.append({"title": title, "action": "新增", "before": [0, 0],
+                         "after": [after_entries, after_bullets]})
+            continue
+        before_entries, before_bullets = _section_size(before)
+        action = "不变" if (before_entries, before_bullets) == (after_entries, after_bullets) else "变化"
+        rows.append({"title": title, "action": action,
+                     "before": [before_entries, before_bullets],
+                     "after": [after_entries, after_bullets]})
+    for key, section in old_index.items():
+        if key in new_index:
+            continue
+        title = (section.get("title") or "").strip() or key[0]
+        before_entries, before_bullets = _section_size(section)
+        # 同标题的旧章节若只剩多出来的一份，视为解析器旧版残留（重复章节），不再保留；
+        # 标题在新解析里完全没有的，才判定为用户自己加的章节，原样保留。
+        action = "保留" if title not in new_titles else "删除"
+        rows.append({"title": title, "action": action,
+                     "before": [before_entries, before_bullets], "after": [0, 0]})
+    return rows
+
+
+def _merge_sections(old_sections: list[dict], new_sections: list[dict]) -> tuple[list[dict], int]:
+    """用新解析结果替换匹配到的章节，保留其 ID / 隐藏状态；用户自己加的章节原样接在后面。
+
+    不做文本比对猜测：只按「标题 + 同名序号」认章节。同标题多出来的旧章节是旧版解析器
+    产生的重复章节，丢弃并在 diff 里标「删除」；标题对不上的旧章节保留，绝不静默删。
+    """
+    old_index = _section_index(old_sections)
+    new_titles = {parsing.canonical_section_title(s.get("title")) for s in new_sections}
+    seq: dict[str, int] = {}
+    merged: list[dict] = []
+    for section in new_sections:
+        title = (section.get("title") or "").strip()
+        order = seq.get(title, 0)
+        seq[title] = order + 1
+        old = old_index.get((parsing.canonical_section_title(title), order))
+        if old:
+            section["id"] = old.get("id") or section.get("id")
+            if old.get("hidden"):
+                section["hidden"] = True
+        merged.append(section)
+
+    kept = 0
+    for key, section in old_index.items():
+        title = key[0]
+        if title in new_titles:
+            continue
+        section["kept"] = True
+        merged.append(section)
+        kept += 1
+    return merged, kept
+
+
 @app.post("/api/resumes/{rid}/reparse")
 def reparse_resume(rid: str, dry: int = 1) -> dict:
     """用原始上传文件重新解析。
@@ -94,7 +182,9 @@ def reparse_resume(rid: str, dry: int = 1) -> dict:
     而原文里的项目符号在入库时已经剥掉，事后无法用文本规则可靠地区分「换行」和「新条目」
     （实测张涛是换行、张伟是两条，两者长度特征完全一样）。重新解析时符号还在，能判准。
 
-    `dry=1`（默认）只返回前后差异，不写库；`dry=0` 才会写入，写入前自动备份整份简历。
+    `dry=1`（默认）只返回逐章节差异，不写库；`dry=0` 才写入，写入前自动备份整份简历。
+    写入时只替换「标题 + 同名序号」能对上的章节，章节 ID 与隐藏状态保留；
+    源文件里没有的章节（用户自己加的）原样保留，不静默删。
     """
     item = db.get_resume(rid)
     if not item:
@@ -110,20 +200,27 @@ def reparse_resume(rid: str, dry: int = 1) -> dict:
     if not text.strip():
         raise HTTPException(status_code=400, detail="源文件抽不出文字，无法重新解析")
 
-    data = parsing.parse_resume_text(text)
+    parsed = parsing.parse_resume_text(text)
     old = item.get("data") or {}
-    data["design"] = old.get("design") or "wangsh"
+    parsed["design"] = old.get("design") or "wangsh"
     # 解析读不出来、但用户手工补过的字段保留下来，别把人填的东西冲掉
-    merged = dict(data.get("basics") or {})
+    merged_basics = dict(parsed.get("basics") or {})
     for key, value in (old.get("basics") or {}).items():
-        if value and not merged.get(key):
-            merged[key] = value
-    data["basics"] = merged
+        if value and not merged_basics.get(key):
+            merged_basics[key] = value
+    parsed["basics"] = merged_basics
 
+    old_sections = old.get("sections") or []
+    new_sections = parsed.get("sections") or []
+    diff = _section_diff(old_sections, new_sections)
+    sections, kept = _merge_sections(old_sections, new_sections)
+    parsed["sections"] = sections
     result = {
         "source": path.name,
         "before": _counts(old),
-        "after": _counts(data),
+        "after": _counts(parsed),
+        "sections": diff,
+        "kept": kept,
     }
     if dry:
         return {"ok": True, "dry": True, **result}
@@ -132,7 +229,7 @@ def reparse_resume(rid: str, dry: int = 1) -> dict:
     backup = db.DATA_DIR / "backup" / f"{rid}_before_reparse_{stamp}.json"
     backup.parent.mkdir(parents=True, exist_ok=True)
     backup.write_text(json.dumps(item, ensure_ascii=False, indent=2), encoding="utf-8")
-    db.update_resume(rid, data=data, raw_text=text)
+    db.update_resume(rid, data=parsed, raw_text=text)
     return {"ok": True, "dry": False, **result, "backup": str(backup)}
 
 
@@ -198,8 +295,18 @@ def get_resume(rid: str) -> dict:
 def update_resume(rid: str, payload: dict = Body(...)) -> dict:
     if not db.get_resume(rid):
         raise HTTPException(status_code=404, detail="简历不存在")
-    return db.update_resume(rid, name=payload.get("name"), target=payload.get("target"),
-                            data=payload.get("data"), raw_text=payload.get("raw_text"))
+    revision = payload.get("revision")
+    if revision is not None:
+        try:
+            revision = int(revision)
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="revision 必须是整数") from None
+    try:
+        return db.update_resume(rid, revision=revision,
+                                name=payload.get("name"), target=payload.get("target"),
+                                data=payload.get("data"), raw_text=payload.get("raw_text"))
+    except db.RevisionConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @app.delete("/api/resumes/{rid}")

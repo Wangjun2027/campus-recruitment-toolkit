@@ -66,6 +66,7 @@ const state = {
   sel: null,
   dirty: false,
   saving: false,
+  savePending: false,
   saveTimer: null,
   analysis: null,
   rewriting: false,
@@ -419,24 +420,41 @@ function scheduleSave() {
   state.saveTimer = setTimeout(saveNow, 900);
 }
 
-async function saveNow() {
+async function saveNow(opts = {}) {
   if (!state.rid || !state.resume) return;
+  // 同一时刻只允许一个 PUT 在飞：晚到的修改排队，等前一个完成后再发，
+  // 避免慢请求把同一个旧快照反复提交（旧版就是并发 PUT 互相覆盖）。
+  if (state.saving) { state.savePending = true; return; }
   state.saving = true;
+  let retryForce = false;
   try {
     const payload = {
       name: (state.resume.data.basics || {}).name || state.resume.name,
       data: state.resume.data,
     };
+    if (!opts.force && state.resume.revision != null) payload.revision = state.resume.revision;
     const updated = await api(`/api/resumes/${state.rid}`, { method: 'PUT', body: payload });
     state.resume.updated_at = updated.updated_at;
     state.resume.name = updated.name;
+    if (updated.revision != null) state.resume.revision = updated.revision;
     state.dirty = false;
     saveStatus(`已保存 ${new Date().toLocaleTimeString('zh-CN', { hour12: false }).slice(0, 5)}`, 'ok');
   } catch (e) {
-    saveStatus('保存失败', 'err');
-    toast('保存失败：' + e.message, true);
+    if (e && e.status === 409) {
+      saveStatus('保存冲突', 'err');
+      const overwrite = confirm('这份简历在另一个窗口被修改过。\n\n'
+        + '点“确定”：用当前编辑器里的内容覆盖对方修改。\n'
+        + '点“取消”：保留对方版本，当前改动不会自动保存（刷新前请自行留档）。');
+      retryForce = overwrite;
+      if (!overwrite) toast('保存冲突：未覆盖另一窗口的修改', true);
+    } else {
+      saveStatus('保存失败', 'err');
+      toast('保存失败：' + e.message, true);
+    }
   } finally {
     state.saving = false;
+    if (retryForce) { saveNow({ force: true }); return; }
+    if (state.savePending) { state.savePending = false; saveNow(); }
   }
 }
 
@@ -1325,15 +1343,27 @@ async function reparseResume() {
   try {
     const info = await api(`/api/resumes/${encodeURIComponent(state.rid)}/reparse?dry=1`, { method: 'POST' });
     const b = info.before; const af = info.after;
+    const fmt = (n) => `${n[0]} 条 / ${n[1]} 要点`;
+    const rows = (info.sections || []).filter((s) => s.action !== '不变').slice(0, 6).map((s) => (
+      s.action === '新增' ? `+ ${s.title}（新增 ${fmt(s.after)}）`
+        : s.action === '删除' ? `- ${s.title}（旧重复章节，将删除；原 ${fmt(s.before)}）`
+          : s.action === '保留' ? `= ${s.title}（源文件里没有，原样保留）`
+            : `~ ${s.title}：${fmt(s.before)} → ${fmt(s.after)}`
+    ));
+    const more = (info.sections || []).filter((s) => s.action !== '不变').length;
+    if (more > rows.length) rows.push(`…另有 ${more - rows.length} 项变化`);
     const msg = [
       `用源文件「${info.source}」重新解析这份简历：`,
       '',
       `章节 ${b.sections} → ${af.sections}`,
       `要点 ${b.bullets} → ${af.bullets} 条`,
       `残句 ${b.suspect} → ${af.suspect} 条`,
+      ...(rows.length ? ['', '逐章节差异：', ...rows] : []),
       '',
-      '会覆盖当前章节内容（姓名、照片、模板样式保留），写入前自动备份整份简历。',
-      '继续？',
+      info.kept
+        ? `名字、照片、模板样式保留；${info.kept} 个源文件里没有的章节原样保留；其余章节用新解析结果替换。`
+        : '姓名、照片、模板样式保留；对得上的章节用新解析结果替换，章节 ID 与隐藏状态保留。',
+      '写入前自动备份整份简历。继续？',
     ].join('\n');
     if (!confirm(msg)) return;
     const res = await api(`/api/resumes/${encodeURIComponent(state.rid)}/reparse?dry=0`, { method: 'POST' });
@@ -2148,6 +2178,10 @@ function jobCard(j) {
           ${g.status === 'pass' ? '✓' : g.status === 'fail' ? '✕' : '?'} ${esc(g.name)}：${esc(g.requirement || '')}
         </span>`).join('')}</div>`
     : '';
+  // 岗位数据缺项时不给正分也不给零分，这里把「几个维度真有数据」说清楚，避免把排序分当录用概率
+  const coverage = m && m.coverage && m.coverage.percent < 100
+    ? `<div class="job-coverage">该岗位 ${m.coverage.known}/${m.coverage.total} 个维度有数据，分数仅供参考</div>`
+    : '';
   const sub = (isOff
     ? [j.school, j.date ? `发布 ${j.date}` : '', j.city]
     : isCampus
@@ -2171,6 +2205,7 @@ function jobCard(j) {
     <div class="job-tags">${tags}</div>
     ${j.majors ? `<div class="job-majors">需求专业：${esc(j.majors)}</div>` : ''}
     ${gates}
+    ${coverage}
     <div class="job-actions">
       <button class="btn primary sm" data-jd="${j.id}">用这份 JD 去分析</button>
       ${addBtn}
