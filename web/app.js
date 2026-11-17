@@ -1973,6 +1973,8 @@ $('#libraryBody').addEventListener('click', async (e) => {
 
 const jobState = { items: [], total: 0, limit: 40, school: '', q: '', kind: '', meta: null, timer: null, view: 'jobs' };
 const companyState = { items: [], total: 0, expanded: new Set(), jobs: new Map(), loading: new Set() };
+// 国企招聘入口：与「按岗位 / 按公司」两套学校岗位视图并列的第三类，数据来自 config/soe-portals.json
+const portalState = { items: [], total: 0, configured: 0, missing: 0, jobs: 0, status: '', editing: '', config: '' };
 // 带简历时后端要对全池打分，首查数秒；用户连着改筛选会让旧请求晚到，
 // 把已经渲染好的新列表覆盖成旧结果。这里每次请求先中止上一次，再用序号掐掉过期响应。
 const jobReq = { ctl: null, seq: 0 };
@@ -2010,9 +2012,24 @@ function jobSchoolCount(s) {
 
 async function openJobs() {
   $('#modalJobs').hidden = false;
+  syncJobsToolbar();
   await refreshApplications();
   await refreshJobsMeta();
   await loadJobs(true);
+}
+
+// 三种浏览方式共用一条工具栏，但筛选语义不同：学校/来源只对学校岗位成立，
+// 国企入口按「是否已配链接」筛，硬把学校下拉留着会让人以为筛选生效了。
+function syncJobsToolbar() {
+  const portals = jobState.view === 'portals';
+  $('#portalFilter').hidden = !portals;
+  $('#portalFilter').value = portalState.status;
+  $('#jobKind').hidden = portals;
+  $('#jobSchool').hidden = portals;
+  $('#jobRandom').hidden = portals;
+  $('#jobSearch').placeholder = portals
+    ? '搜国企名称 / 行业 / 分公司'
+    : '搜岗位 / 企业 / 专业 / 城市';
 }
 
 async function refreshJobsMeta() {
@@ -2044,6 +2061,7 @@ async function refreshJobsMeta() {
 
 async function loadJobs(reset) {
   if (jobState.view === 'companies') return loadCompanies(reset);
+  if (jobState.view === 'portals') return loadPortals(reset);
   const { signal, seq } = newJobSignal();
   if (reset) jobState.items = [];
   if (reset && state.rid) {
@@ -2171,6 +2189,150 @@ function renderCompanies() {
     + (state.rid ? ' · 分数取该公司最高匹配岗' : ' · 打开一份简历后才有匹配分');
   body.innerHTML = companyState.items.map(companyCard).join('');
   $('#jobMore').hidden = companyState.items.length >= companyState.total;
+}
+
+/* ---------- 国有企业招聘入口（企业为条目，点击直达企业招聘官网） ---------- */
+
+const portalKey = (p) => p.id || ('n:' + p.name);
+
+async function loadPortals(reset) {
+  if (reset) {
+    portalState.items = [];
+    portalState.editing = '';
+  }
+  const params = new URLSearchParams({
+    limit: '200', offset: String(portalState.items.length),
+    q: jobState.q, status: portalState.status,
+  });
+  try {
+    const res = await api('/api/portals?' + params.toString());
+    portalState.total = res.total;
+    portalState.configured = res.configured || 0;
+    portalState.missing = res.missing || 0;
+    portalState.jobs = res.jobs || 0;
+    portalState.config = res.config_path || '';
+    portalState.items = reset ? res.items : portalState.items.concat(res.items);
+    renderPortals();
+  } catch (e) {
+    toast('读取国企招聘入口失败：' + apiErrorText(e), true);
+  }
+}
+
+function portalCard(p) {
+  const key = portalKey(p);
+  const editing = portalState.editing === key;
+  const subNames = (p.companies || []).filter((n) => n !== p.name).slice(0, 2).join('、');
+  const tags = [
+    p.has_url
+      ? '<span class="job-tag kind-c">已配置招聘链接</span>'
+      : '<span class="job-tag kind-p">未配置招聘链接</span>',
+    p.property ? `<span class="job-tag">${esc(p.property)}</span>` : '',
+    p.industry ? `<span class="job-tag">${esc(p.industry)}</span>` : '',
+    p.job_count ? `<span class="job-tag">校招岗位 ${p.job_count}</span>` : '<span class="job-tag">岗位库暂无校招岗位</span>',
+    p.schools && p.schools.length ? `<span class="job-tag">覆盖 ${p.schools.length} 所学校</span>` : '',
+    p.last_date ? `<span class="job-tag">最近发布 ${esc(p.last_date)}</span>` : '',
+  ].join('');
+  const extra = p.companies && p.companies.length > 1
+    ? `<span class="co-preview">含 ${esc(subNames || p.companies[1])} 等 ${p.companies.length} 家单位</span>`
+    : '';
+  const hint = p.has_url
+    ? ''
+    : '<span class="portal-missing">未配置招聘链接：点「补充链接」填企业招聘官网地址，保存后本条目点击即直达；不会转去学校招聘信息页。</span>';
+  const openAttr = p.has_url ? ` data-portal-open="${esc(p.url)}"` : '';
+  return `
+  <div class="portal-card${p.has_url ? ' has-url' : ''}${editing ? ' editing' : ''}"${openAttr}>
+    <div class="portal-head">
+      <span class="co-logo co-initial">${esc((p.name || '?').slice(0, 2))}</span>
+      <span class="portal-main">
+        <span class="portal-title">${p.has_url
+          ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.name)}</a>`
+          : esc(p.name)}</span>
+        <span class="job-tags">${tags}</span>
+        ${extra}
+        ${p.note ? `<span class="portal-note">${esc(p.note)}</span>` : ''}
+        ${hint}
+      </span>
+      <span class="portal-actions">
+        ${p.has_url
+          ? `<a class="btn primary sm" href="${esc(p.url)}" target="_blank" rel="noopener">打开招聘官网</a>
+             <button class="btn ghost sm" data-portal-edit="${esc(key)}">改链接</button>`
+          : `<button class="btn primary sm" data-portal-edit="${esc(key)}">补充链接</button>`}
+        ${p.job_count
+          ? `<button class="btn ghost sm" data-portal-jobs="${esc(p.name)}" title="切到「按公司」视图查看该校招岗位">校招岗位 ${p.job_count}</button>`
+          : ''}
+      </span>
+    </div>
+    ${editing ? portalEditor(p) : ''}
+  </div>`;
+}
+
+function portalEditor(p) {
+  return `
+  <div class="portal-edit">
+    <input class="input" data-portal-url placeholder="https:// 企业招聘官网地址" value="${esc(p.url || '')}">
+    <input class="input" data-portal-note placeholder="备注（可选，例如投递方式）" value="${esc(p.note || '')}">
+    <button class="btn primary sm" data-portal-save="${esc(p.name)}">保存链接</button>
+    ${p.has_url && p.id ? `<button class="btn ghost sm" data-portal-clear="${esc(p.id)}">清除链接</button>` : ''}
+    <button class="btn ghost sm" data-portal-cancel="1">取消</button>
+    <span class="hint">写入 ${esc(portalState.config || 'config/soe-portals.json')}，保存后立即生效；只接受 http(s) 地址。</span>
+  </div>`;
+}
+
+function renderPortals() {
+  const body = $('#jobsBody');
+  const label = portalState.status === 'linked' ? '已配置链接'
+    : portalState.status === 'missing' ? '待补充链接' : '全部国企';
+  if (!portalState.items.length) {
+    body.innerHTML = '<div class="job-empty">没有符合条件的国有企业。换个关键词，或把筛选切回「全部国企」；岗位库为空时先点「同步岗位数据」。</div>';
+    $('#jobMore').hidden = true;
+    $('#jobsSummary').textContent = `${label} · 0 家`
+      + (jobState.q ? ` · 关键词「${jobState.q}」` : '');
+    return;
+  }
+  $('#jobsSummary').textContent = `${label} · 已配置 ${portalState.configured} 家 / 待补充 ${portalState.missing} 家`
+    + ` · 显示 ${portalState.items.length}/${portalState.total} 家`
+    + (portalState.jobs ? ` · 覆盖 ${portalState.jobs} 个校招岗位` : '')
+    + ' · 点条目直达企业招聘官网';
+  body.innerHTML = portalState.items.map(portalCard).join('');
+  $('#jobMore').hidden = portalState.items.length >= portalState.total;
+}
+
+async function savePortalLink(name, card) {
+  if (!card) return;
+  const url = (card.querySelector('[data-portal-url]') || {}).value || '';
+  const note = (card.querySelector('[data-portal-note]') || {}).value || '';
+  const btn = card.querySelector('[data-portal-save]');
+  if (!url.trim()) { toast('请先填企业招聘页地址', true); return; }
+  if (btn) { btn.disabled = true; btn.textContent = '保存中…'; }
+  try {
+    await api('/api/portals/link', { method: 'POST', body: { name, url: url.trim(), note: note.trim() } });
+    portalState.editing = '';
+    toast('招聘链接已写入配置，该条目现在直达企业招聘官网');
+    await loadPortals(true);
+  } catch (e) {
+    toast('保存失败：' + apiErrorText(e), true);
+    if (btn) { btn.disabled = false; btn.textContent = '保存链接'; }
+  }
+}
+
+async function clearPortalLink(pid) {
+  if (!confirm('清除这个企业的招聘链接？条目会回到「待补充」，配置本身保留。')) return;
+  try {
+    await api('/api/portals/' + encodeURIComponent(pid) + '/link', { method: 'DELETE' });
+    portalState.editing = '';
+    toast('已清除招聘链接');
+    await loadPortals(true);
+  } catch (e) { toast('清除失败：' + apiErrorText(e), true); }
+}
+
+// 显式的次级入口：只有用户自己点，才切到学校岗位视图，默认绝不跳过去
+function openCompanyFor(name) {
+  jobState.view = 'companies';
+  jobState.q = name;
+  $('#jobSearch').value = name;
+  [...$('#jobView').querySelectorAll('.vs-btn')].forEach((b) => b.classList.toggle('on', b.dataset.view === 'companies'));
+  syncJobsToolbar();
+  loadJobs(true);
 }
 
 function jobCard(j) {
@@ -2303,6 +2465,12 @@ $('#jobView').addEventListener('click', (e) => {
   if (!btn || btn.dataset.view === jobState.view) return;
   jobState.view = btn.dataset.view;
   [...$('#jobView').querySelectorAll('.vs-btn')].forEach((b) => b.classList.toggle('on', b === btn));
+  syncJobsToolbar();
+  loadJobs(true);
+});
+
+$('#portalFilter').addEventListener('change', (e) => {
+  portalState.status = e.target.value;
   loadJobs(true);
 });
 
@@ -2340,6 +2508,32 @@ $('#jobSync').addEventListener('click', async () => {
 });
 
 $('#jobsBody').addEventListener('click', (e) => {
+  // 国企入口：所有交互先于「整卡跳转」判断，否则点保存会把页面带走
+  const portalEdit = e.target.closest('[data-portal-edit]');
+  if (portalEdit) {
+    portalState.editing = portalEdit.dataset.portalEdit;
+    renderPortals();
+    const input = $('#jobsBody .portal-card.editing [data-portal-url]');
+    if (input) input.focus();
+    return;
+  }
+  const portalSave = e.target.closest('[data-portal-save]');
+  if (portalSave) {
+    savePortalLink(portalSave.dataset.portalSave, portalSave.closest('.portal-card'));
+    return;
+  }
+  const portalClear = e.target.closest('[data-portal-clear]');
+  if (portalClear) { clearPortalLink(portalClear.dataset.portalClear); return; }
+  const portalCancel = e.target.closest('[data-portal-cancel]');
+  if (portalCancel) { portalState.editing = ''; renderPortals(); return; }
+  const portalJobs = e.target.closest('[data-portal-jobs]');
+  if (portalJobs) { openCompanyFor(portalJobs.dataset.portalJobs); return; }
+  const portalOpen = e.target.closest('[data-portal-open]');
+  if (portalOpen && !e.target.closest('a, button, input, .portal-edit')) {
+    window.open(portalOpen.dataset.portalOpen, '_blank', 'noopener');
+    return;
+  }
+
   const co = e.target.closest('[data-co-toggle]');
   if (co) {
     const key = co.dataset.coToggle;
@@ -2359,6 +2553,15 @@ $('#jobsBody').addEventListener('click', (e) => {
   if (intent) { recordApplication(intent.dataset.intentJob, intent, '意向'); return; }
   const btn = e.target.closest('[data-jd]');
   if (btn) useJobJd(btn.dataset.jd);
+});
+
+$('#jobsBody').addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter') return;
+  const field = e.target.closest('[data-portal-url], [data-portal-note]');
+  if (!field) return;
+  e.preventDefault();
+  const btn = field.closest('.portal-card') && field.closest('.portal-card').querySelector('[data-portal-save]');
+  if (btn) btn.click();
 });
 
 $('#btnAddApplication').addEventListener('click', openJobs);

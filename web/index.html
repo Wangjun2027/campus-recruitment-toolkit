@@ -201,6 +201,7 @@
         <div class="view-switch" id="jobView" role="group" aria-label="浏览方式">
           <button class="vs-btn on" data-view="jobs">按岗位</button>
           <button class="vs-btn" data-view="companies">按公司</button>
+          <button class="vs-btn" data-view="portals">国有企业</button>
         </div>
         <select id="jobKind" class="input">
           <option value="">全部来源</option>
@@ -208,6 +209,11 @@
           <option value="宣讲会-已结束">已结束宣讲会</option>
           <option value="校内">校内岗位</option>
           <option value="非校内">非校内</option>
+        </select>
+        <select id="portalFilter" class="input" hidden>
+          <option value="">全部国企</option>
+          <option value="linked">已配置招聘链接</option>
+          <option value="missing">待补充招聘链接</option>
         </select>
         <select id="jobSchool" class="input"></select>
         <button class="btn ghost sm" id="jobRandom">随机选一所</button>
@@ -219,8 +225,9 @@
       <button class="btn block" id="jobMore" hidden>加载更多</button>
       <div class="hint" style="margin-top:14px">
         <b>按公司</b>浏览：公司是一级入口，同一家公司的岗位聚在一起，点开才展开明细；同一岗位在多个学校重复投放的已合并，学校显示为投放范围。<b>按岗位</b>浏览保留逐条平铺。<br>
+        <b>国有企业</b>是独立分类：只列企业，不列学校岗位。点条目直接打开该企业自己的招聘官网（地址取自 <code>config/soe-portals.json</code>，也可在条目上「补充链接」直接写入），<b>不会跳进学校招聘信息页</b>；没配链接的企业标「待补充」，点开填网址即生效，也可显式点「校招岗位 N」再去按公司视图看学校侧岗位。<br>
         岗位分三类：<b>宣讲会</b>（爬虫抓的宣讲会详情页，带宣讲时间/地点/入口）、<b>校内岗位</b>（学校就业网发布的岗位，扁平岗位记录，无场次/时间/地点）和<b>非校内</b>（企业直接发在高校就业网、不开宣讲会的招聘公告，带学历/专业/薪资/城市）。宣讲会开场后转入<b>已结束宣讲会</b>留档，岗位不会随场次过期消失；三类分开存、分开筛，互不混算。<br>
-        公司画像（性质 / 行业 / 规模）来自就业网接口的 <code>company_id</code> 关联字段，接口没给的留空，不做推断。<br>
+        公司画像（性质 / 行业 / 规模）来自就业网接口的 <code>company_id</code> 关联字段，接口没给的留空，不做推断；「国有企业」分类取岗位库性质字段，并按配置里的集团名归并分公司（两字匹配词只认开头，避免「方中建筑」误挂到中建）。<br>
         分数口径：专业 45、学历 20、工作地 15、关键词 20，学历/专业/工作地先过门槛；按公司浏览时，分数取该公司当前筛选下匹配最高的一条岗位。<br>
         点「用这份 JD 去分析」会把岗位原文填进右侧，走的是 JD 五维分析，口径不同，分数和这里的排序分不会完全一致。
       </div>
