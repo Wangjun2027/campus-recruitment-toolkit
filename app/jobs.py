@@ -433,21 +433,13 @@ def sync() -> dict:
     _meta("updated_at", updated_at)
     _meta("kinds_events", json.dumps(events, ensure_ascii=False))
 
-    # 分类计数按 kinds 整词统计，与筛选口径保持一致：
-    # 同一岗位可能同时属于校内和非校内，所以三类之和会大于 count。
-    per_kind: dict[str, int] = {}
-    for rec in recs:
-        for name in (rec.get("kinds") or rec["kind"]).split("、"):
-            if name:
-                per_kind[name] = per_kind.get(name, 0) + 1
-    events[KIND_CAMPUS] = per_kind.get(KIND_CAMPUS, 0)
+    # 分类计数直接复用 stats()，把 past / events_past 一起返回。
+    # 否则前端拿到没有 past 字段的 kinds，会把「已结束」显示成 0。
+    summary = stats()
     return {
         "ok": True,
         "count": len(values),
-        "kinds": {
-            kind: {"jobs": per_kind.get(kind, 0), "events": events[kind]}
-            for kind in (KIND_XUAN, KIND_CAMPUS, KIND_OFF)
-        },
+        "kinds": summary["kinds"],
         "source": " | ".join(str(p) for p in paths),
         "sources": [str(p) for p in paths],
         "rebound_applications": rebound,

@@ -2302,7 +2302,7 @@ $('#jobSync').addEventListener('click', async () => {
     const x = kinds['宣讲会'] || {};
     const c = kinds['校内'] || {};
     const o = kinds['非校内'] || {};
-    toast(`已导入：宣讲会 ${x.jobs || 0} 个岗位（${x.events || 0} 场，其中已结束 ${x.past || 0}）`
+    toast(`已导入：宣讲会 ${x.jobs || 0} 个岗位（${x.events || 0} 场，其中已结束 ${x.events_past || 0} 场 / ${x.past || 0} 个岗位）`
       + `、校内岗位 ${c.jobs || 0} 个、非校内 ${o.jobs || 0} 个岗位`);
     await refreshJobsMeta();
     await loadJobs(true);
