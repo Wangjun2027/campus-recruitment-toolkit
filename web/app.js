@@ -2051,7 +2051,7 @@ $('#libraryBody').addEventListener('click', async (e) => {
 const jobState = { items: [], total: 0, limit: 40, school: '', q: '', kind: '', meta: null, timer: null, view: 'jobs' };
 const companyState = { items: [], total: 0, expanded: new Set(), jobs: new Map(), loading: new Set(), keys: [], scope: '' };
 // 国企招聘入口：与「按岗位 / 按公司」两套学校岗位视图并列的第三类，数据来自 config/soe-portals.json
-const portalState = { items: [], total: 0, configured: 0, missing: 0, jobs: 0, status: '', editing: '', config: '' };
+const portalState = { items: [], total: 0, configured: 0, missing: 0, jobs: 0, status: '', editing: '', config: '', scored: false };
 // 带简历时后端要对全池打分，首查数秒；用户连着改筛选会让旧请求晚到，
 // 把已经渲染好的新列表覆盖成旧结果。这里每次请求先中止上一次，再用序号掐掉过期响应。
 const jobReq = { ctl: null, seq: 0 };
@@ -2286,12 +2286,14 @@ async function loadPortals(reset) {
     limit: '200', offset: String(portalState.items.length),
     q: jobState.q, status: portalState.status,
   });
+  if (state.rid) params.set('resume_id', state.rid);
   try {
     const res = await api('/api/portals?' + params.toString());
     portalState.total = res.total;
     portalState.configured = res.configured || 0;
     portalState.missing = res.missing || 0;
     portalState.jobs = res.jobs || 0;
+    portalState.scored = !!res.scored;
     portalState.config = res.config_path || '';
     portalState.items = reset ? res.items : portalState.items.concat(res.items);
     renderPortals();
@@ -2318,11 +2320,19 @@ function portalCard(p) {
   const extra = p.companies && p.companies.length > 1
     ? `<span class="co-preview">含 ${esc(subNames || p.companies[1])} 等 ${p.companies.length} 家单位</span>`
     : '';
+  const m = p.match;
+  const blocked = m && m.verdict && m.verdict.key === 'blocked';
+  const score = m
+    ? `<div class="co-score ${jobScoreClass(m.score)}">${blocked ? '—' : m.score}<small>${esc((m.verdict && m.verdict.label) || '')}</small></div>`
+    : (portalState.scored ? '<div class="co-score"><small>无岗位</small></div>' : '');
+  const bestLine = m && m.title
+    ? `<span class="portal-match">最高匹配岗位：${esc(m.title)}</span>`
+    : '';
   const hint = p.has_url
     ? ''
     : campus
-      ? '<span class="portal-missing">未配置企业招聘官网：点击条目进入校园招聘，按公司查看这家的学校岗位；也可以点「补充链接」填官网地址，之后直达企业招聘页。</span>'
-      : '<span class="portal-missing">未配置招聘链接，岗位库也暂无该校招岗位：点「补充链接」填企业招聘官网地址，保存后本条目直达。</span>';
+      ? '<span class="portal-missing">未配置企业招聘官网：点击条目进入校园招聘；也可以补充链接后直达官网。</span>'
+      : '<span class="portal-missing">岗位库暂无该校招岗位，也未配置招聘链接：补充链接后本条目直达官网。</span>';
   const openAttr = p.has_url
     ? ` data-portal-open="${esc(p.url)}"`
     : (campus ? ` data-portal-campus="${esc(p.name)}"` : '');
@@ -2335,10 +2345,11 @@ function portalCard(p) {
           ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.name)}</a>`
           : esc(p.name)}</span>
         <span class="job-tags">${tags}</span>
+        ${bestLine}
         ${extra}
         ${p.note ? `<span class="portal-note">${esc(p.note)}</span>` : ''}
-        ${hint}
       </span>
+      ${score}
       <span class="portal-actions">
         ${p.has_url
           ? `<a class="btn primary sm" href="${esc(p.url)}" target="_blank" rel="noopener">打开招聘官网</a>
@@ -2352,6 +2363,7 @@ function portalCard(p) {
           : ''}
       </span>
     </div>
+    ${hint ? `<div class="portal-hint-row">${hint}</div>` : ''}
     ${editing ? portalEditor(p) : ''}
   </div>`;
 }
@@ -2382,7 +2394,8 @@ function renderPortals() {
   $('#jobsSummary').textContent = `${label} · 已配置 ${portalState.configured} 家 / 待补充 ${portalState.missing} 家`
     + ` · 显示 ${portalState.items.length}/${portalState.total} 家`
     + (portalState.jobs ? ` · 覆盖 ${portalState.jobs} 个校招岗位` : '')
-    + ' · 已配置的直达企业招聘官网，未配置的进入校园招聘';
+    + ' · 已配置的直达官网，未配置的走校园招聘'
+    + (portalState.scored ? ' · 已按当前简历排序（取最高分岗）' : ' · 打开一份简历后才有匹配分');
   body.innerHTML = portalState.items.map(portalCard).join('');
   $('#jobMore').hidden = portalState.items.length >= portalState.total;
 }
