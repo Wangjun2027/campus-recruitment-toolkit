@@ -719,22 +719,40 @@ async def online_import(
     schema = tata.schema_summary()
     try:
         parsed = online_sheet.parse_workbook(raw, schema)
-        merged, diff = online_sheet.apply_to_online(
-            (item.get("data") or {}).get("online") or {}, parsed, mode,
-        )
     except online_sheet.SheetError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     result = {
-        "ok": True,
+        "ok": parsed["ok"],
         "apply": bool(apply),
         "mode": mode,
         "filename": file.filename or "",
-        "diff": diff,
-        "stats": parsed["stats"],
+        "template": parsed["template"],
+        "errors": parsed["errors"],
+        "error_count": parsed["error_count"],
         "warnings": parsed["warnings"],
-        "version": parsed["version"],
+        "stats": parsed["stats"],
+        "version": parsed["template"]["version"],
+        "missing_required": parsed["missing_required"],
     }
+    # 结构或数据有错：预览照常返回清单，真正写入一律拒绝，避免带错落库
+    if not parsed["ok"]:
+        if apply:
+            raise HTTPException(
+                status_code=400,
+                detail=f"文件有 {parsed['error_count']} 处错误，未写入。请按导入核对里的提示修改后重试",
+            )
+        return result
+    if apply and mode == "replace" and parsed["missing_required"]:
+        raise HTTPException(
+            status_code=400,
+            detail="替换模式会清空文件里空着的字段，但必填项没有值：" + "、".join(parsed["missing_required"]),
+        )
+
+    merged, diff = online_sheet.apply_to_online(
+        (item.get("data") or {}).get("online") or {}, parsed, mode,
+    )
+    result["diff"] = diff
     if not apply:
         return result
 
