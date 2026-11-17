@@ -2304,10 +2304,11 @@ function portalCard(p) {
   const key = portalKey(p);
   const editing = portalState.editing === key;
   const subNames = (p.companies || []).filter((n) => n !== p.name).slice(0, 2).join('、');
+  const campus = !p.has_url && p.job_count > 0;   // 没配官网但有校招岗位：条目落到校园招聘
   const tags = [
     p.has_url
       ? '<span class="job-tag kind-c">已配置招聘链接</span>'
-      : '<span class="job-tag kind-p">未配置招聘链接</span>',
+      : `<span class="job-tag kind-p">${campus ? '未配置链接 · 走校园招聘' : '未配置招聘链接'}</span>`,
     p.property ? `<span class="job-tag">${esc(p.property)}</span>` : '',
     p.industry ? `<span class="job-tag">${esc(p.industry)}</span>` : '',
     p.job_count ? `<span class="job-tag">校招岗位 ${p.job_count}</span>` : '<span class="job-tag">岗位库暂无校招岗位</span>',
@@ -2319,10 +2320,14 @@ function portalCard(p) {
     : '';
   const hint = p.has_url
     ? ''
-    : '<span class="portal-missing">未配置招聘链接：点「补充链接」填企业招聘官网地址，保存后本条目点击即直达；不会转去学校招聘信息页。</span>';
-  const openAttr = p.has_url ? ` data-portal-open="${esc(p.url)}"` : '';
+    : campus
+      ? '<span class="portal-missing">未配置企业招聘官网：点击条目进入校园招聘，按公司查看这家的学校岗位；也可以点「补充链接」填官网地址，之后直达企业招聘页。</span>'
+      : '<span class="portal-missing">未配置招聘链接，岗位库也暂无该校招岗位：点「补充链接」填企业招聘官网地址，保存后本条目直达。</span>';
+  const openAttr = p.has_url
+    ? ` data-portal-open="${esc(p.url)}"`
+    : (campus ? ` data-portal-campus="${esc(p.name)}"` : '');
   return `
-  <div class="portal-card${p.has_url ? ' has-url' : ''}${editing ? ' editing' : ''}"${openAttr}>
+  <div class="portal-card${p.has_url ? ' has-url' : ''}${campus ? ' to-campus' : ''}${editing ? ' editing' : ''}"${openAttr}>
     <div class="portal-head">
       <span class="co-logo co-initial">${esc((p.name || '?').slice(0, 2))}</span>
       <span class="portal-main">
@@ -2338,8 +2343,11 @@ function portalCard(p) {
         ${p.has_url
           ? `<a class="btn primary sm" href="${esc(p.url)}" target="_blank" rel="noopener">打开招聘官网</a>
              <button class="btn ghost sm" data-portal-edit="${esc(key)}">改链接</button>`
-          : `<button class="btn primary sm" data-portal-edit="${esc(key)}">补充链接</button>`}
-        ${p.job_count
+          : `${campus
+              ? `<button class="btn primary sm" data-portal-jobs="${esc(p.name)}" title="切到「按公司」视图查看该校招岗位">查看校园招聘</button>`
+              : ''}
+             <button class="btn ${campus ? 'ghost' : 'primary'} sm" data-portal-edit="${esc(key)}">补充链接</button>`}
+        ${p.has_url && p.job_count
           ? `<button class="btn ghost sm" data-portal-jobs="${esc(p.name)}" title="切到「按公司」视图查看该校招岗位">校招岗位 ${p.job_count}</button>`
           : ''}
       </span>
@@ -2374,7 +2382,7 @@ function renderPortals() {
   $('#jobsSummary').textContent = `${label} · 已配置 ${portalState.configured} 家 / 待补充 ${portalState.missing} 家`
     + ` · 显示 ${portalState.items.length}/${portalState.total} 家`
     + (portalState.jobs ? ` · 覆盖 ${portalState.jobs} 个校招岗位` : '')
-    + ' · 点条目直达企业招聘官网';
+    + ' · 已配置的直达企业招聘官网，未配置的进入校园招聘';
   body.innerHTML = portalState.items.map(portalCard).join('');
   $('#jobMore').hidden = portalState.items.length >= portalState.total;
 }
@@ -2411,6 +2419,10 @@ async function clearPortalLink(pid) {
 // 传整行而不是企业名：集团行的公司名在岗位库里对不上（「中国建筑集团」没有岗位，
 // 岗位挂在 30 多家工程局上），必须按 company_key 限定范围才点得开。
 function openCompanyFor(row) {
+  if (!row || !(row.pool_keys || []).length) {
+    toast('这家企业暂无校园招聘岗位，可以先补充招聘链接', true);
+    return;
+  }
   jobState.view = 'companies';
   jobState.q = '';
   $('#jobSearch').value = '';
@@ -2627,6 +2639,13 @@ $('#jobsBody').addEventListener('click', (e) => {
   const portalOpen = e.target.closest('[data-portal-open]');
   if (portalOpen && !e.target.closest('a, button, input, .portal-edit')) {
     window.open(portalOpen.dataset.portalOpen, '_blank', 'noopener');
+    return;
+  }
+  // 没配招聘链接的条目：整卡点击落到校园招聘（按公司），不从校外门户绕
+  const portalCampus = e.target.closest('[data-portal-campus]');
+  if (portalCampus && !e.target.closest('a, button, input, .portal-edit')) {
+    const row = portalState.items.find((p) => p.name === portalCampus.dataset.portalCampus);
+    if (row) openCompanyFor(row);
     return;
   }
 

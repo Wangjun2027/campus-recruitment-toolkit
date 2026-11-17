@@ -1069,6 +1069,8 @@ details.more[open] summary { margin-bottom: 10px; color: var(--ink); }
 }
 .portal-card.has-url { cursor: pointer; }
 .portal-card.has-url:hover { border-color: var(--accent); background: #fdfbf6; }
+.portal-card.to-campus { cursor: pointer; }
+.portal-card.to-campus:hover { border-color: var(--line-strong); background: #fdfbf6; }
 .portal-card.editing { border-color: var(--accent); }
 .portal-head { display: flex; align-items: flex-start; gap: 11px; padding: 12px 14px; }
 .portal-main { flex: 1; min-width: 0; display: block; }
