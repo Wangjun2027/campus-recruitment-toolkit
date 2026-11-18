@@ -175,6 +175,36 @@ def main() -> int:
             check("模块表多出列 ok=False", extra_body.get("ok") is False
                   and "多出" in str(extra_body.get("errors")), str(extra_body.get("errors")))
 
+            # 缺模块表：合并允许（只提醒），替换拒绝（会清空该模块）
+            missing = load_workbook(BytesIO(raw))
+            del missing["教育经历"]
+            mbuf = BytesIO()
+            missing.save(mbuf)
+            missing_preview = client.post(
+                f"/api/resumes/{rid}/online-import",
+                files={"file": ("缺表.xlsx", mbuf.getvalue(), XLSX)},
+                data={"apply": "false"},
+            ).json()
+            check("缺模块表预览 ok 且有提醒", missing_preview.get("ok") is True
+                  and any("缺少工作表" in w for w in missing_preview.get("warnings", [])),
+                  str(missing_preview.get("warnings")))
+            merge_missing = client.post(
+                f"/api/resumes/{rid}/online-import",
+                files={"file": ("缺表.xlsx", mbuf.getvalue(), XLSX)},
+                data={"apply": "true", "mode": "merge", "revision": str(new_revision)},
+            )
+            check("缺模块表合并模式允许写入", merge_missing.status_code == 200,
+                  f"{merge_missing.status_code} {merge_missing.text[:80]}")
+            if merge_missing.status_code == 200:
+                new_revision = merge_missing.json().get("revision")
+            replace_missing = client.post(
+                f"/api/resumes/{rid}/online-import",
+                files={"file": ("缺表.xlsx", mbuf.getvalue(), XLSX)},
+                data={"apply": "true", "mode": "replace", "revision": str(new_revision)},
+            )
+            check("缺模块表替换模式被 400 拒绝", replace_missing.status_code == 400,
+                  f"{replace_missing.status_code} {replace_missing.text[:100]}")
+
             # 替换模式 + 必填为空：拒绝
             empty_wb = load_workbook(BytesIO(client.get(f"/api/resumes/{rid}/online-export").content))
             for row in empty_wb["基本信息"].iter_rows(min_row=2):

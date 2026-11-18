@@ -441,6 +441,7 @@ def _empty_result(template: dict, errors: _Issues, warnings: list[str]) -> dict:
                   "module_rows": 0, "module_filled": 0,
                   "ignored": 0, "duplicated": 0},
         "missing_required": [],
+        "missing_module_sheets": [],
         "basic": {},
         "modules": {},
     }
@@ -553,7 +554,8 @@ def _parse_basic(ws, schema, errors: _Issues, warnings: list[str], stats: dict) 
             break
         if not row or not any(_text(v) for v in row):
             continue
-        key, value = _text(row[0]), _text(row[4] if len(row) > 4 else "")
+        raw_value = row[4] if len(row) > 4 else ""
+        key, value = _text(row[0]), _text(raw_value)
         stats["basic_rows"] += 1
         if not key:
             if value:
@@ -565,6 +567,11 @@ def _parse_basic(ws, schema, errors: _Issues, warnings: list[str], stats: dict) 
             continue
         if not value:
             stats["basic_blank"] += 1
+            continue
+        if key == "ID_number" and isinstance(raw_value, (int, float)) and not isinstance(raw_value, bool):
+            errors.add(SHEET_BASIC, number, key,
+                       "身份证号被 Excel 存成了数字，18 位会丢精度（末几位被舍入）；"
+                       "请把该列设为文本格式后重新填写")
             continue
         fixed, err, warn = _check_value(field, value)
         if err:
@@ -610,9 +617,11 @@ def _parse_module(ws, module: dict, errors: _Issues, warnings: list[str], stats:
             break
         if not row or not any(_text(v) for v in row):
             continue
-        values = [_text(v) for v in row]
+        raw_values = list(row)
+        values = [_text(v) for v in raw_values]
         entry_text = values[0]
         filled = values[1:len(fields) + 1]
+        raw_filled = raw_values[1:len(fields) + 1]
         stats["module_rows"] += 1
         if not entry_text:
             if any(filled):
@@ -626,6 +635,13 @@ def _parse_module(ws, module: dict, errors: _Issues, warnings: list[str], stats:
         for idx, field in enumerate(fields):
             raw = filled[idx] if idx < len(filled) else ""
             if not raw:
+                continue
+            raw_cell = raw_filled[idx] if idx < len(raw_filled) else ""
+            if field.get("key") == "ID_number" and isinstance(raw_cell, (int, float)) \
+                    and not isinstance(raw_cell, bool):
+                errors.add(sheet, number, field.get("chinese") or "ID_number",
+                           "身份证号被 Excel 存成了数字，18 位会丢精度（末几位被舍入）；"
+                           "请把该列设为文本格式后重新填写")
                 continue
             fixed, err, warn = _check_value(field, raw)
             if err:
@@ -680,10 +696,13 @@ def parse_workbook(raw: bytes, schema: dict) -> dict:
     basic = _parse_basic(wb[SHEET_BASIC], schema, errors, warnings, stats)
 
     modules: dict[str, list[dict]] = {}
+    missing_sheets: list[str] = []
     for module in schema.get("modules") or []:
         sheet_name = module_sheet_name(module)
         if sheet_name not in wb.sheetnames:
-            warnings.append(f"缺少工作表「{sheet_name}」，该模块按无数据处理")
+            missing_sheets.append(sheet_name)
+            warnings.append(f"缺少工作表「{sheet_name}」，该模块按无数据处理；"
+                            "替换模式下这些模块会被清空，请确认不是改了表名")
             continue
         items = _parse_module(wb[sheet_name], module, errors, warnings, stats)
         if items:
@@ -702,6 +721,7 @@ def parse_workbook(raw: bytes, schema: dict) -> dict:
         "warnings": warnings,
         "stats": stats,
         "missing_required": missing_required,
+        "missing_module_sheets": missing_sheets,
         "basic": basic,
         "modules": modules,
     }

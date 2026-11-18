@@ -199,6 +199,10 @@ def main() -> int:
 
     p = sheet.parse_workbook(edit(raw, drop_module_sheet), schema)
     check("缺模块表只提醒不拦", p["ok"] and any("缺少工作表" in w for w in p["warnings"]), str(p["warnings"]))
+    check("缺模块表被标记出来", p.get("missing_module_sheets") == [sheet_of(schema, "education_background")],
+          str(p.get("missing_module_sheets")))
+    check("缺模块表提醒里点明替换模式会清空",
+          any("替换模式" in w for w in p["warnings"]), str(p["warnings"]))
 
     def old_version(wb3) -> None:
         for row in wb3["说明"].iter_rows(min_row=2):
@@ -237,6 +241,14 @@ def main() -> int:
     check("数字带单位被拦", "只填数字" in messages, messages)
     check("错误带工作表与行号",
           all(e["sheet"] and isinstance(e["row"], int) and e["row"] >= 2 for e in p["errors"]), str(p["errors"]))
+
+    def numeric_id(wb3) -> None:
+        ws3 = wb3["基本信息"]
+        ws3.cell(row=basic_row(ws3, "ID_number"), column=5).value = 430102200201011234   # 数字写法
+
+    p = sheet.parse_workbook(edit(raw, numeric_id), schema)
+    check("身份证被存成数字被判错",
+          not p["ok"] and any("存成了数字" in e["message"] for e in p["errors"]), str(p["errors"]))
 
     def missing_entry(wb3) -> None:
         edu3 = wb3[sheet_of(schema, "education_background")]

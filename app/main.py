@@ -748,6 +748,13 @@ async def online_import(
             status_code=400,
             detail="替换模式会清空文件里空着的字段，但必填项没有值：" + "、".join(parsed["missing_required"]),
         )
+    # 替换模式是「以这份文件为准」：缺模块表就等于清空该模块，必须先拦住
+    if apply and mode == "replace" and parsed.get("missing_module_sheets"):
+        raise HTTPException(
+            status_code=400,
+            detail="替换模式下这些模块的工作表不存在，导入会清空对应数据："
+                   + "、".join(parsed["missing_module_sheets"]) + "；请恢复工作表或改用合并模式",
+        )
 
     merged, diff = online_sheet.apply_to_online(
         (item.get("data") or {}).get("online") or {}, parsed, mode,
