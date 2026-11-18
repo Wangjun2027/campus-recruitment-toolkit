@@ -24,12 +24,11 @@ crawl.py 已补 dedupe_jobs()（企业 + 岗位名 + 薪资 + 事件身份），
 import argparse
 import json
 import os
-import shutil
 import sys
 from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from crawl import build_index, dedupe_jobs  # noqa: E402
+from crawl import atomic_write_json, backup_json, build_index, dedupe_jobs  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FILES = [
@@ -61,12 +60,8 @@ def dedupe_file(path, dry_run=False):
         return
     payload["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     payload["dedupe_note"] = "岗位级去重：企业+岗位名+薪资+事件身份，重复只留信息最全的一份"
-    stamp = datetime.now().strftime("%Y%m%d-%H%M")
-    shutil.copy2(path, os.path.join(os.path.dirname(path), f"jobs.备份-{stamp}.json"))
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(payload, fh, ensure_ascii=False, indent=2)
-    os.replace(tmp, path)
+    backup_json(path)
+    atomic_write_json(path, payload)
 
 
 def main():

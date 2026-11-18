@@ -26,19 +26,34 @@
   index.html         两份 json 内联进去，双击即可看（file:// 下 fetch 会被 CORS 拦）。
 
 用法
-  python crawl.py                        # 三省都刷，默认近 30 天；旧记录保留，只追加新岗位
+  python crawl.py                        # 三省都刷；窗口 = 当前届别（如 2027 届从 2026-06-01 起）
   python crawl.py --province 湖北
-  python crawl.py --only 华中科技大学 --days 30
-  python crawl.py --no-index              # 只更新数据，不重建 index.html
+  python crawl.py --only 华中科技大学     # 只刷一所；不重建 index / 不更新岗位库索引
+  python crawl.py --days 7               # 调试用：改用滚动 7 天窗口（不改变届别归档规则）
+  python crawl.py --no-index             # 只更新数据，不重建 index.html / 岗位库索引
+
+产物补充
+  <省份>/jobs_history.json  窗口外（非当前届）的旧记录，移动归档，不销毁
+  <省份>/failed.json        本次失败清单（学校 / 阶段 / 目标 / 错误 / 时间）
+  <省份>/window.json        本次届别窗口，便于排查
+  run.log                   本次运行日志（保留上一份 run.log.1）
+
+退出码
+  0 成功；2 有失败但数据已写入；3 已有实例在跑；4 旧数据损坏未写入。
 """
 import argparse
 import base64
 import json
 import os
+import random
 import re
-import shutil
+import socket
+import ssl
+import subprocess
+import sys
 import threading
 import time
+import urllib.error
 import urllib.request
 import zlib
 from concurrent.futures import ThreadPoolExecutor
@@ -46,7 +61,26 @@ from datetime import date, datetime, timedelta
 from html import unescape
 from urllib.parse import urlparse
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # <仓库根目录>\非校内招聘信息
+JOBKIT_ROOT = os.path.dirname(ROOT)                                  # <仓库根目录>（jobkit 所在目录）
+
+# 共享工具放在 <仓库根目录>\jobkit：届别窗口、原子写、单实例锁、备份保留。
+# 三个省的校内爬虫也会用同一份实现，避免各写一套。
+if JOBKIT_ROOT not in sys.path:
+    sys.path.insert(0, JOBKIT_ROOT)
+from jobkit.cohort import cohort_of, cohort_window  # noqa: E402
+from jobkit.fsutil import (  # noqa: E402
+    FileLock, atomic_write_json, atomic_write_text, backup_json,
+)
+
+LOCK_PATH = os.path.join(ROOT, ".crawler.lock")
+LOG_PATH = os.path.join(ROOT, "run.log")
+
+# 退出码（写进 README；调度侧据此判断成败）
+EXIT_OK = 0          # 全部成功
+EXIT_PARTIAL = 2     # 有学校/页面失败，或索引更新失败；数据已写入
+EXIT_LOCKED = 3       # 已有实例在跑
+EXIT_OLD_DATA = 4    # 旧 jobs.json 损坏，拒绝覆盖写入
 
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/131.0 Safari/537.36")
@@ -396,8 +430,38 @@ def _gate(url):
         _gate_last[host] = time.time()
 
 
-def fetch(url, attempts=RETRY):
-    """GET 页面，返回 utf-8 文本；失败重试，仍失败抛最后一次异常。"""
+# 只重试“临时性失败”：超时、连接错误、5xx/429。
+# 4xx（含 404/403）、JSON 解析错误、TLS 证书错误都直接失败，别把 3 次退避浪费在不会变的地方。
+RETRY_STATUS = (408, 425, 429, 500, 502, 503, 504)
+
+
+def _retryable(exc) -> bool:
+    if isinstance(exc, urllib.error.HTTPError):
+        return exc.code in RETRY_STATUS or exc.code >= 500
+    if isinstance(exc, ssl.SSLError):
+        return False
+    if isinstance(exc, (TimeoutError, socket.timeout, ConnectionError)):
+        return True
+    if isinstance(exc, urllib.error.URLError):
+        reason = exc.reason
+        if isinstance(reason, ssl.SSLError):
+            return False
+        return isinstance(reason, (TimeoutError, socket.timeout, ConnectionError, OSError))
+    return False
+
+
+def _backoff(attempt: int) -> None:
+    # 固定 1s/3s 会让并发 worker 同时再打同一站点，加 0–0.5s 抖动
+    time.sleep(1.0 + attempt * 2.0 + random.uniform(0, 0.5))
+
+
+def _log_retry(attempt: int, total: int, exc: Exception, retrying: bool) -> None:
+    action = "退避后重试" if retrying else "不可重试，直接失败"
+    print(f"    第{attempt}/{total}次失败 {type(exc).__name__}: {exc}；{action}")
+
+
+def fetch(url, attempts=RETRY, context=None):
+    """GET 页面，返回 utf-8 文本；可重试错误才重试，仍失败抛最后一次异常。"""
     last = None
     for i in range(attempts):
         try:
@@ -407,13 +471,18 @@ def fetch(url, attempts=RETRY):
                 "Accept-Language": "zh-CN,zh;q=0.9",
                 "Accept": "text/html,application/xhtml+xml",
             })
-            with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
+            with urllib.request.urlopen(req, timeout=TIMEOUT, context=context) as resp:
                 raw = resp.read()
             return raw.decode("utf-8", "ignore")
         except Exception as exc:  # noqa: BLE001
             last = exc
+            if i + 1 < attempts and _retryable(exc):
+                _log_retry(i + 1, attempts, exc, True)
+                _backoff(i)
+                continue
             if i + 1 < attempts:
-                time.sleep(1.0 + i * 2.0)
+                _log_retry(i + 1, attempts, exc, False)
+            break
     raise last
 
 
@@ -440,8 +509,13 @@ def post_json(url, form, token="", referer="", attempts=RETRY):
             return json.loads(raw.decode("utf-8", "ignore"))
         except Exception as exc:  # noqa: BLE001
             last = exc
+            if i + 1 < attempts and _retryable(exc):
+                _log_retry(i + 1, attempts, exc, True)
+                _backoff(i)
+                continue
             if i + 1 < attempts:
-                time.sleep(1.0 + i * 2.0)
+                _log_retry(i + 1, attempts, exc, False)
+            break
     raise last
 
 
@@ -465,8 +539,13 @@ def get_json(url, referer="", attempts=RETRY):
             return json.loads(raw.decode("utf-8", "ignore"))
         except Exception as exc:  # noqa: BLE001
             last = exc
+            if i + 1 < attempts and _retryable(exc):
+                _log_retry(i + 1, attempts, exc, True)
+                _backoff(i)
+                continue
             if i + 1 < attempts:
-                time.sleep(1.0 + i * 2.0)
+                _log_retry(i + 1, attempts, exc, False)
+            break
     raise last
 
 
@@ -583,15 +662,26 @@ def parse_campus_list(content, base):
     return items
 
 
-def crawl_cailifang(src, days, max_pages):
+def _page_hint(html: str) -> str:
+    """列表解析为空时，给一句人话提示：是登录墙还是改版。"""
+    if "统一身份认证" in html:
+        return "统一身份认证/SSO 登录页"
+    if "学生登录" in html or "请先登录" in html:
+        return "登录页，需登录态"
+    if "访问受限" in html or "安全验证" in html:
+        return "访问受限/验证码"
+    return "列表结构可能改版"
+
+
+def crawl_cailifang(src, cutoff, max_pages, failed=None):
     """按 ?page=N 翻页。
 
     分页条里的 href 不可靠：中南大学的分页链接是一串自我嵌套的
     /campus/index/doxxx1/career.csu.edu.cn/domain%253Djobcsu.../page/110/city/city，
     跟着它翻会拿回同一页。实测 /campus?page=N 在所有已接入的才立方站点都有效。
     """
+    failed = failed if failed is not None else []
     base = src["base"].rstrip("/")
-    cutoff = (date.today() - timedelta(days=days)).isoformat()
     seen, items, page = set(), [], 1
     while page <= max_pages:
         url = base + "/campus" + ("" if page == 1 else f"?page={page}")
@@ -600,7 +690,10 @@ def crawl_cailifang(src, days, max_pages):
         batch = parse_campus_list(content, base)
         if not batch:
             if page == 1:
-                print(f"    ! 解不出条目：{url}")
+                hint = _page_hint(raw)
+                print(f"    ! 解不出条目：{url}（{hint}）")
+                failed.append(_failure(src["school"], "列表", url,
+                                       ValueError(f"列表解析为空（{hint}）")))
             break
         fresh = 0
         for it in batch:
@@ -619,6 +712,9 @@ def crawl_cailifang(src, days, max_pages):
         if page > 1 and fresh == 0:   # 站点忽略 page 参数，别再空转
             break
         page += 1
+    if page > max_pages:
+        print(f"    [WARNING] {src['school']} 翻到页数上限 {max_pages}，"
+              f"cutoff {cutoff} 可能早于平台可翻页范围，窗口内早期公告未抓全")
     return [x for x in items if (not x["date"]) or x["date"] >= cutoff]
 
 
@@ -900,9 +996,9 @@ def parse_hust_detail(html, url):
     }
 
 
-def crawl_hust(src, days, max_pages):
+def crawl_hust(src, cutoff, max_pages, failed=None):
+    failed = failed if failed is not None else []
     base = src["base"].rstrip("/")
-    cutoff = (date.today() - timedelta(days=days)).isoformat()
     out = []
     for spec in src["lists"]:
         print(f"    [{spec['name']}]")
@@ -911,6 +1007,11 @@ def crawl_hust(src, days, max_pages):
             html = fetch(url)
             items = parse_hust_list(html, base)
             if not items:
+                if page == 1:
+                    hint = _page_hint(html)
+                    print(f"      ! 解不出条目：{url}（{hint}）")
+                    failed.append(_failure(src["school"], "列表", url,
+                                           ValueError(f"列表解析为空（{hint}）")))
                 break
             keep = [it for it in items if it["date"] >= cutoff]
             out.extend(keep)
@@ -922,6 +1023,9 @@ def crawl_hust(src, days, max_pages):
                 break
             page += 1
             url = base + spec["page"].format(n=page)
+        if "{n}" in spec["page"] and page > max_pages:
+            print(f"      [WARNING] {src['school']}「{spec['name']}」翻到页数上限 {max_pages}，"
+                  f"cutoff {cutoff} 可能早于平台可翻页范围")
     uniq, seen = [], set()
     for it in out:
         if it["url"] in seen:
@@ -944,8 +1048,8 @@ def whu_api(src, path, form):
     return post_json(src["base"] + path, form, token=WHU_TOKEN, referer=referer)
 
 
-def crawl_whu(src, days, max_pages):
-    cutoff = (date.today() - timedelta(days=days)).isoformat()
+def crawl_whu(src, cutoff, max_pages, failed=None):
+    failed = failed if failed is not None else []
     out, seen = [], set()
     for t in src["types"]:
         print(f"    [{t['name']}]")
@@ -958,6 +1062,8 @@ def crawl_whu(src, days, max_pages):
             }).get("object") or {}
             rows = obj.get("list") or []
             if not rows:
+                if page == 1:
+                    failed.append(_failure(src["school"], "列表", src["base"], ValueError("列表解析为空（接口未返回数据）")))
                 break
             fresh, newest = 0, ""
             for r in rows:
@@ -981,6 +1087,9 @@ def crawl_whu(src, days, max_pages):
             if page >= (obj.get("totalPage") or 1):
                 break
             page += 1
+        if page > max_pages:
+            print(f"      [WARNING] {src['school']}「{t['name']}」翻到页数上限 {max_pages}，"
+                  f"cutoff {cutoff} 可能早于平台可翻页范围")
     return out
 
 
@@ -1027,19 +1136,31 @@ def parse_whu_detail(src, it):
     }
 
 
-def crawl_school(src, days, max_pages):
+def _failure(school: str, stage: str, target: str, exc: Exception) -> dict:
+    """失败清单条目：学校 / 阶段（列表、详情）/ 目标 URL / 错误 / 时间。"""
+    return {
+        "school": school,
+        "stage": stage,
+        "target": target,
+        "error": f"{type(exc).__name__}: {exc}",
+        "time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+    }
+
+
+def crawl_school(src, cutoff, max_pages, failed=None):
+    failed = failed if failed is not None else []
     t0 = time.time()
     print(f"  {src['school']}（{src['kind']}）")
     try:
         if src["kind"] == "cailifang":
-            listing = crawl_cailifang(src, days, max_pages)
+            listing = crawl_cailifang(src, cutoff, max_pages, failed)
         elif src["kind"] == "hust":
-            listing = crawl_hust(src, days, max_pages)
+            listing = crawl_hust(src, cutoff, max_pages, failed)
         elif src["kind"] == "whu":
-            listing = crawl_whu(src, days, max_pages)
+            listing = crawl_whu(src, cutoff, max_pages, failed)
         elif src["kind"] == "bysjy":
             # 列表接口每条就是一条岗位，字段已齐，不必再抓详情页
-            rows = crawl_bysjy(src, days, max_pages)
+            rows = crawl_bysjy(src, cutoff, max_pages)
             for r in rows:
                 r["school"] = src["school"]
             print(f"    岗位 {len(rows)} 条，用时 {time.time() - t0:.0f}s")
@@ -1047,13 +1168,16 @@ def crawl_school(src, days, max_pages):
         else:
             raise ValueError(f"未知 kind: {src['kind']}")
     except Exception as exc:  # noqa: BLE001
+        failed.append(_failure(src["school"], "列表", src["base"], exc))
         print(f"    × 列表失败 {type(exc).__name__}: {exc}")
         return []
 
     print(f"    公告 {len(listing)} 条，抓详情…")
     results = []
+    empty_details = []
 
     def one(it):
+        html = ""
         try:
             if src["kind"] == "whu":
                 d = parse_whu_detail(src, it)   # 详情也是 POST 接口，不走 fetch
@@ -1064,18 +1188,31 @@ def crawl_school(src, days, max_pages):
                 else:
                     d = parse_hust_detail(html, it["url"])
         except Exception as exc:  # noqa: BLE001
+            failed.append(_failure(src["school"], "详情", it["url"], exc))
             print(f"      × {it['url']} {type(exc).__name__}")
             return None
         d["school"] = src["school"]
         d["title"] = d["title"] or it["title"]
         d["date"] = d["date"] or it["date"]
         d["jobs"] = refine_jobs(d["jobs"], d["body"])
+        # 空正文+空岗位可能是海报图公告（README 已说明），不算失败；
+        # 只有页面明确有「职位列表 / 投递简历」却解析为空，才是解析失败。
+        if (not (d.get("body") or "").strip() and not d["jobs"]
+                and "职位列表" in html and "投递简历" in html):
+            empty_details.append(it["url"])
         return d
 
     with ThreadPoolExecutor(max_workers=WORKERS) as pool:
         for r in pool.map(one, listing):
             if r:
                 results.append(r)
+
+    if empty_details:
+        failed.append(_failure(
+            src["school"], "详情", src["base"],
+            ValueError(f"详情解析为空 {len(empty_details)} 条（无正文、无岗位，疑似页面改版）"),
+        ))
+        print(f"    [警告] 详情解析为空 {len(empty_details)} 条（已记入 failed.json）")
 
     print(f"    完成：公告 {len(results)}，岗位 {sum(len(r['jobs']) for r in results)}，"
           f"{time.time() - t0:.0f}s")
@@ -1235,14 +1372,13 @@ BYSJY_COMMON = {
 }
 
 
-def crawl_bysjy(src, days, max_pages):
+def crawl_bysjy(src, cutoff, max_pages):
     """云就业岗位列表：GET /module/getjobs，按发布日倒序，条数用 count=100 压请求数。
 
     接口参数取自站点自己的 /js/page_v2/jobs.js（buildParams + fetchList 两段式请求），
     匿名可读，不需要登录。返回的每条就是一个岗位，字段直接给全（学历/专业/薪资/城市/人数）。
     """
     base = src["base"].rstrip("/")
-    cutoff = (date.today() - timedelta(days=days)).isoformat()
     out, page = [], 1
     while page <= max_pages:
         q = urllib.parse.urlencode({**BYSJY_COMMON, "start_page": 1, "start": page, "count": 100})
@@ -1263,6 +1399,9 @@ def crawl_bysjy(src, days, max_pages):
         if newest and newest < cutoff:
             break
         page += 1
+    if page > max_pages:
+        print(f"    [WARNING] {src['school']} 翻到页数上限 {max_pages}，"
+              f"cutoff {cutoff} 可能早于平台可翻页范围，窗口内早期岗位未抓全")
     return out
 
 
@@ -1454,20 +1593,36 @@ def dedupe_jobs(data):
     return out
 
 
-def merge_previous(path, data):
+class CrawlError(RuntimeError):
+    """不可继续的爬取错误（例如旧数据损坏）。"""
+
+
+def load_payload(path):
+    """读旧数据；文件不存在返回 {}，存在但读不出则抛 CrawlError。
+
+    原来这里吞掉异常返回 {}，随后照常写文件，会把整批历史公告覆盖掉；
+    现在宁可中止本次运行，也不拿“空数据”去覆盖。
+    """
+    if not os.path.exists(path):
+        return {}
+    try:
+        with open(path, encoding="utf-8") as fh:
+            old = json.load(fh)
+    except (OSError, ValueError) as exc:
+        raise CrawlError(
+            f"旧数据读取失败，已停止写入：{path}（{type(exc).__name__}: {exc}）；"
+            f"请从最近一份 jobs.备份-*.json 恢复后重跑"
+        ) from exc
+    return old if isinstance(old, dict) else {}
+
+
+def merge_previous(path, data, old_payload=None):
     """把磁盘上的上一版数据并入本次抓取结果：旧记录全部保留，只追加新岗位。
 
     --days 只决定这次翻多少页，不决定保留范围；重复项交给 dedupe_rows /
     dedupe_jobs 合并，同一岗位只留信息最全的一份。
     """
-    if not os.path.exists(path):
-        return data
-    try:
-        with open(path, encoding="utf-8") as fh:
-            old = json.load(fh)
-    except (OSError, ValueError) as exc:
-        print(f"  [警告] 读取旧数据失败，本次只写新抓结果：{exc}")
-        return data
+    old = load_payload(path) if old_payload is None else old_payload
     old_data = old if isinstance(old, list) else (old.get("data") or [])
     if old_data:
         old_jobs = sum(len(r.get("jobs") or []) for r in old_data)
@@ -1488,30 +1643,99 @@ def _same_content(old, new):
             == sum(len(r.get("jobs") or []) for r in new_data))
 
 
-def crawl_province(name, days, max_pages, only=None):
+def _event_key(ev):
+    return (
+        ev.get("school") or "",
+        re.sub(r"\s+", "", ev.get("title") or ""),
+        ev.get("date") or "",
+        ev.get("url") or "",
+    )
+
+
+def _apply_cohort(rows, cohort, warnings):
+    """给每条记录写 cohort；日期缺失时按当前届记账并计数，不静默丢弃。"""
+    for row in rows:
+        published = row.get("date") or row.get("publish_date") or ""
+        value = cohort_of(published)
+        if value:
+            row["cohort"] = value
+        else:
+            row["cohort"] = cohort
+            warnings["missing_date"] = warnings.get("missing_date", 0) + 1
+    return rows
+
+
+def archive_old_cohort(folder, province, rows):
+    """把非当前届的记录移进 jobs_history.json（移动，不销毁）。返回移出条数。"""
+    if not rows:
+        return 0
+    path = os.path.join(folder, "jobs_history.json")
+    old = load_payload(path)
+    merged = {}
+    for ev in old.get("data") or []:
+        if isinstance(ev, dict) and ev.get("title"):
+            merged[_event_key(ev)] = ev
+    for ev in rows:
+        if not ev.get("cohort"):
+            ev["cohort"] = cohort_of(ev.get("date") or "")
+        merged[_event_key(ev)] = ev
+    payload = {
+        "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "province": province,
+        "kind": "非校内招聘信息（历史归档）",
+        "cohorts": sorted({ev.get("cohort") or "" for ev in merged.values()} - {""}),
+        "announcements": len(merged),
+        "count": sum(len(ev.get("jobs") or []) for ev in merged.values()),
+        "data": sorted(merged.values(),
+                       key=lambda ev: (ev.get("date") or "", ev.get("school") or ""),
+                       reverse=True),
+    }
+    atomic_write_json(path, payload)
+    print(f"  → 旧届移入 jobs_history.json：{len(rows)} 条（累计 {len(merged)} 条）")
+    return len(rows)
+
+
+def _write_failed(folder, province, failed):
+    payload = {
+        "province": province,
+        "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "total": len(failed),
+        "data": failed,
+    }
+    atomic_write_json(os.path.join(folder, "failed.json"), payload)
+    if failed:
+        print(f"  failed.json：{len(failed)} 所学校/页面失败")
+
+
+def _write_window(folder, name, info):
+    atomic_write_json(os.path.join(folder, "window.json"), {
+        "province": name,
+        **info,
+        "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+    })
+
+
+def crawl_province(name, cutoff, max_pages, only=None, cohort="", window_start="", window_end=""):
     srcs = SOURCES[name]
     if only:
         srcs = [s for s in srcs if only in s["school"]]
-    print(f"\n==== {name}：{len(srcs)} 所学校，近 {days} 天")
-    data = []
+    if not srcs:
+        print(f"\n==== {name}：--only「{only}」没有匹配的学校，跳过（不写任何文件）")
+        return None, []
+    print(f"\n==== {name}：{len(srcs)} 所学校，发布时间 >= {cutoff}")
+    data, failed = [], []
     # 学校之间并行：每所一个域名，_gate 按域名各自限速，站点压力与串行时相同
     with ThreadPoolExecutor(max_workers=SCHOOL_WORKERS) as pool:
-        for rows in pool.map(lambda s: crawl_school(s, days, max_pages), srcs):
+        for rows in pool.map(lambda s: crawl_school(s, cutoff, max_pages, failed), srcs):
             data.extend(rows)
 
     folder = os.path.join(ROOT, name)
     os.makedirs(folder, exist_ok=True)
     path = os.path.join(folder, "jobs.json")
-    old_payload = {}
-    if os.path.exists(path):
-        try:
-            with open(path, encoding="utf-8") as fh:
-                old_payload = json.load(fh)
-        except (OSError, ValueError):
-            old_payload = {}
+    old_payload = load_payload(path)
 
     # 旧记录全部保留：本次抓到的重复项由下面的 dedupe 合并，没抓到的旧岗位继续留在文件里
-    data = merge_previous(path, data)
+    data = merge_previous(path, data, old_payload=old_payload)
     before = len(data)
     data = [row for row in data if not is_fair_notice(row)]
     if len(data) != before:
@@ -1530,30 +1754,49 @@ def crawl_province(name, days, max_pages, only=None):
             if company:
                 row["company"] = company
                 row["company_inferred"] = True
+
+    warnings = {}
+    data = _apply_cohort(data, cohort, warnings)
+    history = [row for row in data if row.get("cohort") != cohort]
+    data = [row for row in data if row.get("cohort") == cohort]
+    archived = archive_old_cohort(folder, name, history)
     data.sort(key=lambda x: (x.get("date") or "", x.get("school") or ""), reverse=True)
     payload = {
         "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "province": name,
+        "cohort": cohort,
+        "window_start": window_start,
+        "window_end": window_end,
+        "cutoff": cutoff,
+        "history_archived": archived,
+        "warnings": warnings,
         "announcements": len(data),
-        "count": sum(len(x["jobs"]) for x in data),
+        "count": sum(len(x.get("jobs") or []) for x in data),
+        "scope": (f"学校就业网公告/岗位；当前届别 {cohort}，窗口 {window_start} ~ {window_end}"
+                  f"（cutoff {cutoff}）；旧届记录移入 jobs_history.json，不销毁"),
         "data": data,
     }
 
     if os.path.exists(path) and not _same_content(old_payload, payload):
-        stamp = datetime.fromtimestamp(os.path.getmtime(path)).strftime("%Y%m%d-%H%M")
-        shutil.copy2(path, os.path.join(folder, f"jobs.备份-{stamp}.json"))
+        backup_json(path)
     elif os.path.exists(path):
         print("  数据无新增/变化，跳过本次备份")
-    with open(path, "w", encoding="utf-8") as fh:
-        json.dump(payload, fh, ensure_ascii=False, indent=2)
+    atomic_write_json(path, payload)
+    _write_failed(folder, name, failed)
+    _write_window(folder, name, {
+        "cohort": cohort, "window_start": window_start,
+        "window_end": window_end, "cutoff": cutoff,
+    })
 
     schools = {}
     for row in data:
         schools[row["school"]] = schools.get(row["school"], 0) + len(row["jobs"])
     print(f"  → {path}  公告 {payload['announcements']}  岗位 {payload['count']}")
+    if warnings.get("missing_date"):
+        print(f"  [警告] {warnings['missing_date']} 条记录缺发布日期，已按当前届别 {cohort} 记账")
     for s, n in sorted(schools.items(), key=lambda x: -x[1]):
         print(f"      {s}：{n} 个岗位")
-    return payload
+    return payload, failed
 
 
 # ---------------------------------------------------------------- index.html
@@ -1562,7 +1805,7 @@ TEMPLATE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "index_
 PLACEHOLDER = "/*__DATA__*/{}"
 
 
-def build_index():
+def build_index(cohort_info=None):
     provinces = {}
     for name in SOURCES:
         path = os.path.join(ROOT, name, "jobs.json")
@@ -1589,6 +1832,18 @@ def build_index():
         print("没有省份数据，跳过 index 生成")
         return ""
 
+    # 届别信息：优先用本次运行传入的，其次取任意省份文件里的 cohort
+    if not cohort_info:
+        for v in provinces.values():
+            if v.get("cohort"):
+                cohort_info = {
+                    "cohort": v.get("cohort", ""),
+                    "window_start": v.get("window_start", ""),
+                    "window_end": v.get("window_end", ""),
+                    "cutoff": v.get("cutoff", ""),
+                }
+                break
+
     with open(TEMPLATE_PATH, encoding="utf-8") as fh:
         html = fh.read()
 
@@ -1606,32 +1861,157 @@ def build_index():
                        "announcements": v.get("announcements", 0),
                        "count": v.get("count", 0)} for k, v in provinces.items()],
         "data": {k: v.get("data", []) for k, v in provinces.items()},
+        "cohort": cohort_info or {},
         "pending": PENDING,
         "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
     }, ensure_ascii=False, separators=(",", ":"))
 
     out = os.path.join(ROOT, "index.html")
-    with open(out, "w", encoding="utf-8") as fh:
-        fh.write(html.replace(PLACEHOLDER, payload))
+    atomic_write_text(out, html.replace(PLACEHOLDER, payload))
     print(f"\nindex → {out}")
     return out
+
+
+class _Tee:
+    """同时写控制台和 run.log；任何一侧写失败都不影响另一侧。"""
+
+    def __init__(self, *streams):
+        self.streams = streams
+
+    def write(self, text):
+        for stream in self.streams:
+            try:
+                stream.write(text)
+            except Exception:  # noqa: BLE001
+                pass
+
+    def flush(self):
+        for stream in self.streams:
+            try:
+                stream.flush()
+            except Exception:  # noqa: BLE001
+                pass
+
+    def isatty(self):
+        return False
+
+
+def _start_log():
+    """run.log 记本次运行，上一份保留为 run.log.1；返回日志句柄。"""
+    try:
+        if os.path.exists(LOG_PATH):
+            try:
+                os.replace(LOG_PATH, LOG_PATH + ".1")
+            except OSError:
+                try:
+                    os.remove(LOG_PATH + ".1")
+                except OSError:
+                    pass
+                os.replace(LOG_PATH, LOG_PATH + ".1")
+        handle = open(LOG_PATH, "a", encoding="utf-8", newline="\n")
+    except OSError:
+        return None
+    sys.stdout = _Tee(sys.__stdout__, handle)
+    sys.stderr = _Tee(sys.__stderr__, handle)
+    return handle
+
+
+def update_jobkit_index() -> bool:
+    """跑完更新 <仓库根目录>\\岗位库\\companies.json（工作台公司画像/国企分类依赖它）。"""
+    cmd = [sys.executable, "-m", "jobkit.build", "--no-page"]
+    print("\n更新岗位库索引：" + " ".join(cmd))
+    try:
+        proc = subprocess.run(
+            cmd, cwd=JOBKIT_ROOT, capture_output=True, text=True, encoding="utf-8",
+            errors="replace", timeout=900,
+            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        print(f"  [警告] 岗位库索引更新失败：{type(exc).__name__}: {exc}")
+        print("  数据已写入；可稍后手动执行：python -m jobkit.build --no-page")
+        return False
+    if proc.stdout:
+        print(proc.stdout.rstrip())
+    if proc.returncode != 0:
+        if proc.stderr:
+            print(proc.stderr.rstrip())
+        print(f"  [警告] 岗位库索引更新失败（退出码 {proc.returncode}）；数据已写入")
+        return False
+    return True
 
 
 def main():
     ap = argparse.ArgumentParser(description="非校内招聘信息抓取（按省份）")
     ap.add_argument("--province", choices=list(SOURCES), help="只刷某个省")
-    ap.add_argument("--only", metavar="关键词", help="只刷名称含该词的学校")
-    ap.add_argument("--days", type=int, default=30, help="本次抓取近 N 天公告（默认 30）；旧记录保留，只追加新岗位")
+    ap.add_argument("--only", metavar="关键词", help="只刷名称含该词的学校（不重建 index / 岗位库索引）")
+    ap.add_argument("--days", type=int, default=None,
+                    help="调试用：改用滚动 N 天窗口；不传则按当前届别窗口（如 2027 届从 2026-06-01 起）")
     ap.add_argument("--max-pages", type=int, default=80, help="每校列表最多翻多少页")
-    ap.add_argument("--no-index", action="store_true", help="不重建 index.html")
+    ap.add_argument("--no-index", action="store_true", help="不重建 index.html，也不更新岗位库索引")
     args = ap.parse_args()
 
-    names = [args.province] if args.province else list(SOURCES)
-    for name in names:
-        crawl_province(name, args.days, args.max_pages, args.only)
-    if not args.no_index:
-        build_index()
+    start, end, cohort = cohort_window(date.today())
+    if args.days is None:
+        cutoff = start.isoformat()
+        window_note = f"届别窗口 {start.isoformat()} ~ {end.isoformat()}（cutoff {cutoff}）"
+    else:
+        cutoff = (date.today() - timedelta(days=args.days)).isoformat()
+        window_note = f"调试滚动 {args.days} 天（cutoff {cutoff}）；归档仍按 {cohort}"
+
+    lock = FileLock(LOCK_PATH)
+    if not lock.acquire():
+        print(f"[跳过] 已有实例在跑：{LOCK_PATH}；本次未做任何写入")
+        return EXIT_LOCKED
+
+    log_handle = None
+    try:
+        log_handle = _start_log()
+        print(f"{datetime.now():%Y-%m-%d %H:%M:%S} 非校内招聘信息爬取")
+        print(f"当前届别 {cohort}；{window_note}")
+
+        names = [args.province] if args.province else list(SOURCES)
+        failed_total = 0
+        for name in names:
+            _, failed = crawl_province(
+                name, cutoff, args.max_pages, args.only,
+                cohort=cohort, window_start=start.isoformat(), window_end=end.isoformat(),
+            )
+            failed_total += len(failed)
+
+        index_ok = True
+        if args.only:
+            print("\n--only：跳过 index.html 与岗位库索引重建")
+        elif args.no_index:
+            print("\n--no-index：跳过 index.html 与岗位库索引重建")
+        else:
+            build_index({
+                "cohort": cohort, "window_start": start.isoformat(),
+                "window_end": end.isoformat(), "cutoff": cutoff,
+            })
+            index_ok = update_jobkit_index()
+
+        if failed_total:
+            print(f"\n[完成] 有 {failed_total} 处失败（详见各省 failed.json），数据已写入")
+            return EXIT_PARTIAL
+        if not index_ok:
+            return EXIT_PARTIAL
+        print("\n[完成] 全部成功")
+        return EXIT_OK
+    except CrawlError as exc:
+        print(f"\n[中止] {exc}")
+        return EXIT_OLD_DATA
+    finally:
+        if log_handle is not None:
+            try:
+                sys.stdout.flush()
+                sys.stderr.flush()
+                log_handle.close()
+            except Exception:  # noqa: BLE001
+                pass
+            sys.stdout = sys.__stdout__
+            sys.stderr = sys.__stderr__
+        lock.release()
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

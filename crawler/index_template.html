@@ -167,8 +167,12 @@ function render(){
   const prov = (RAW.provinces || []).find(p => p.name === state.prov) || {};
   document.getElementById("stat").textContent =
     `${hit.length} 条公告 / ${jobs} 个岗位（本省共 ${all.length} 条）`;
+  const cohort = RAW.cohort || {};
+  const cohortText = cohort.cohort
+    ? `当前届别：${cohort.cohort}（窗口 ${cohort.window_start} ~ ${cohort.window_end}）　`
+    : "";
   document.getElementById("sub").textContent =
-    `数据更新：${prov.updated_at || "-"}　生成：${RAW.generated_at || "-"}`;
+    cohortText + `数据更新：${prov.updated_at || "-"}　生成：${RAW.generated_at || "-"}`;
   if(!hit.length){
     list.innerHTML = `<div class="empty">没有匹配的招聘信息</div>`;
     document.getElementById("foot").innerHTML = footText();
