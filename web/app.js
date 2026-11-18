@@ -1657,7 +1657,7 @@ async function exportOnline() {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  toast('已导出 Excel：只改「值」列，改完点「导入 Excel」');
+  toast('已导出 Excel：每个模块一张表，一行一条经历，只改内容不删表头');
 }
 
 let pendingImport = null;
@@ -1685,10 +1685,14 @@ function renderSheetCheck(preview, file) {
     ? `基本信息 ${(d.basic_new || 0) + (d.basic_changed || 0)} 项（新增 ${d.basic_new || 0} / 修改 ${d.basic_changed || 0}）`
       + ` · 模块 ${d.entries || 0} 条 / ${d.fields || 0} 个字段`
     : '—（先修错误）';
+  const sheetNames = tpl.sheets || [];
+  const sheetText = sheetNames.length > 6
+    ? `${sheetNames.length} 张：${sheetNames.slice(0, 4).join(' / ')} …`
+    : sheetNames.join(' / ') || '—';
   $('#sheetMeta').innerHTML = [
     ['文件', file && file.name ? file.name : '（未命名）'],
     ['模板', `v${tpl.file_version || '?'} · ${tpl.file_id || '未识别'}`],
-    ['工作表', (tpl.sheets || []).join(' / ') || '—'],
+    ['工作表', sheetText],
     ['将写入', willWrite],
   ].map(([key, value]) => `<div class="row"><span class="k">${key}</span><span class="v">${esc(value)}</span></div>`).join('');
 
