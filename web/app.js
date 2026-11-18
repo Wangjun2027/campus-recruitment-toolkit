@@ -551,6 +551,7 @@ function bindEvents() {
   $('#onlineExport').addEventListener('click', exportOnline);
   $('#onlineImport').addEventListener('click', () => $('#onlineImportFile').click());
   $('#onlineImportFile').addEventListener('change', importOnline);
+  $('#sheetApply').addEventListener('click', applyPendingImport);
   $('#onlineDone').addEventListener('click', async () => {
     $('#modalOnline').hidden = true;
     await saveNow();
@@ -1659,20 +1660,62 @@ async function exportOnline() {
   toast('已导出 Excel：只改「值」列，改完点「导入 Excel」');
 }
 
-function importPreviewText(preview) {
+let pendingImport = null;
+
+function sheetRowLabel(item) {
+  const where = item.sheet || '工作簿';
+  const row = item.row && item.row !== '-' ? `第 ${item.row} 行` : '表头';
+  const field = item.field ? ` · ${item.field}` : '';
+  return `${where} · ${row}${field}`;
+}
+
+// 导入核对：模板版本、将写入内容、错误与提醒都摆在一屏里，有错就不让写
+function renderSheetCheck(preview, file) {
+  const tpl = preview.template || {};
+  const ok = !!preview.ok;
+  const shown = (preview.errors || []).length;
+  const total = preview.error_count || 0;
+  const pill = $('#sheetPill');
+  pill.textContent = ok ? '校验通过' : `${total} 处错误`;
+  pill.classList.toggle('err', !ok);
+  $('#sheetFile').textContent = file && file.name ? file.name : '';
+
   const d = preview.diff || {};
-  const stats = preview.stats || {};
-  const lines = [
-    `基本信息：新增 ${d.basic_new || 0} 项，修改 ${d.basic_changed || 0} 项，未变 ${d.basic_same || 0} 项`,
-    `模块：${d.entries || 0} 条记录、${d.fields || 0} 个字段`,
-    stats.ignored ? `忽略无法识别的单元格：${stats.ignored} 个` : '没有无法识别的单元格',
-    '',
-    '空单元格不会清空原有内容（合并模式）。',
-  ];
-  if ((preview.warnings || []).length) {
-    lines.push('', '提醒：', ...preview.warnings.slice(0, 5).map((w) => `· ${w}`));
-  }
-  return lines.join('\n');
+  const willWrite = ok
+    ? `基本信息 ${(d.basic_new || 0) + (d.basic_changed || 0)} 项（新增 ${d.basic_new || 0} / 修改 ${d.basic_changed || 0}）`
+      + ` · 模块 ${d.entries || 0} 条 / ${d.fields || 0} 个字段`
+    : '—（先修错误）';
+  $('#sheetMeta').innerHTML = [
+    ['文件', file && file.name ? file.name : '（未命名）'],
+    ['模板', `v${tpl.file_version || '?'} · ${tpl.file_id || '未识别'}`],
+    ['工作表', (tpl.sheets || []).join(' / ') || '—'],
+    ['将写入', willWrite],
+  ].map(([key, value]) => `<div class="row"><span class="k">${key}</span><span class="v">${esc(value)}</span></div>`).join('');
+
+  $('#sheetErrors').hidden = !shown;
+  $('#sheetErrCount').textContent = shown ? ` ${shown}${total > shown ? ` / 共 ${total}` : ''} 处` : '';
+  $('#sheetErrList').innerHTML = (preview.errors || []).map((item) => `
+    <li><span class="loc">${esc(sheetRowLabel(item))}</span><span class="msg">${esc(item.message || '')}</span></li>`).join('');
+
+  const warns = preview.warnings || [];
+  $('#sheetWarns').hidden = !warns.length;
+  $('#sheetWarnCount').textContent = warns.length ? ` ${warns.length} 条` : '';
+  $('#sheetWarnList').innerHTML = warns.map((text) => `
+    <li><span class="msg">${esc(text)}</span></li>`).join('');
+
+  $('#sheetDiff').hidden = !ok;
+  $('#sheetDiffList').innerHTML = ok ? [
+    `基本信息：新增 ${d.basic_new || 0} 项 · 修改 ${d.basic_changed || 0} 项 · 未变 ${d.basic_same || 0} 项`,
+    `经历模块：${d.entries || 0} 条记录 · ${d.fields || 0} 个字段`,
+    ...(d.notes || []),
+  ].map((text) => `<li><span class="msg">${esc(text)}</span></li>`).join('') : '';
+
+  const apply = $('#sheetApply');
+  apply.disabled = !ok;
+  apply.textContent = ok ? '确认导入' : '有错误，暂不能导入';
+  $('#sheetHint').textContent = ok
+    ? '默认合并：空单元格不会清空原有内容'
+    : '按「工作表 · 行号 · 字段」逐条改完，再导入同一份文件';
 }
 
 async function importOnline(e) {
@@ -1690,14 +1733,25 @@ async function importOnline(e) {
     const probe = new FormData();
     probe.append('file', file);
     const preview = await api(`/api/resumes/${state.rid}/online-import`, { method: 'POST', body: probe });
-    if (!(preview.diff && (preview.diff.basic_new || preview.diff.basic_changed || preview.diff.entries))) {
-      confirm('这份文件没有可写入的新内容。\n\n' + importPreviewText(preview));
-      return;
-    }
-    if (!confirm('把这份 Excel 导入当前简历？\n\n' + importPreviewText(preview))) return;
+    pendingImport = { file, preview };
+    renderSheetCheck(preview, file);
+    $('#modalSheet').hidden = false;
+  } catch (e) {
+    toast('导入失败：' + apiErrorText(e), true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '导入 Excel';
+  }
+}
 
+async function applyPendingImport() {
+  if (!pendingImport || !pendingImport.preview || !pendingImport.preview.ok) return;
+  const btn = $('#sheetApply');
+  btn.disabled = true;
+  btn.textContent = '写入中…';
+  try {
     const form = new FormData();
-    form.append('file', file);
+    form.append('file', pendingImport.file);
     form.append('apply', 'true');
     form.append('mode', 'merge');
     if (state.resume.revision != null) form.append('revision', String(state.resume.revision));
@@ -1708,13 +1762,15 @@ async function importOnline(e) {
     renderOnline();
     if (done.revision != null) state.resume.revision = done.revision;
     saveStatus('已导入', 'ok');
+    $('#modalSheet').hidden = true;
+    pendingImport = null;
     const d = done.diff || {};
     toast(`导入完成：基本信息 ${(d.basic_new || 0) + (d.basic_changed || 0)} 项，模块 ${d.entries || 0} 条`);
   } catch (e) {
     toast('导入失败：' + apiErrorText(e), true);
   } finally {
     btn.disabled = false;
-    btn.textContent = '导入 Excel';
+    btn.textContent = '确认导入';
   }
 }
 
