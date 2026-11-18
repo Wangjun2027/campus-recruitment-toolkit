@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+
+# 运行产物（数据与备份不入库：体积大，且可由爬虫重建）
+/index.html
+/*/jobs.json
+/*/jobs-online.json
+/*/jobs_history.json
+/*/jobs-online_history.json
+/*/jobs.备份-*.json
+/*/jobs-online.备份-*.json
+/*/jobs.基线-*.json
+/*/jobs-online.基线-*.json
+/*/failed.json
+/*/failed-online.json
+/*/window.json
+/run.log
+/run.log.1
+/.crawler.lock
+*.tmp
+
+# 编辑器
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

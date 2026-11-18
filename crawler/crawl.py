@@ -1,0 +1,1637 @@
+# -*- coding: utf-8 -*-
+"""非校内招聘信息爬虫（按省份分开存）。
+
+抓"企业直接发在就业网上的招聘公告/招聘信息"，不含宣讲会、双选会——
+那两类留在各自省份的宣讲会项目里，不进这个库。
+
+平台
+  才立方（91wllm 系、career.csu.edu.cn、jiuye.usc.edu.cn 同款）
+      列表  https://<host>/campus
+      详情  https://<host>/campus/view/id/<id>
+      列表正文大多不在 HTML 里，而是内联在
+          $("#content<随机id>").each(function(){ $(this).replaceWith(
+              Base64.decode(unzip("<bz+deflate+base64>")<.substr(N)>)); });
+      的压缩块中，解码后才是 <ul class="infoList">；也有站点（如中南大学）
+      本身就服务端渲染，直接当普通 HTML 解析。两种情况按"能解出就解码"处理。
+  华科（job.hust.edu.cn）
+      列表  /zpxx123123/index[_N].htm 与 /searchJob.do?type=3|4|6
+      详情  /zpinfo1|3/<id>.htm  正文在 div.txt；岗位表列名不固定，按表头关键字映射。
+
+产物
+  <省份>/jobs.json   {"updated_at","province","announcements","count",
+                      "data":[{school,company,title,date,time,expired,views,url,body,
+                               jobs:[{title,salary,degree,majors,city,headcount,descript,
+                                      require,keywords,welfare,publish_id,job_url}]}]}
+  字段与宣讲会项目的 jobs.json 兼容，简历工作台能直接合并导入。
+  index.html         两份 json 内联进去，双击即可看（file:// 下 fetch 会被 CORS 拦）。
+
+用法
+  python crawl.py                        # 三省都刷，默认近 30 天；旧记录保留，只追加新岗位
+  python crawl.py --province 湖北
+  python crawl.py --only 华中科技大学 --days 30
+  python crawl.py --no-index              # 只更新数据，不重建 index.html
+"""
+import argparse
+import base64
+import json
+import os
+import re
+import shutil
+import threading
+import time
+import urllib.request
+import zlib
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime, timedelta
+from html import unescape
+from urllib.parse import urlparse
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+      "(KHTML, like Gecko) Chrome/131.0 Safari/537.36")
+TIMEOUT = 25
+RETRY = 3
+WORKERS = 6      # 单所学校内部的详情并发
+SCHOOL_WORKERS = 6  # 跨学校并发（各校域名不同，限速互不挤占）
+DELAY = 0.12     # 同一域名内两次请求的最小间隔（秒）
+
+# ---------------------------------------------------------------- 企业名清洗
+# 招聘公告标题常把口号带进"企业名"： “青春有诺，磷动未来”昆明川金诺化工股份有限公司、
+# 梦想引擎 驱动未来—东风康明斯发动机有限公司2027届校园招聘……
+# 规则与简历工作台 app/textnorm.py 一致：只剥成对引号/【标签】、分隔符两侧明显不是企业名的一侧、
+# 结尾的招聘话术；靠法定后缀判断，拿不准就保留原文。
+_COMPANY_SUFFIX = (
+    "股份有限公司", "有限责任公司", "有限公司", "集团公司", "公司", "集团",
+    "银行", "分行", "支行", "医院", "大学", "学院", "学校", "中学", "小学",
+    "研究院", "研究所", "设计院", "事务所", "中心", "事业部", "委员会",
+    "办公室", "管理局", "局", "厂", "店", "馆", "社", "基地", "农场", "林场",
+    "牧场", "矿", "台", "站", "股份", "控股",
+)
+_QUOTE_RE = re.compile(r'^[\u201c"「『][^」』\u201d"]{1,60}[\u201d"」』]\s*(?:[—–\-·|｜:：]\s*)?')
+_TAG_RE = re.compile(r"^【[^】]{1,20}】\s*")
+_LABEL_RE = re.compile(
+    r"^[（(](?:国企|央企|上市|世界500强|中国500强|500强|线下|线上|宣讲会|双选会|"
+    r"校招|秋招|春招|社招|内推|直招|急招|诚聘)[）)]\s*(?:[—–\-·|｜:：]\s*)?"
+)
+_LEAD_WORD_RE = re.compile(
+    r"^(?:宣讲会|双选会|校招|秋招|春招|社招|内推|急招|诚聘|直招|专场招聘)\s*[·:：\-—|｜]\s*"
+)
+_LEAD_YEAR_RE = re.compile(r"^(?:20\d{2}|2\d)\s*届\s*(?:校园招聘|校招|秋招|春招)?\s*")
+_SEP_RE = re.compile(r"[|｜—–\-·:：]")
+_TAIL_RE = re.compile(
+    r"\s*(?:[（(][^）)]{1,20}[）)])?\s*(?:20\d{2}|2\d)\s*届?\s*年?\s*"
+    r"(?:春季|秋季|春|秋)?\s*"
+    r"(?:校园招聘|招聘宣讲|宣讲会|专场招聘|招聘公告|招聘简章|招聘信息|双选会|空中宣讲会|校招|秋招|春招|社招)"
+    r"(?:\s*[\u4e00-\u9fa5]{0,8}专场)?"
+    r"(?:\s*[（(][^）)]{1,20}[）)])?"
+    r"(?:\s*[-—–·:：|｜]\s*[^|｜]{0,20})?\s*[!！。.]*$"
+)
+_TAIL_WORD_RE = re.compile(
+    r"\s*(?:校园招聘|招聘宣讲|宣讲会|专场招聘|招聘公告|招聘简章|招聘信息|双选会|空中宣讲会|"
+    r"校招|秋招|春招|社招|招聘|诚聘|急聘|急招|直招|内推)\s*[!！。.]*$"
+)
+_TAIL_PAREN_RE = re.compile(
+    r"\s*[（(](?:[^）)]{0,30}?(?:招聘|校招|秋招|春招|宣讲|双选|届|应届|不限专业|专业不限|"
+    r"人数|薪资|待遇|福利|五险一金|包吃|包住|急招|直招|内推)[^）)]{0,30}|(?:各|共)?\d+\s*人)[）)]"
+    r"\s*[!！。.]*$"
+)
+_NOISE_WORDS = ("同行", "梦想", "未来", "青春", "启航", "远航", "筑梦", "追梦",
+                "共赢", "携手", "遇见", "选择", "加入", "招聘", "宣讲", "校招",
+                "秋招", "春招", "专场", "国企", "央企", "上市", "500强")
+
+
+def _looks_like_slogan(text: str) -> bool:
+    return any(word in text for word in _NOISE_WORDS) or text.endswith(("！", "!"))
+
+
+def _strip_recruit_tail(text: str) -> str:
+    out = text
+    while True:
+        new = _TAIL_RE.sub("", out).strip()
+        if new == out:
+            candidate = _TAIL_WORD_RE.sub("", out).strip()
+            if candidate != out and _looks_like_company(candidate):
+                new = candidate
+        if new == out:
+            candidate = _TAIL_PAREN_RE.sub("", out).strip()
+            if candidate != out and _looks_like_company(candidate):
+                new = candidate
+        if new == out or not new:
+            return out.strip()
+        out = new
+
+
+def _looks_like_company(text: str) -> bool:
+    return any(text.endswith(suffix) for suffix in _COMPANY_SUFFIX)
+
+
+def clean_company(name: str, school: str = "") -> str:
+    """去掉企业名前的口号/标签和结尾的“20XX届校园招聘”等话术；不确定时原文返回。"""
+    original = str(name or "").strip()
+    text = _QUOTE_RE.sub("", original)
+    text = _TAG_RE.sub("", text)
+    text = _LABEL_RE.sub("", text)
+    text = _LEAD_WORD_RE.sub("", text)
+    text = _LEAD_YEAR_RE.sub("", text)
+    text = text.lstrip(" -—–·|｜:：")
+    school = str(school or "").strip()
+    if school and ("&" in text or "＆" in text):
+        parts = [p.strip() for p in re.split(r"[&＆]", text) if p.strip()]
+        kept = [p for p in parts if p != school]
+        if kept and len(kept) < len(parts):
+            text = kept[0] if len(kept) == 1 else "、".join(kept)
+    match = _SEP_RE.search(text)
+    if match and match.start() <= 20:
+        left = text[: match.start()].strip()
+        right = text[match.end():].strip()
+        if left and right:
+            right_clean = _strip_recruit_tail(right)
+            if _looks_like_company(left):
+                text = left
+            elif _looks_like_company(right_clean):
+                text = right
+            elif _looks_like_slogan(left) and len(right_clean) >= 3:
+                text = right
+    text = _strip_recruit_tail(text).strip(" -—–·|｜:：,，;；!！。.")
+    return text or original
+
+
+# 非校内公告里混进来的双选会/招聘活动/对接会/邀请函，不是企业岗位公告。
+# 这些标题没有单一企业主体，也不能从正文稳定解析出岗位；在抓取和合并时直接剔除。
+FAIR_TITLE_RE = re.compile(
+    r"双选会|千企百校|专场活动|活动公告|学生邀请函|邀请函|"
+    r"巡回招聘会|大型招聘会|专场招聘会|人才供需.*招聘会|"
+    r"招聘会.*(?:站|专场)|洽谈会|对接会|组团引才|精准对接会|"
+    r"招聘会--|云端招聘会|联合举办.*招聘会|招聘会"
+)
+
+
+def is_fair_notice(ev) -> bool:
+    """判断公告是不是双选会/招聘活动，而不是单一企业的招聘公告。
+
+    除了公告标题，也检查岗位标题：有些站点会把活动标题截断成公告标题，
+    真正的“云端招聘会/招聘会”只出现在 jobs[].title 里。
+    """
+    ev = ev or {}
+    titles = [str(ev.get("title") or "")]
+    titles.extend(str(j.get("title") or "") for j in (ev.get("jobs") or []))
+    return any(FAIR_TITLE_RE.search(t) for t in titles)
+
+
+# 部分学校（尤其华科）的岗位表没有“招聘单位”列，公告标题里有单一企业名。
+# 只在能确定是单一主体时回填；招聘会、汇总公告、多企业列表一律保留空值。
+_INFER_SUFFIX = (
+    "股份有限公司", "有限责任公司", "有限公司", "集团公司", "集团", "公司",
+    "银行", "分行", "支行", "医院", "大学", "学院", "学校", "分校",
+    "研究院", "研究所", "设计院", "事务所", "科学院", "联合社",
+)
+_INFER_NOISE = (
+    "招聘", "宣讲", "双选", "名企", "名校", "高校", "人才", "活动", "汇总",
+    "专场", "公告", "启事", "简章", "岗位", "工程师", "技术岗", "产品岗",
+    "管理培训", "求职", "就业", "实习", "校招", "秋招", "春招", "公开",
+    "专项", "系列", "预告", "补录", "教师", "计划",
+)
+_INFER_LEAD = (
+    "国防军工", "央企", "国企", "上市", "世界500强", "中国500强", "500强",
+    "名企", "名校", "事业单位", "国有企业",
+)
+_INFER_GENERIC = ("秋季", "春季", "秋", "春", "届", "校园", "全球", "中国", "单位", "公司", "集团", "招聘", "公告", "活动", "计划")
+_INFER_QUOTE = re.compile(r'^[\u201c\"「『][^」』\u201d\"]{1,100}[\u201d\"」』]\s*(?:[—–\-·|｜:：]\s*)?')
+_INFER_TAG = re.compile(r"^【[^】]{1,40}】\s*")
+_INFER_APPLICANTS = re.compile(r"^\d+\s*人\s*[！!，,：:\s]*")
+_INFER_YEAR4 = re.compile(r"20\d{2}")
+_INFER_YEAR2 = re.compile(r"(?<!\d)(2[0-9])\s*届")
+_INFER_RECRUIT = re.compile(
+    r"(?:校园招聘|校招|招聘宣讲|宣讲会|专场招聘|招聘公告|招聘简章|招聘信息|"
+    r"双选会|空中宣讲会|秋招|春招|社招|招聘|招贤|诚聘|急聘)"
+)
+_INFER_TAIL = re.compile(r"\s*(?:20\d{2}|2\d)\s*届?\s*年?\s*(?:春季|秋季|春|秋)?\s*$")
+_INFER_MONTH = re.compile(r"\d{1,2}\s*月")
+
+
+def _strip_inferred_lead(text: str) -> str:
+    text = str(text or "").strip()
+    text = _INFER_QUOTE.sub("", text).lstrip("\"“”「」『』 ")
+    text = _INFER_TAG.sub("", text)
+    text = _INFER_APPLICANTS.sub("", text)
+    for word in _INFER_LEAD:
+        if text.startswith(word):
+            text = text[len(word):].lstrip(" -—–·|｜:：")
+    return text.strip()
+
+
+def _strip_inferred_prefix(text: str) -> str:
+    text = re.split(r"[—–]", text)[-1]
+    text = _INFER_QUOTE.sub("", text.strip()).lstrip("\"“”「」『』 ")
+    text = re.sub(r"^[\s【\[\]】]+", "", text)
+    # 口号和主体用空格隔开时取最后一段；企业名内部一般没有空格
+    if " " in text:
+        text = text.split()[-1]
+    text = _INFER_TAIL.sub("", text)
+    text = _INFER_MONTH.sub("", text)
+    return text.strip(" ，,、;；。.!！·-—–|｜:：\"“”「」『』【】")
+
+
+def _valid_inferred_company(text: str) -> bool:
+    text = (text or "").strip(" ，,、;；。.!！·-—–|｜:：\"“”「」『』【】")
+    if not 2 <= len(text) <= 45:
+        return False
+    if text in _INFER_GENERIC or text.isdigit():
+        return False
+    if any(word in text for word in _INFER_NOISE):
+        return False
+    if any(ch in text for ch in ("、", "，", ",", "；", ";", "/")):
+        return False
+    if text.endswith(("市", "州", "区", "县", "届", "月", "季")):
+        return False
+    return True
+
+
+def infer_company_from_title(title: str) -> str:
+    """从公告标题中提取单一企业名；不确定或像招聘会/汇总时返回空字符串。"""
+    text = _strip_inferred_lead(title)
+    if is_fair_notice({"title": text}):
+        return ""
+
+    # 先找法定后缀；标题里出现“XX有限公司”“XX医院”等主体时，取到后缀为止
+    end = 0
+    for suffix in _INFER_SUFFIX:
+        pos = text.rfind(suffix)
+        if pos >= 0 and pos + len(suffix) > end:
+            end = pos + len(suffix)
+    if end:
+        while end < len(text) and text[end] in "）)】」』":
+            end += 1
+        company = _strip_inferred_prefix(text[:end])
+        if _valid_inferred_company(company):
+            return company
+
+    # 没有法定后缀时，只在“品牌 + 年份/招聘话术”边界清楚时回填
+    base = _strip_inferred_lead(re.split(r"[—–]", text)[-1])
+    for year_re in (_INFER_YEAR4, _INFER_YEAR2):
+        match = year_re.search(base)
+        if not match:
+            continue
+        before = _strip_inferred_prefix(base[: match.start()])
+        if _valid_inferred_company(before):
+            return before
+        # “XX招聘简章（2027届校招）”这类年份在招聘话术后面的标题
+        recruit_before = _INFER_RECRUIT.search(base[: match.start()])
+        if recruit_before:
+            company = _strip_inferred_prefix(base[: recruit_before.start()])
+            if _valid_inferred_company(company):
+                return company
+        rest = re.sub(
+            r"\s*届?\s*年?\s*(?:春季|秋季|春|秋)?\s*", "",
+            base[match.end():], count=1,
+        )
+        recruit_after = _INFER_RECRUIT.search(rest)
+        if recruit_after:
+            company = _strip_inferred_prefix(rest[: recruit_after.start()])
+            if _valid_inferred_company(company):
+                return company
+        return ""
+
+    recruit = _INFER_RECRUIT.search(base)
+    if recruit:
+        if _INFER_MONTH.search(base[: recruit.start()]):
+            return ""
+        company = _strip_inferred_prefix(base[: recruit.start()])
+        if _valid_inferred_company(company):
+            return company
+    return ""
+
+
+# ---------------------------------------------------------------- 数据源清单
+
+SOURCES = {
+    "湖北": [
+        {
+            # 自建站，列表/详情都是 POST ajax 接口，token 是前端 init.js 里写死的游客值 "111"
+            "school": "武汉大学", "kind": "whu", "base": "https://xsjy.whu.edu.cn",
+            "types": [{"type": 1, "name": "招聘信息"}, {"type": 2, "name": "实习信息"}],
+        },
+        {"school": "华中师范大学", "kind": "cailifang", "base": "https://ccnu.91wllm.cn"},
+        {"school": "华中农业大学", "kind": "cailifang", "base": "https://hzau.91wllm.cn"},
+        {"school": "湖北大学",     "kind": "cailifang", "base": "https://hubu.91wllm.cn"},
+        {"school": "武汉科技大学", "kind": "cailifang", "base": "https://wust.91wllm.cn"},
+        {"school": "中南民族大学", "kind": "cailifang", "base": "https://scuec.91wllm.cn"},
+        {"school": "长江大学",     "kind": "cailifang", "base": "https://yangtzeu.91wllm.cn"},
+        {"school": "三峡大学",     "kind": "cailifang", "base": "https://ctgu.91wllm.cn"},
+        {"school": "湖北工业大学", "kind": "cailifang", "base": "https://hbut.91wllm.cn"},
+        {"school": "湖北医药学院", "kind": "cailifang", "base": "https://hbmu.91wllm.cn"},
+        {"school": "中国地质大学(武汉)", "kind": "cailifang", "base": "https://cug.91wllm.cn"},
+        {
+            "school": "华中科技大学", "kind": "hust", "base": "https://job.hust.edu.cn",
+            "lists": [
+                # 招聘信息走 index_N.htm 分页，是数量主体
+                {"name": "招聘信息", "url": "/zpxx123123/index.htm",
+                 "page": "/zpxx123123/index_{n}.htm"},
+                # 医科/实习生栏目的列表页 searchJob.do 只认第一页（page 参数无效），
+                # 各取最新 15 条；基层就业栏目实测没有可解析条目，未接入。
+                {"name": "医科招聘信息", "url": "/searchJob.do?type=3&fbsj=", "page": ""},
+                {"name": "实习生信息", "url": "/searchJob.do?type=4&fbsj=", "page": ""},
+            ],
+        },
+    ],
+    "湖南": [
+        {"school": "中南大学", "kind": "cailifang", "base": "https://career.csu.edu.cn"},
+        {"school": "南华大学", "kind": "cailifang", "base": "https://jiuye.usc.edu.cn"},
+        # 云就业（bysjy）系：列表由前端 Vue 渲染，但取数接口是匿名 GET /module/getjobs
+        {"school": "长沙理工大学",     "kind": "bysjy", "base": "https://csust.bysjy.com.cn"},
+        {"school": "湘潭大学",         "kind": "bysjy", "base": "https://xtdxjy.bysjy.com.cn"},
+        {"school": "湖南农业大学",     "kind": "bysjy", "base": "https://jy.hunau.edu.cn"},
+        {"school": "中南林业科技大学", "kind": "bysjy", "base": "https://jy.csuft.edu.cn"},
+        {"school": "湖南大学",         "kind": "bysjy", "base": "https://scc.hnu.edu.cn"},
+        {"school": "湖南科技大学",     "kind": "bysjy", "base": "https://jy.hnust.edu.cn"},
+        {"school": "湖南师范大学",     "kind": "bysjy", "base": "https://hnsf.bysjy.com.cn"},
+        {"school": "湖南工业大学",     "kind": "bysjy", "base": "https://hngydx.bysjy.com.cn"},
+        {"school": "湖南第一师范学院", "kind": "bysjy", "base": "https://hndysf.bibibi.net"},
+        {"school": "湖南中医药大学",   "kind": "bysjy", "base": "https://jiuye.hnucm.edu.cn"},
+    ],
+    # 江西 12 所推免资格高校里已实测可取的 6 所，全部是云就业（bysjy）系；
+    # 站点地址取自各校官网「就业」入口，/module/getjobs 匿名 GET 直接返回岗位字段。
+    "江西": [
+        {"school": "南昌大学",     "kind": "bysjy", "base": "https://ncdx.bysjy.com.cn"},
+        {"school": "东华理工大学", "kind": "bysjy", "base": "https://ecut.bysjy.com.cn"},
+        {"school": "江西农业大学", "kind": "bysjy", "base": "https://jxau.bysjy.com.cn"},
+        {"school": "江西师范大学", "kind": "bysjy", "base": "https://jxsf.bysjy.com.cn"},
+        # 这两家的 TLS 证书签的是别的域名（访问 https 会 hostname mismatch），站点本身不强制 https，
+        # 实测 http 直连 200 且返回同一套接口，因此这里用 http。
+        {"school": "江西财经大学", "kind": "bysjy", "base": "http://career.jxufe.edu.cn"},
+        {"school": "江西中医药大学", "kind": "bysjy", "base": "http://zsjyc.jxutcm.edu.cn"},
+    ],
+}
+
+# 云就业（bysjy）系已接入（接口 /module/getjobs 匿名可读），这里只留其它暂未接入的。
+PENDING = {
+    "湖南": [],
+    "湖北": ["武汉理工大学", "中南财经政法大学"],
+    # 江西 4 所：宣讲会/招聘会已经在 <仓库根目录>\江西\project 接入（省平台子站 cailifang 引擎、
+    # 江西理工 jxust 引擎）。岗位另有两路：省平台三校走子站 job/search（crawl_online_jx.py →
+    # 江西\jobs-online.json），江西理工走 lectureDetail.positionList（江西\project\extract_jobs_platform.py）。
+    # 仍缺的只是「公告正文」这条线：省平台子站没有公告列表页、江西理工相关接口 total=0。
+    # 站点实测状态见 <仓库根目录>\江西\待爬高校清单.md。
+    "江西": ["华东交通大学", "南昌航空大学", "江西理工大学", "景德镇陶瓷大学"],
+}
+
+# ---------------------------------------------------------------- HTTP
+
+# 同一个域名内保持 DELAY 秒间隔；不同域名互不阻塞。
+# 原来是一把全局锁 sleep，所有学校的请求排成一条队，跨校并行也提不速。
+_gate_guard = threading.Lock()
+_gate_locks = {}
+_gate_last = {}
+
+
+def _gate(url):
+    host = urlparse(url).netloc
+    with _gate_guard:
+        lock = _gate_locks.setdefault(host, threading.Lock())
+    with lock:
+        wait = _gate_last.get(host, 0) + DELAY - time.time()
+        if wait > 0:
+            time.sleep(wait)
+        _gate_last[host] = time.time()
+
+
+def fetch(url, attempts=RETRY):
+    """GET 页面，返回 utf-8 文本；失败重试，仍失败抛最后一次异常。"""
+    last = None
+    for i in range(attempts):
+        try:
+            _gate(url)
+            req = urllib.request.Request(url, headers={
+                "User-Agent": UA,
+                "Accept-Language": "zh-CN,zh;q=0.9",
+                "Accept": "text/html,application/xhtml+xml",
+            })
+            with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
+                raw = resp.read()
+            return raw.decode("utf-8", "ignore")
+        except Exception as exc:  # noqa: BLE001
+            last = exc
+            if i + 1 < attempts:
+                time.sleep(1.0 + i * 2.0)
+    raise last
+
+
+def post_json(url, form, token="", referer="", attempts=RETRY):
+    """POST 表单，按 JSON 解析；失败重试。"""
+    last = None
+    body = urllib.parse.urlencode(form).encode("utf-8")
+    for i in range(attempts):
+        try:
+            _gate(url)
+            headers = {
+                "User-Agent": UA,
+                "Accept": "application/json, text/javascript, */*",
+                "X-Requested-With": "XMLHttpRequest",
+                "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+            }
+            if token:
+                headers["token"] = token
+            if referer:
+                headers["Referer"] = referer
+            req = urllib.request.Request(url, data=body, headers=headers)
+            with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
+                raw = resp.read()
+            return json.loads(raw.decode("utf-8", "ignore"))
+        except Exception as exc:  # noqa: BLE001
+            last = exc
+            if i + 1 < attempts:
+                time.sleep(1.0 + i * 2.0)
+    raise last
+
+
+def get_json(url, referer="", attempts=RETRY):
+    """GET 并按 JSON 解析（云就业那类 XHR 接口用）。"""
+    last = None
+    for i in range(attempts):
+        try:
+            _gate(url)
+            headers = {
+                "User-Agent": UA,
+                "Accept": "application/json, text/javascript, */*",
+                "X-Requested-With": "XMLHttpRequest",
+                "Accept-Language": "zh-CN,zh;q=0.9",
+            }
+            if referer:
+                headers["Referer"] = referer
+            req = urllib.request.Request(url, headers=headers)
+            with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
+                raw = resp.read()
+            return json.loads(raw.decode("utf-8", "ignore"))
+        except Exception as exc:  # noqa: BLE001
+            last = exc
+            if i + 1 < attempts:
+                time.sleep(1.0 + i * 2.0)
+    raise last
+
+
+def plain(html):
+    """去标签、解实体、压空白，输出纯文本。"""
+    txt = re.sub(r"<script[\s\S]*?</script>|<style[\s\S]*?</style>", " ", html or "")
+    txt = re.sub(r"<br[^>]*>|</p>|</div>|</li>|</tr>", "\n", txt)
+    txt = re.sub(r"<[^>]+>", "", txt)
+    txt = unescape(txt).replace("\xa0", " ")
+    lines = [re.sub(r"[ \t]+", " ", x).strip() for x in txt.splitlines()]
+    return "\n".join([x for x in lines if x])
+
+
+def origin_of(url):
+    p = urlparse(url)
+    return f"{p.scheme}://{p.netloc}"
+
+
+DIV_OPEN = re.compile(r"<div\b", re.I)
+DIV_CLOSE = re.compile(r"</div>", re.I)
+
+
+def div_slice(html, start):
+    """从 start 处的 <div 开始，按标签深度取到配对的 </div>，返回内部 HTML。
+
+    华科正文里的 div.txt 有好几个同名块，用正则懒匹配会截歪；这里按深度走。
+    """
+    depth, pos = 0, start
+    while True:
+        o = DIV_OPEN.search(html, pos)
+        c = DIV_CLOSE.search(html, pos)
+        if not c:
+            return html[start:]
+        if o and o.start() < c.start():
+            depth += 1
+            pos = o.end()
+        else:
+            depth -= 1
+            pos = c.end()
+            if depth <= 0:
+                return html[start:c.start()]
+
+
+# ---------------------------------------------------------------- 才立方解码
+
+UNZIP_RE = re.compile(r'unzip\("([A-Za-z0-9+/=]+)"\)((?:\.substr\(\d+\))*)')
+
+
+def _b64(text):
+    s = re.sub(r"\s+", "", text or "")
+    if len(s) < 8:
+        return None
+    s += "=" * (-len(s) % 4)
+    try:
+        return base64.b64decode(s, validate=False).decode("utf-8", "replace")
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def cailifang_content(html):
+    """解出页面里 section#content 的压缩块；没有压缩块就原样返回。
+
+    content id 每次请求都是随机数字，不绑 id：按 unzip(...) 出现顺序取，
+    挂在后面的 .substr(N) 先对解压文本切片，再 base64 解码。
+    """
+    got = []
+    for m in UNZIP_RE.finditer(html):
+        try:
+            txt = zlib.decompress(base64.b64decode(m.group(1)), 15).decode("utf-8", "replace")
+        except Exception:  # noqa: BLE001
+            continue
+        for n in re.findall(r"\.substr\((\d+)\)", m.group(2)):
+            txt = txt[int(n):]
+        inner = _b64(txt)
+        if inner is not None:
+            # Base64.decode(...) 后面还可能挂一个 .substr(N)（如中南大学：先剥 JS 串前缀）
+            for n in re.findall(r"\.substr\((\d+)\)", html[m.end():m.end() + 40]):
+                inner = inner[int(n):]
+            if "<" in inner and "</" in inner:
+                got.append(inner)
+        elif "<" in txt and "</" in txt:
+            got.append(txt)
+    return "\n".join(got) if got else html
+
+
+# ---------------------------------------------------------------- 才立方：列表
+
+INFO_BLOCK = re.compile(r'<ul class="infoList">([\s\S]*?)</ul>')
+CAMPUS_LINK = re.compile(r'href="(/campus/view/id/(\d+))"[\s\S]*?>([\s\S]{0,120}?)</a>')
+DATE_RE = re.compile(r"20\d\d-\d\d-\d\d")
+
+
+def parse_campus_list(content, base):
+    items = []
+    for block in INFO_BLOCK.findall(content):
+        m = CAMPUS_LINK.search(block)
+        if not m:
+            continue
+        title = plain(m.group(3)).strip()
+        if not title:
+            continue
+        dates = DATE_RE.findall(block)
+        city = ""
+        cm = re.search(r'<li class="span1"[^>]*>([\s\S]*?)</li>', block)
+        if cm:
+            city = plain(cm.group(1)).strip()
+        items.append({
+            "url": base + m.group(1),
+            "id": m.group(2),
+            "title": title,
+            "date": dates[0] if dates else "",
+            "city": city,
+        })
+    return items
+
+
+def crawl_cailifang(src, days, max_pages):
+    """按 ?page=N 翻页。
+
+    分页条里的 href 不可靠：中南大学的分页链接是一串自我嵌套的
+    /campus/index/doxxx1/career.csu.edu.cn/domain%253Djobcsu.../page/110/city/city，
+    跟着它翻会拿回同一页。实测 /campus?page=N 在所有已接入的才立方站点都有效。
+    """
+    base = src["base"].rstrip("/")
+    cutoff = (date.today() - timedelta(days=days)).isoformat()
+    seen, items, page = set(), [], 1
+    while page <= max_pages:
+        url = base + "/campus" + ("" if page == 1 else f"?page={page}")
+        raw = fetch(url)
+        content = cailifang_content(raw)
+        batch = parse_campus_list(content, base)
+        if not batch:
+            if page == 1:
+                print(f"    ! 解不出条目：{url}")
+            break
+        fresh = 0
+        for it in batch:
+            if it["id"] in seen:
+                continue
+            seen.add(it["id"])
+            items.append(it)
+            fresh += 1
+        newest = max((x["date"] for x in batch if x["date"]), default="")
+        print(f"    第{page}页 {len(batch)} 条，新增 {fresh}（累计 {len(items)}）"
+              + (f"，最新 {newest}" if newest else ""))
+        # 用"最新一条"判断是否翻过头：才立方列表里有置顶的旧汇总帖，
+        # 拿最早的一条判会提前停页（武汉科技大学第 1 页就有 9 月的置顶帖）。
+        if newest and newest < cutoff:
+            break
+        if page > 1 and fresh == 0:   # 站点忽略 page 参数，别再空转
+            break
+        page += 1
+    return [x for x in items if (not x["date"]) or x["date"] >= cutoff]
+
+
+# ---------------------------------------------------------------- 才立方：详情
+
+
+def split_majors(raw):
+    out = []
+    for seg in re.split(r"[、,，;；/|]", raw or ""):
+        name = seg.strip()
+        if name and name not in out:
+            out.append(name)
+    return out
+
+
+def parse_cailifang_jobs(html, page_url):
+    """解析详情页 <h5>职位列表</h5> 后的服务端表格（与宣讲会详情同一套结构）。"""
+    m = re.search(r"<h5>\s*职位列表\s*</h5>", html)
+    if not m:
+        return []
+    segment = html[m.end():]
+    end = segment.find("</table>")
+    table = segment[:end] if end > 0 else segment[:20000]
+
+    origin = origin_of(page_url)
+    out = []
+    for row in re.findall(r"<tr>([\s\S]*?)</tr>", table):
+        tds = re.findall(r"<td>([\s\S]*?)</td>", row)
+        if len(tds) < 3:
+            continue
+        info, majors_td = tds[1], tds[2]
+        link = re.search(r'<a[^>]+href="(/job/view/id/(\d+)[^"]*)"[^>]*>([\s\S]*?)</a>', info)
+        if not link:
+            continue
+        path, job_id = link.group(1), link.group(2)
+        a_tag = re.search(r'<a[^>]+href="%s"[^>]*>' % re.escape(path), info)
+        title = ""
+        if a_tag:
+            t = re.search(r'title="([^"]*)"', a_tag.group(0))
+            if t:
+                title = unescape(t.group(1)).strip()
+        if not title:
+            title = plain(link.group(3)).strip()
+        if not title:
+            continue
+        lis = [plain(x) for x in re.findall(r"<li[^>]*>([\s\S]*?)</li>", info)]
+        lis = [x for x in lis if x]
+        majors = []
+        for x in re.findall(r'<div title="([^"]+)"><span>', majors_td):
+            majors.extend(split_majors(unescape(x)))
+        if not majors:
+            majors = split_majors(plain(majors_td))
+        out.append({
+            "title": title,
+            "salary": lis[0] if len(lis) > 0 else "",
+            "city": lis[1] if len(lis) > 1 else "",
+            "degree": lis[3] if len(lis) > 3 else "",
+            "majors": majors,
+            "headcount": "",
+            "descript": "",
+            "require": "",
+            "keywords": lis[2] if len(lis) > 2 else "",
+            "welfare": "",
+            "publish_id": job_id,
+            "job_url": origin + path,
+        })
+    return out
+
+
+def parse_cailifang_detail(html, url):
+    title = ""
+    m = re.search(r'class="title-message">\s*<h5>([\s\S]*?)</h5>', html)
+    if m:
+        title = plain(m.group(1)).strip()
+    if not title:
+        m = re.search(r"<h5>([\s\S]*?)</h5>", html)
+        title = plain(m.group(1)).strip() if m else ""
+    if not title:
+        # 旧版详情（中南大学）标题是 h1
+        m = re.search(r"<h1>([\s\S]*?)</h1>", html)
+        title = plain(m.group(1)).strip() if m else ""
+
+    company = ""
+    m = re.search(r'<a[^>]+class="name text-primary"[^>]*>([\s\S]*?)</a>', html)
+    if m:
+        company = plain(m.group(1)).strip()
+    if not company:
+        m = re.search(r"<dt>\s*<a[^>]*>([\s\S]*?)</a>\s*</dt>", html)
+        if m:
+            company = plain(m.group(1)).strip()
+
+    expired = re.search(r"过期时间：([\d\-]+)", html)
+    publish = re.search(r"发布时间：([\d\-]+(?: \d\d:\d\d)?)", html) \
+        or re.search(r"发布日期：\s*<span>([\d\-]+(?: \d\d:\d\d)?)</span>", html)
+    views = re.search(r"浏览次数：([\d,]+)", html) or re.search(r"浏览：([\d,]+)次", html)
+
+    # 公告正文同样在 section#content 的压缩块里，解码后才是正文 HTML；
+    # 没有压缩块说明这页本来就没正文，不要拿整页充数。
+    decoded = cailifang_content(html)
+    body = plain(decoded).strip()[:6000] if decoded != html else ""
+
+    jobs = parse_cailifang_jobs(html, url)
+    if not jobs and body:
+        # 没有职位表：整篇公告当作一条岗位记录，正文进 descript，至少能搜、能投
+        jobs = [{
+            "title": title or "招聘公告",
+            "salary": "", "city": "", "degree": "",
+            "majors": [], "headcount": "",
+            "descript": body[:4000], "require": "",
+            "keywords": "公告", "welfare": "",
+            "publish_id": "", "job_url": "",
+        }]
+
+    pv = publish.group(1) if publish else ""
+    return {
+        "company": company,
+        "title": title,
+        "date": pv[:10],
+        "time": pv[11:16] if len(pv) > 10 else "",
+        "expired": expired.group(1) if expired else "",
+        "views": views.group(1).replace(",", "") if views else "",
+        "url": url,
+        "body": body,
+        "jobs": jobs,
+    }
+
+
+# ---------------------------------------------------------------- 华科
+
+HUST_H4 = re.compile(r'<h4><a href="(/zpinfo\d/\d+\.htm)">([\s\S]*?)</a>[\s\S]{0,20}?<time>\[([\d\-]+)\]</time>')
+HUST_ITEM = re.compile(
+    r'<a href="(/zpinfo\d/\d+\.htm)"[^>]*>([\s\S]{0,120}?)</a>[\s\S]{0,80}?'
+    r'(?:<time>|<span class="n2">)[^\d]{0,3}(20\d\d-\d\d-\d\d)')
+
+
+def parse_hust_list(html, base):
+    items, seen = [], set()
+    for path, title, dt in HUST_H4.findall(html):
+        if path in seen:
+            continue
+        seen.add(path)
+        items.append({"url": base + path, "title": plain(title).strip(), "date": dt})
+    for path, title, dt in HUST_ITEM.findall(html):
+        if path in seen:
+            continue
+        seen.add(path)
+        items.append({"url": base + path, "title": plain(title).strip(), "date": dt})
+    return items
+
+
+FIELD_KEYS = {
+    "company": ("招聘单位", "单位名称", "用人单位", "企业名称", "公司名称"),
+    "city": ("工作地点", "工作城市", "工作地区"),
+    "title": ("岗位", "岗位名称", "需求岗位", "职位", "职位名称", "招聘岗位"),
+    "majors": ("需求专业", "专业要求", "专业"),
+    "headcount": ("需求人数", "招聘人数", "人数", "招聘数量"),
+    "degree": ("学历",),
+    "salary": ("薪资", "待遇", "薪酬", "工资"),
+}
+
+
+def _pick(header, keys):
+    for i, h in enumerate(header):
+        for k in keys:
+            if k in h:
+                return i
+    return -1
+
+
+def _count(cols, cs):
+    """这一行里有多少个"有用"字段有值（用来判断表是不是岗位表、哪张表更完整）。"""
+    n = 0
+    for f in ("majors", "degree", "headcount", "city", "company"):
+        i = cols[f]
+        if 0 <= i < len(cs) and cs[i].strip():
+            n += 1
+    return n
+
+
+def hust_table_jobs(body_html):
+    """把正文里的岗位表抽成 jobs。
+
+    公告里的表格有好几种：岗位介绍（招聘单位/工作地点/岗位/需求专业）、
+    需求岗位表（需求岗位/人数/学历/专业）、薪酬表（岗位类别/本科月薪/…）、
+    福利表。只收"岗位 + 至少一个招聘条件"的表，同一岗位多表命中时留字段更全的那条。
+    """
+    found = {}
+    for tm in re.finditer(r"<table[^>]*>([\s\S]*?)</table>", body_html):
+        rows = re.findall(r"<tr[^>]*>([\s\S]*?)</tr>", tm.group(1))
+        if len(rows) < 2:
+            continue
+
+        def cells(row):
+            return [plain(c) for c in re.findall(r"<t[dh][^>]*>([\s\S]*?)</t[dh]>", row)]
+
+        header = cells(rows[0])
+        cols = {f: _pick(header, keys) for f, keys in FIELD_KEYS.items()}
+        if cols["title"] < 0:
+            continue
+        data = []
+        for row in rows[1:]:
+            cs = cells(row)
+            if len(cs) < 2:
+                continue
+            ti = cols["title"]
+            title = cs[ti].strip() if 0 <= ti < len(cs) else ""
+            if not title:
+                continue
+            job = {
+                "title": title,
+                "salary": "", "city": "", "degree": "", "majors": [], "headcount": "",
+                "descript": "", "require": "", "keywords": "", "welfare": "",
+                "publish_id": "", "job_url": "",
+                "_company": "", "_full": _count(cols, cs),
+            }
+            for f in ("salary", "city", "degree", "majors", "headcount", "_company"):
+                key = "company" if f == "_company" else f
+                i = cols[key]
+                if 0 <= i < len(cs):
+                    val = cs[i].strip()
+                    job[f] = split_majors(val) if f == "majors" else val
+            data.append(job)
+        if data and any(j["_full"] >= 1 for j in data):
+            for j in data:
+                old = found.get(j["title"])
+                if old is None or j["_full"] > old["_full"]:
+                    found[j["title"]] = j
+    return list(found.values())
+
+
+def parse_hust_detail(html, url):
+    title = ""
+    m = re.search(r'<h4 class="tit">([\s\S]*?)</h4>', html)
+    if m:
+        title = plain(m.group(1)).strip()
+    publish = re.search(r"发布时间：([\d\-]+)", html)
+
+    body_html = ""
+    m = re.search(r'<div id="vsb_content[^"]*">', html)
+    article = div_slice(html, m.start()) if m else ""
+    if article:
+        t = re.search(r'<div class="txt">', article)
+        body_html = div_slice(article, t.start()) if t else article
+    if not body_html:
+        t = re.search(r'<div class="txt">', html)
+        body_html = div_slice(html, t.start()) if t else ""
+    body = plain(body_html).strip()
+
+    jobs = hust_table_jobs(body_html)
+    if not jobs and article:
+        # 有的公告把岗位表放在 div.txt 外面、正文容器里面
+        jobs = hust_table_jobs(article)
+    company = ""
+    if jobs:
+        names = [j.pop("_company", "") for j in jobs]
+        for j in jobs:
+            j.pop("_full", 0)
+        company = "、".join([n for n in dict.fromkeys(names) if n])
+    if not jobs:
+        # 没有岗位表：整篇公告当一个"岗位"，正文进 descript，至少能检索、能投
+        jobs = [{
+            "title": title or "招聘公告",
+            "salary": "", "city": "", "degree": "",
+            "majors": [], "headcount": "",
+            "descript": body[:4000], "require": "",
+            "keywords": "公告", "welfare": "",
+            "publish_id": "", "job_url": "",
+        }]
+    return {
+        "company": company,
+        "title": title,
+        "date": publish.group(1) if publish else "",
+        "time": "",
+        "expired": "",
+        "views": "",
+        "url": url,
+        "body": body,
+        "jobs": jobs,
+    }
+
+
+def crawl_hust(src, days, max_pages):
+    base = src["base"].rstrip("/")
+    cutoff = (date.today() - timedelta(days=days)).isoformat()
+    out = []
+    for spec in src["lists"]:
+        print(f"    [{spec['name']}]")
+        page, url = 1, base + spec["url"]
+        while url and page <= max_pages:
+            html = fetch(url)
+            items = parse_hust_list(html, base)
+            if not items:
+                break
+            keep = [it for it in items if it["date"] >= cutoff]
+            out.extend(keep)
+            oldest = min((x["date"] for x in items if x["date"]), default="")
+            print(f"      第{page}页 {len(items)} 条，保留 {len(keep)}")
+            if oldest and oldest < cutoff:
+                break
+            if "{n}" not in spec["page"]:
+                break
+            page += 1
+            url = base + spec["page"].format(n=page)
+    uniq, seen = [], set()
+    for it in out:
+        if it["url"] in seen:
+            continue
+        seen.add(it["url"])
+        uniq.append(it)
+    return uniq
+
+
+# ---------------------------------------------------------------- 调度
+
+
+# ---------------------------------------------------------------- 武汉大学
+
+WHU_TOKEN = "111"   # 前端 init.js 里 window._config.token 的默认游客值
+
+
+def whu_api(src, path, form):
+    referer = src["base"] + "/frontpage/whu/html/recruitmentinfoList.html"
+    return post_json(src["base"] + path, form, token=WHU_TOKEN, referer=referer)
+
+
+def crawl_whu(src, days, max_pages):
+    cutoff = (date.today() - timedelta(days=days)).isoformat()
+    out, seen = [], set()
+    for t in src["types"]:
+        print(f"    [{t['name']}]")
+        page = 1
+        while page <= max_pages:
+            obj = whu_api(src, "/f/recruitmentinfo/ajax_frontRecruitinfo", {
+                "pageNo": page, "pageSize": 20, "positionType": t["type"],
+                "city": "", "title": "", "corporationNature": "",
+                "corporationinfo.industry": "",
+            }).get("object") or {}
+            rows = obj.get("list") or []
+            if not rows:
+                break
+            fresh, newest = 0, ""
+            for r in rows:
+                d = (r.get("startTime") or "")[:10]
+                newest = max(newest, d)
+                if (d and d < cutoff) or r.get("id") in seen:
+                    continue
+                seen.add(r["id"])
+                out.append({
+                    "id": r["id"],
+                    "title": r.get("title") or "",
+                    "date": d,
+                    "company": r.get("corporationName") or "",
+                    "type": t["type"],
+                    "url": f'{src["base"]}/f/recruitmentinfo/show?recruitmentId={r["id"]}',
+                })
+                fresh += 1
+            print(f"      第{page}页 {len(rows)} 条，收 {fresh}（累计 {len(out)}），最新 {newest}")
+            if newest and newest < cutoff:
+                break
+            if page >= (obj.get("totalPage") or 1):
+                break
+            page += 1
+    return out
+
+
+def parse_whu_detail(src, it):
+    info = (whu_api(src, "/f/recruitmentinfo/ajax_show",
+                    {"recruitmentId": it["id"]}).get("object") or {}).get("recruitmentinfo") or {}
+    body = plain(info.get("content") or "")[:6000]
+    jobs = []
+    for p in info.get("recruitmentPositionList") or []:
+        majors = (p.get("majorName") or "").strip()
+        jobs.append({
+            "title": (p.get("positionName") or "").strip() or it["title"],
+            "salary": (p.get("salaryMonth") or "").strip(),
+            "city": (p.get("cityName") or "").strip(),
+            "degree": (p.get("studentType") or "").strip(),
+            "majors": [] if majors in ("", "不限专业", "-1") else split_majors(majors),
+            "headcount": (p.get("demandNumber") or "").strip(),
+            "descript": plain(p.get("positionDescription") or "")[:2000],
+            "require": "",
+            "keywords": "实习" if it["type"] == 2 else "",
+            "welfare": "",
+            "publish_id": p.get("id") or "",
+            "job_url": it["url"],
+        })
+    if not jobs:
+        jobs = [{
+            "title": it["title"] or "招聘公告",
+            "salary": "", "city": "", "degree": "",
+            "majors": [], "headcount": "",
+            "descript": body[:4000], "require": "",
+            "keywords": "公告", "welfare": "",
+            "publish_id": "", "job_url": "",
+        }]
+    return {
+        "company": it["company"],
+        "title": it["title"],
+        "date": it["date"],
+        "time": "",
+        "expired": "",
+        "views": "",
+        "url": it["url"],
+        "body": body,
+        "jobs": jobs,
+    }
+
+
+def crawl_school(src, days, max_pages):
+    t0 = time.time()
+    print(f"  {src['school']}（{src['kind']}）")
+    try:
+        if src["kind"] == "cailifang":
+            listing = crawl_cailifang(src, days, max_pages)
+        elif src["kind"] == "hust":
+            listing = crawl_hust(src, days, max_pages)
+        elif src["kind"] == "whu":
+            listing = crawl_whu(src, days, max_pages)
+        elif src["kind"] == "bysjy":
+            # 列表接口每条就是一条岗位，字段已齐，不必再抓详情页
+            rows = crawl_bysjy(src, days, max_pages)
+            for r in rows:
+                r["school"] = src["school"]
+            print(f"    岗位 {len(rows)} 条，用时 {time.time() - t0:.0f}s")
+            return rows
+        else:
+            raise ValueError(f"未知 kind: {src['kind']}")
+    except Exception as exc:  # noqa: BLE001
+        print(f"    × 列表失败 {type(exc).__name__}: {exc}")
+        return []
+
+    print(f"    公告 {len(listing)} 条，抓详情…")
+    results = []
+
+    def one(it):
+        try:
+            if src["kind"] == "whu":
+                d = parse_whu_detail(src, it)   # 详情也是 POST 接口，不走 fetch
+            else:
+                html = fetch(it["url"])
+                if src["kind"] == "cailifang":
+                    d = parse_cailifang_detail(html, it["url"])
+                else:
+                    d = parse_hust_detail(html, it["url"])
+        except Exception as exc:  # noqa: BLE001
+            print(f"      × {it['url']} {type(exc).__name__}")
+            return None
+        d["school"] = src["school"]
+        d["title"] = d["title"] or it["title"]
+        d["date"] = d["date"] or it["date"]
+        d["jobs"] = refine_jobs(d["jobs"], d["body"])
+        return d
+
+    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+        for r in pool.map(one, listing):
+            if r:
+                results.append(r)
+
+    print(f"    完成：公告 {len(results)}，岗位 {sum(len(r['jobs']) for r in results)}，"
+          f"{time.time() - t0:.0f}s")
+    return results
+
+
+# ---------------------------------------------------------------- 正文补学历/专业
+
+DEGREE_WORDS = ("博士研究生", "博士", "硕士研究生", "硕士", "研究生", "本科", "大专", "专科")
+KV = {
+    "name": re.compile(r"(?:职位名称|岗位名称|招聘职位|招聘岗位|岗位名称及要求)[\s】」』]*[:：]"),
+    "salary": re.compile(r"(?:薪资范围|薪资待遇|薪酬待遇|薪资|月薪|年薪)[\s】」』]*[:：]\s*([^\n]{1,40})"),
+    "city": re.compile(r"(?:工作地点|工作城市|办公地点|工作地址)[\s】」』]*[:：]\s*([^\n]{1,30})"),
+    "degree": re.compile(r"(?:学历要求|学历|学位要求)[\s】」』]*[:：]\s*([^\n]{1,60})"),
+    "major": re.compile(r"(?:专业要求|需求专业|所学专业|专业背景|相关专业)[\s】」』]*[:：]\s*([^\n]{1,120})"),
+    "major2": re.compile(r"(?:招聘|需求|所学)?专业[\s】」』]*[:：]\s*([^\n]{1,120})"),
+    "num": re.compile(r"(?:招聘人数|需求人数|人数)[\s】」』]*[:：]\s*(\d{1,4})"),
+}
+
+
+def _degrees(text):
+    """只认带学历语境的词：学历要求那一行，或『XX及以上』前后 12 字。"""
+    out = []
+    for m in re.finditer("|".join(DEGREE_WORDS), text or ""):
+        ctx = text[max(0, m.start() - 12):m.end() + 12]
+        if re.search(r"学历|学位|及以上|全日制|应届", ctx):
+            word = m.group(0)
+            if word not in out:
+                out.append(word)
+    return "、".join(out[:4])
+
+
+def _majors(raw):
+    raw = re.sub(r"^(不限|若干)\s*", "", raw or "").strip(" ：:；;，,")
+    if not raw or raw.startswith("不限"):
+        return []
+    out = split_majors(raw)
+    return [x for x in out if x and not re.search(r"^(等|其他|以上)$", x)][:12]
+
+
+def _majors_from_line(line):
+    """学历要求那一行常常写的是"人力资源、心理学…统招本科及以上"：截掉学历词后的部分当专业。"""
+    line = line or ""
+    cut = len(line)
+    for w in DEGREE_WORDS:
+        i = line.find(w)
+        if i > 0:
+            cut = min(cut, i)
+    head = re.split(r"[。；;]", line[:cut])[0]
+    out = []
+    for seg in re.split(r"[、,，/]", head):
+        seg = re.sub(r"[（(].*?[）)]", "", seg).strip()
+        if 2 <= len(seg) <= 14 and not re.search(r"院校|档|优先|不限|相关|以上|或", seg):
+            if seg not in out:
+                out.append(seg)
+    return out[:8]
+
+
+def body_jobs(body):
+    """从纯文本正文里切『职位名称：…』块，抽出岗位。
+
+    返回 [] 表示正文不是键值式岗位清单（那种只能整篇当一条记录）。
+    """
+    body = body or ""
+    marks = list(KV["name"].finditer(body))
+    if not marks:
+        return []
+    rows = []
+    for i, m in enumerate(marks):
+        end = marks[i + 1].start() if i + 1 < len(marks) else min(len(body), m.end() + 1500)
+        block = body[m.end():end].strip(" ：:　\n")
+        name = block.split("\n")[0].strip(" ：:　")[:40]
+        if not name:
+            continue
+        salary = KV["salary"].search(block)
+        city = KV["city"].search(block)
+        degree = KV["degree"].search(block)
+        major = KV["major"].search(block)
+        num = KV["num"].search(block)
+        deg_line = degree.group(1).strip() if degree else ""
+        deg = _degrees(deg_line) or _degrees(block)
+        rows.append({
+            "title": name,
+            "salary": (salary.group(1).strip() if salary else ""),
+            "city": (city.group(1).strip() if city else ""),
+            "degree": deg,
+            "majors": _majors(major.group(1)) if major else _majors_from_line(deg_line),
+            "headcount": (num.group(1) if num else ""),
+            "descript": block[:1200],
+            "require": "",
+            "keywords": "公告",
+            "welfare": "",
+            "publish_id": "",
+            "job_url": "",
+        })
+    return rows
+
+
+def _kv_score(j):
+    return sum(1 for k in ("salary", "city", "degree", "headcount") if (j.get(k) or "").strip()) \
+        + (1 if j.get("majors") else 0)
+
+
+def refine_jobs(jobs, body):
+    """给缺学历/专业的岗位补字段；正文是键值式清单的，直接拆成多个岗位。"""
+    body = body or ""
+    kv = body_jobs(body)
+    # 只有"至少两个块、且块里普遍带了字段"才当成岗位清单拆分；
+    # 否则正文只是叙述里出现了"职位名称：…"，拆出来全是空字段，纯添噪声。
+    if kv and len(kv) >= 2 and sum(_kv_score(k) for k in kv) >= max(2, len(kv)):
+        return kv
+    if not jobs:
+        return []          # 正文是图片、本来就没有岗位的，别凭空造一条空岗位
+    jobs = jobs
+    if kv and len(jobs) == 1:
+        # 只切出一个块时不要整条替换（块可能只是正文里一句"职位名称：1、研发类"），
+        # 把块里的字段补到原记录上，占位标题（keywords=公告）才换成真岗位名
+        k, j = kv[0], jobs[0]
+        if j.get("keywords") == "公告" and k.get("title"):
+            j["title"] = k["title"]
+        for f in ("salary", "city", "degree", "headcount", "descript"):
+            if not (j.get(f) or "").strip() and (k.get(f) or "").strip():
+                j[f] = k[f]
+        if not (j.get("majors") or []) and k.get("majors"):
+            j["majors"] = k["majors"]
+    out = []
+    for j in jobs:
+        if not (j.get("degree") or "").strip():
+            m = KV["degree"].search(body)
+            j["degree"] = _degrees((m.group(1) if m else "") + " " + body)
+        if not (j.get("majors") or []):
+            m = KV["major"].search(body) or KV["major2"].search(body)
+            if m:
+                j["majors"] = _majors(m.group(1))
+            else:
+                m = KV["degree"].search(body)
+                if m:
+                    j["majors"] = _majors_from_line(m.group(1))
+        if not (j.get("salary") or "").strip():
+            m = KV["salary"].search(body)
+            if m:
+                j["salary"] = m.group(1).strip()
+        if not (j.get("city") or "").strip():
+            m = KV["city"].search(body)
+            if m:
+                j["city"] = m.group(1).strip()
+        out.append(j)
+    return out
+
+
+# ---------------------------------------------------------------- 云就业（bysjy）
+
+BYSJY_COMMON = {
+    "type_id": -1, "k": "", "is_practice": 0, "about_major": "", "job_category": "",
+    "city_name": "全部", "degree_require": "", "salary_min": "", "salary_max": "",
+    "industry": "", "property": "", "scale": "",
+}
+
+
+def crawl_bysjy(src, days, max_pages):
+    """云就业岗位列表：GET /module/getjobs，按发布日倒序，条数用 count=100 压请求数。
+
+    接口参数取自站点自己的 /js/page_v2/jobs.js（buildParams + fetchList 两段式请求），
+    匿名可读，不需要登录。返回的每条就是一个岗位，字段直接给全（学历/专业/薪资/城市/人数）。
+    """
+    base = src["base"].rstrip("/")
+    cutoff = (date.today() - timedelta(days=days)).isoformat()
+    out, page = [], 1
+    while page <= max_pages:
+        q = urllib.parse.urlencode({**BYSJY_COMMON, "start_page": 1, "start": page, "count": 100})
+        rows = get_json(base + "/module/getjobs?" + q, referer=base + "/module/jobs")
+        if isinstance(rows, dict):
+            rows = rows.get("data") or []
+        if not rows:
+            break
+        newest = max((r.get("publish_time") or "") for r in rows)
+        fresh = 0
+        for r in rows:
+            d = (r.get("publish_time") or "")[:10]
+            if not d or d < cutoff:
+                continue
+            fresh += 1
+            out.append(bysjy_record(base, r))
+        print(f"    第{page}页 {len(rows)} 条，收 {fresh}（累计 {len(out)}），最新 {newest}")
+        if newest and newest < cutoff:
+            break
+        page += 1
+    return out
+
+
+def bysjy_record(base, r):
+    majors = (r.get("about_major") or "").strip()
+    name = (r.get("job_name") or "").strip() or "岗位"
+    company = (r.get("company_name") or "").strip()
+    return {
+        "company": company,
+        "title": f"{company}｜{name}" if company else name,
+        "date": (r.get("publish_time") or "")[:10],
+        "time": "",
+        "expired": (r.get("end_time") or "")[:10],
+        "views": "",
+        "url": f"{base}/detail/job?id={r.get('publish_id')}",
+        "body": "",
+        "jobs": [{
+            "title": name,
+            "salary": (r.get("salary") or "").strip(),
+            "city": (r.get("city_name") or "").strip(),
+            "degree": (r.get("degree_require") or "").strip(),
+            "majors": [] if majors.startswith("不限") else split_majors(majors),
+            "headcount": str(r.get("job_number") or "").strip(),
+            "descript": "",
+            "require": "",
+            "keywords": "实习" if str(r.get("is_practice")) == "1" else "",
+            "welfare": " ".join(x for x in ((r.get("welfare") or ""), (r.get("keywords") or "")) if x).strip(),
+            "publish_id": str(r.get("publish_id") or ""),
+            "job_url": f"{base}/detail/job?id={r.get('publish_id')}",
+        }],
+    }
+
+
+def _job_sig(ev, job):
+    """合并公告时的岗位快照键：用于去掉旧/新两份里完全相同的岗位副本。
+
+    不能用 _job_key（企业或岗位名为空时返回 None），否则同一公告的旧、新两份
+    直接拼接会把没有企业名的岗位翻倍。这里按岗位自身字段做精确比较，
+    字段完全一致才算同一副本；真正的岗位级去重仍由 dedupe_jobs 负责。
+    """
+    def norm(value):
+        return re.sub(r"\s+", "", str(value or "")).lower()
+
+    majors = job.get("majors") or []
+    if isinstance(majors, str):
+        majors = [majors]
+    return (
+        norm("" if ev.get("company_inferred") else ev.get("company")),
+        norm(job.get("title")), norm(job.get("salary")),
+        norm(job.get("degree")), norm(job.get("city")), norm(job.get("headcount")),
+        tuple(norm(m) for m in majors), norm(job.get("descript"))[:80],
+        norm(job.get("require"))[:80], norm(job.get("keywords")),
+        norm(job.get("welfare")),
+    )
+
+
+def dedupe_rows(rows):
+    """同一企业在多所学校站点重复发布的同一条公告，合并成一条。
+
+    判据是"标题 + 发布日期"（才立方各站转载时标题和日期一致，正文/岗位表常有差异）。
+    合并时保留两边岗位的并集，并先去掉字段完全相同的副本；后面的 dedupe_jobs
+    再按企业+岗位+薪资+城市去重。这样新旧两份公告的岗位不会因为只挑
+    「信息最全的一条」而丢掉，也不会把同一批岗位直接拼接成两份。
+    被合并的学校名保留在 schools 里，index 的学校筛选按 schools 命中。
+    """
+    best, untitled = {}, []
+    for r in rows:
+        key = (re.sub(r"\s+", "", r.get("title") or ""), r.get("date") or "")
+        if not key[0]:
+            # 没有标题的公告原来会被直接丢掉；这里单独保留，避免刷新时消失
+            r["schools"] = list(dict.fromkeys(_schools_of(r)))
+            untitled.append(r)
+            continue
+        cur = best.get(key)
+        if cur is None:
+            r["schools"] = list(dict.fromkeys(_schools_of(r)))
+            best[key] = r
+            continue
+        for name in _schools_of(r):
+            if name not in cur["schools"]:
+                cur["schools"].append(name)
+        pairs = [(r, j) for j in (r.get("jobs") or [])] + [(cur, j) for j in (cur.get("jobs") or [])]
+        merged, seen = [], set()
+        for ev, job in pairs:
+            sig = _job_sig(ev, job)
+            if sig in seen:
+                continue
+            seen.add(sig)
+            merged.append(job)
+        if (len(r.get("jobs") or []), len(r.get("body") or "")) > (len(cur.get("jobs") or []), len(cur.get("body") or "")):
+            r["schools"] = cur["schools"]
+            r["jobs"] = merged
+            best[key] = r
+        else:
+            cur["jobs"] = merged
+    return list(best.values()) + untitled
+
+
+def _job_key(ev, job):
+    """岗位级去重键：企业 + 岗位名 + 薪资 + 城市（都做空白/大小写归一）。
+
+    同一家企业的同一个岗位，不管是隔几天重发（湖北中基汇程连发 5 次、湖南南华科林电气连发 2 次）、
+    还是被多个学校站点转载（省平台三校在线职位同 id 挂 3 次），这四项都一样，可以合并成一条。
+    带上城市是为了不把「同企业同岗位名、派到不同城市」的招聘合成一条（湖北带城市的重复只比不带少 2 条，
+    说明重复本身就是同城重发）。
+    企业名或岗位名有一个为空时返回 None，这类记录不去重（华科的公告只解析出岗位名，没有企业名）。
+    从公告标题回填的企业名带 company_inferred 标记，仍按“无企业名”处理，不改变原有去重口径。
+    """
+    company = "" if ev.get("company_inferred") else re.sub(r"\s+", "", ev.get("company") or "").lower()
+    title = re.sub(r"\s+", "", job.get("title") or "").lower()
+    if not company or not title:
+        return None
+    return (
+        company,
+        title,
+        re.sub(r"\s+", "", job.get("salary") or "").lower(),
+        re.sub(r"\s+", "", job.get("city") or "").lower(),
+    )
+
+
+def _job_rank(ev, job):
+    """同一条岗位的多个副本里挑最完整的一份：信息多优先，再比日期新。"""
+    return (
+        len(job.get("descript") or ""),
+        len(job.get("require") or ""),
+        len(job.get("majors") or []),
+        bool(job.get("salary")),
+        bool(job.get("headcount")),
+        bool(job.get("degree")),
+        ev.get("date") or "",
+        len(ev.get("body") or ""),
+    )
+
+
+def _schools_of(ev):
+    names = ev.get("schools") or []
+    if not names and ev.get("school"):
+        names = [ev["school"]]
+    return list(dict.fromkeys(names))
+
+
+def dedupe_jobs(data):
+    """岗位级去重：同一学校/多校站点上的同一条岗位只留一份。
+
+    上一版只在公告层面按「标题 + 日期」合并（dedupe_rows），公告被不同日期重发时
+    岗位还是会重复出现（湖北中基汇程连发 5 次、湖南南华科林电气连发 2 次、
+    江西在线同一岗位挂在 3 个子站）。这里逐岗位按 `_job_key` 归组，留信息最全的一份，
+    其余副本所在学校并进 `schools`；副本清空后整条公告一起丢掉。
+    """
+    events = []
+    for ev in data:
+        ev = dict(ev)
+        ev["jobs"] = [dict(j) for j in (ev.get("jobs") or [])]
+        ev["_had_jobs"] = bool(ev["jobs"])
+        events.append(ev)
+
+    best, groups = {}, {}
+    for ei, ev in enumerate(events):
+        for ji, job in enumerate(ev["jobs"]):
+            key = _job_key(ev, job)
+            if key is None:
+                continue
+            groups.setdefault(key, []).append((ei, ji))
+            cur = best.get(key)
+            if cur is None or _job_rank(ev, job) > _job_rank(events[cur[0]], events[cur[0]]["jobs"][cur[1]]):
+                best[key] = (ei, ji)
+
+    for key, members in groups.items():
+        if len(members) < 2:
+            continue
+        keep_ei, keep_ji = best[key]
+        keep_ev = events[keep_ei]
+        schools = _schools_of(keep_ev)
+        for ei, ji in members:
+            if (ei, ji) == (keep_ei, keep_ji):
+                continue
+            ev = events[ei]
+            for name in _schools_of(ev):
+                if name not in schools:
+                    schools.append(name)
+            ev["jobs"][ji] = None
+        keep_ev["schools"] = schools
+
+    out = []
+    for ev in events:
+        ev["jobs"] = [j for j in ev["jobs"] if j is not None]
+        if ev["jobs"] or not ev.pop("_had_jobs"):
+            out.append(ev)
+    return out
+
+
+def merge_previous(path, data):
+    """把磁盘上的上一版数据并入本次抓取结果：旧记录全部保留，只追加新岗位。
+
+    --days 只决定这次翻多少页，不决定保留范围；重复项交给 dedupe_rows /
+    dedupe_jobs 合并，同一岗位只留信息最全的一份。
+    """
+    if not os.path.exists(path):
+        return data
+    try:
+        with open(path, encoding="utf-8") as fh:
+            old = json.load(fh)
+    except (OSError, ValueError) as exc:
+        print(f"  [警告] 读取旧数据失败，本次只写新抓结果：{exc}")
+        return data
+    old_data = old if isinstance(old, list) else (old.get("data") or [])
+    if old_data:
+        old_jobs = sum(len(r.get("jobs") or []) for r in old_data)
+        print(f"  并入旧记录：公告 {len(old_data)}，岗位 {old_jobs}")
+    return list(old_data) + data
+
+
+def _same_content(old, new):
+    """判断旧快照和新结果在数据层面是否一致（忽略 updated_at）。
+
+    用于跳过“本次没有新增/变化”时的备份，避免每次刷新都多出一份 12MB 级快照；
+    仍会写 updated_at，保持工作台按文件时间重新同步的既有行为。
+    """
+    old_data = old if isinstance(old, list) else (old.get("data") or [])
+    new_data = new.get("data") or []
+    return (old_data == new_data
+            and sum(len(r.get("jobs") or []) for r in old_data)
+            == sum(len(r.get("jobs") or []) for r in new_data))
+
+
+def crawl_province(name, days, max_pages, only=None):
+    srcs = SOURCES[name]
+    if only:
+        srcs = [s for s in srcs if only in s["school"]]
+    print(f"\n==== {name}：{len(srcs)} 所学校，近 {days} 天")
+    data = []
+    # 学校之间并行：每所一个域名，_gate 按域名各自限速，站点压力与串行时相同
+    with ThreadPoolExecutor(max_workers=SCHOOL_WORKERS) as pool:
+        for rows in pool.map(lambda s: crawl_school(s, days, max_pages), srcs):
+            data.extend(rows)
+
+    folder = os.path.join(ROOT, name)
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, "jobs.json")
+    old_payload = {}
+    if os.path.exists(path):
+        try:
+            with open(path, encoding="utf-8") as fh:
+                old_payload = json.load(fh)
+        except (OSError, ValueError):
+            old_payload = {}
+
+    # 旧记录全部保留：本次抓到的重复项由下面的 dedupe 合并，没抓到的旧岗位继续留在文件里
+    data = merge_previous(path, data)
+    before = len(data)
+    data = [row for row in data if not is_fair_notice(row)]
+    if len(data) != before:
+        print(f"  过滤双选会/招聘活动公告 {before - len(data)} 条")
+    data = dedupe_rows(data)
+    # 企业名先清洗再做岗位级去重：同一家企业的同一岗位，各站转载时企业名可能带口号/标签，
+    # 不先归一会被当成两条（清洗规则见 clean_company）。
+    for row in data:
+        row["company"] = clean_company(row.get("company") or "", row.get("school") or "")
+    data = dedupe_jobs(data)
+    # 标题回填放在去重之后，且带标记，避免把原来“无企业名、不参与去重”的华科岗位
+    # 因为补了名字而被合并掉；原有岗位数口径保持不变。
+    for row in data:
+        if not row["company"]:
+            company = clean_company(infer_company_from_title(row.get("title") or ""))
+            if company:
+                row["company"] = company
+                row["company_inferred"] = True
+    data.sort(key=lambda x: (x.get("date") or "", x.get("school") or ""), reverse=True)
+    payload = {
+        "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "province": name,
+        "announcements": len(data),
+        "count": sum(len(x["jobs"]) for x in data),
+        "data": data,
+    }
+
+    if os.path.exists(path) and not _same_content(old_payload, payload):
+        stamp = datetime.fromtimestamp(os.path.getmtime(path)).strftime("%Y%m%d-%H%M")
+        shutil.copy2(path, os.path.join(folder, f"jobs.备份-{stamp}.json"))
+    elif os.path.exists(path):
+        print("  数据无新增/变化，跳过本次备份")
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(payload, fh, ensure_ascii=False, indent=2)
+
+    schools = {}
+    for row in data:
+        schools[row["school"]] = schools.get(row["school"], 0) + len(row["jobs"])
+    print(f"  → {path}  公告 {payload['announcements']}  岗位 {payload['count']}")
+    for s, n in sorted(schools.items(), key=lambda x: -x[1]):
+        print(f"      {s}：{n} 个岗位")
+    return payload
+
+
+# ---------------------------------------------------------------- index.html
+
+TEMPLATE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "index_template.html")
+PLACEHOLDER = "/*__DATA__*/{}"
+
+
+def build_index():
+    provinces = {}
+    for name in SOURCES:
+        path = os.path.join(ROOT, name, "jobs.json")
+        if not os.path.exists(path):
+            continue
+        with open(path, encoding="utf-8") as fh:
+            provinces[name] = json.load(fh)
+
+    # 江西还有一份「在线职位」（省平台子站 job/search，crawl_online_jx.py 产出），
+    # 单独一个文件是因为它不走公告正文；页面要和公告一起展示，所以在这里并进江西。
+    extra_path = os.path.join(ROOT, "江西", "jobs-online.json")
+    if "江西" in provinces and os.path.exists(extra_path):
+        with open(extra_path, encoding="utf-8") as fh:
+            extra = json.load(fh)
+        rows = provinces["江西"].setdefault("data", [])
+        rows.extend(extra.get("data") or [])
+        provinces["江西"]["announcements"] = len(rows)
+        provinces["江西"]["count"] = sum(len(r.get("jobs") or []) for r in rows)
+        provinces["江西"]["updated_at"] = max(
+            provinces["江西"].get("updated_at") or "", extra.get("updated_at") or ""
+        )
+        provinces["江西"]["online_jobs"] = sum(len(r.get("jobs") or []) for r in extra.get("data") or [])
+    if not provinces:
+        print("没有省份数据，跳过 index 生成")
+        return ""
+
+    with open(TEMPLATE_PATH, encoding="utf-8") as fh:
+        html = fh.read()
+
+    # index 是单文件、双击即开，正文截短一点，免得 HTML 十几兆
+    keep = {"title", "salary", "degree", "majors", "city", "headcount", "keywords"}
+    for v in provinces.values():
+        for row in v.get("data", []):
+            b = row.get("body") or ""
+            if len(b) > 900:
+                row["body"] = b[:900] + "\n……（全文见原文链接）"
+            row["jobs"] = [{k: j[k] for k in keep if k in j} for j in row.get("jobs", [])]
+            row.pop("time", None)
+    payload = json.dumps({
+        "provinces": [{"name": k, "updated_at": v["updated_at"],
+                       "announcements": v.get("announcements", 0),
+                       "count": v.get("count", 0)} for k, v in provinces.items()],
+        "data": {k: v.get("data", []) for k, v in provinces.items()},
+        "pending": PENDING,
+        "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+    }, ensure_ascii=False, separators=(",", ":"))
+
+    out = os.path.join(ROOT, "index.html")
+    with open(out, "w", encoding="utf-8") as fh:
+        fh.write(html.replace(PLACEHOLDER, payload))
+    print(f"\nindex → {out}")
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser(description="非校内招聘信息抓取（按省份）")
+    ap.add_argument("--province", choices=list(SOURCES), help="只刷某个省")
+    ap.add_argument("--only", metavar="关键词", help="只刷名称含该词的学校")
+    ap.add_argument("--days", type=int, default=30, help="本次抓取近 N 天公告（默认 30）；旧记录保留，只追加新岗位")
+    ap.add_argument("--max-pages", type=int, default=80, help="每校列表最多翻多少页")
+    ap.add_argument("--no-index", action="store_true", help="不重建 index.html")
+    args = ap.parse_args()
+
+    names = [args.province] if args.province else list(SOURCES)
+    for name in names:
+        crawl_province(name, args.days, args.max_pages, args.only)
+    if not args.no_index:
+        build_index()
+
+
+if __name__ == "__main__":
+    main()
