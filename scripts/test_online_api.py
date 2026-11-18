@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""网申 Excel 导入导出的接口测试。
+"""网申 Excel 导入导出的接口测试（模板 v3：一个模块一张表）。
 
 跑法（先启动工作台）：
     .venv\\Scripts\\python.exe scripts\\test_online_api.py
@@ -18,8 +18,7 @@ from openpyxl import load_workbook
 
 BASE = os.environ.get("WB_BASE", "http://127.0.0.1:8765")
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-BASIC_VALUE_COL = 5      # 基本信息：字段ID | 字段 | 类型 | 必填 | 值 | 填写说明
-MODULE_VALUE_COL = 8     # 经历模块：模块ID | 模块 | 条目 | 字段ID | 字段 | 类型 | 必填 | 值
+BASIC_VALUE_COL = 5      # 字段ID | 字段 | 类型 | 必填 | 值 | 填写说明
 
 FAILS: list[str] = []
 
@@ -30,20 +29,19 @@ def check(name: str, ok: bool, detail: str = "") -> None:
         FAILS.append(name)
 
 
-def fill(ws, key: str, value) -> int:
+def fill_basic(ws, key: str, value) -> None:
     for row in ws.iter_rows(min_row=2):
         if row[0].value == key:
             row[BASIC_VALUE_COL - 1].value = value
-            return row[0].row
+            return
     raise AssertionError(f"模板里没有字段 {key}")
 
 
-def fill_module(ws, mkey: str, entry: int, fkey: str, value) -> None:
-    for row in ws.iter_rows(min_row=2):
-        if row[0].value == mkey and row[2].value == entry and row[3].value == fkey:
-            row[MODULE_VALUE_COL - 1].value = value
-            return
-    raise AssertionError(f"模板里没有 {mkey}/{entry}/{fkey}")
+def col_of(schema: dict, module_key: str, field_key: str) -> int:
+    """模块表列序 = schema 字段顺序，A 列是条目。"""
+    module = next(m for m in schema["modules"] if m["key"] == module_key)
+    keys = [f["key"] for f in module["fields"]]
+    return keys.index(field_key) + 2
 
 
 def main() -> int:
@@ -51,6 +49,7 @@ def main() -> int:
         health = client.get("/api/health").json()
         check("服务可用", health.get("app") == "resume-workbench", str(health))
 
+        schema = client.get("/api/tata/schema").json()
         created = client.post("/api/resumes/new", json={"name": "接口测试-网申模板"}).json()
         rid, revision = created["id"], created.get("revision") or 0
         print(f"[新建] {rid} revision={revision}")
@@ -61,18 +60,21 @@ def main() -> int:
                   f"{resp.status_code} {resp.headers.get('content-type')}")
             check("导出文件名带 UTF-8 标记", "filename*=UTF-8''" in resp.headers.get("content-disposition", ""))
             wb = load_workbook(BytesIO(resp.content))
-            check("导出工作表固定", wb.sheetnames == ["基本信息", "经历模块", "示例", "字段说明", "说明"],
-                  str(wb.sheetnames))
             help_rows = {str(r[0].value): str(r[1].value) for r in wb["说明"].iter_rows(min_row=2) if r[0].value}
-            check("模板版本是 2", help_rows.get("模板版本") == "2", help_rows.get("模板版本"))
+            check("模板版本是 3", help_rows.get("模板版本") == "3", help_rows.get("模板版本"))
+            check("首表是基本信息", wb.sheetnames[0] == "基本信息", str(wb.sheetnames[:3]))
+            check("每个模块一张表", {"教育经历", "实习经历", "自我描述"} <= set(wb.sheetnames),
+                  str(wb.sheetnames))
+            check("末尾是字段说明与说明", wb.sheetnames[-2:] == ["字段说明", "说明"], str(wb.sheetnames[-3:]))
 
-            # 正常文件：填姓名、电话、一条教育经历
-            fill(wb["基本信息"], "name", "测试张明")
-            fill(wb["基本信息"], "phone_number", "13800000000")
-            fill(wb["基本信息"], "email", "test@example.com")
-            fill(wb["基本信息"], "ID_number", "430102200201011234")
-            fill_module(wb["经历模块"], "education_background", 1, "school", "长沙理工大学")
-            fill_module(wb["经历模块"], "education_background", 1, "major", "交通运输")
+            # 正常文件：基础字段 4 个 + 教育经历 1 条
+            fill_basic(wb["基本信息"], "name", "测试张明")
+            fill_basic(wb["基本信息"], "phone_number", "13800000000")
+            fill_basic(wb["基本信息"], "email", "test@example.com")
+            fill_basic(wb["基本信息"], "ID_number", "430102200201011234")
+            edu = wb["教育经历"]
+            edu.cell(row=2, column=col_of(schema, "education_background", "school")).value = "长沙理工大学"
+            edu.cell(row=2, column=col_of(schema, "education_background", "major")).value = "交通运输"
             buf = BytesIO()
             wb.save(buf)
             raw = buf.getvalue()
@@ -86,8 +88,8 @@ def main() -> int:
             check("正常文件预览 200", preview.status_code == 200, preview.text)
             check("预览 ok 且有 diff", body.get("ok") is True and body.get("apply") is False, str(body)[:200])
             check("预览统计新增 4 项", body["diff"]["basic_new"] == 4, str(body["diff"]))
-            check("预览统计 1 条记录", body["diff"]["entries"] == 1, str(body["diff"]))
-            check("预览带模板信息", (body.get("template") or {}).get("file_version") == "2", str(body.get("template")))
+            check("预览统计 1 条经历", body["diff"]["entries"] == 1, str(body["diff"]))
+            check("预览带模板版本", (body.get("template") or {}).get("file_version") == "3", str(body.get("template")))
 
             applied = client.post(
                 f"/api/resumes/{rid}/online-import",
@@ -101,8 +103,8 @@ def main() -> int:
             got = client.get(f"/api/resumes/{rid}").json()
             online = got["data"]["online"]
             check("姓名已写入", online["basic"].get("name") == "测试张明", str(online["basic"])[:160])
-            check("日期/文本已写入", online["basic"].get("ID_number") == "430102200201011234")
-            check("模块已写入", online["modules"]["education_background"][0].get("school") == "长沙理工大学",
+            check("身份证已写入", online["basic"].get("ID_number") == "430102200201011234")
+            check("经历已写入", online["modules"]["education_background"][0].get("school") == "长沙理工大学",
                   str(online["modules"])[:160])
             check("只动 online", got["data"]["design"] == created["data"]["design"]
                   and len(got["data"]["sections"]) == len(created["data"]["sections"]))
@@ -114,10 +116,11 @@ def main() -> int:
             )
             check("过期 revision 被 409 挡住", stale.status_code == 409, f"{stale.status_code} {stale.text[:80]}")
 
-            # 取值错误：枚举越界 + 日期不存在
+            # 取值错误：枚举越界 + 模块日期不存在
             bad = load_workbook(BytesIO(raw))
-            fill(bad["基本信息"], "gender", "未知")
-            fill(bad["基本信息"], "date_of_birth", "2026-02-31")
+            fill_basic(bad["基本信息"], "gender", "未知")
+            edu_bad = bad["教育经历"]
+            edu_bad.cell(row=2, column=col_of(schema, "education_background", "start_time")).value = "2026-02-31"
             bbuf = BytesIO()
             bad.save(bbuf)
             bad_raw = bbuf.getvalue()
@@ -130,8 +133,10 @@ def main() -> int:
             bad_body = bad_preview.json()
             check("错误文件预览仍 200", bad_preview.status_code == 200, bad_preview.text)
             check("错误文件 ok=False", bad_body.get("ok") is False, str(bad_body)[:160])
-            check("错误带行号与原因", bad_body.get("error_count", 0) >= 2
-                  and all(e.get("row") and e.get("field") and e.get("message") for e in bad_body.get("errors", [])),
+            check("错误带工作表/行号/字段/原因",
+                  bad_body.get("error_count", 0) >= 2
+                  and all(e.get("sheet") and e.get("row") and e.get("field") and e.get("message")
+                          for e in bad_body.get("errors", [])),
                   str(bad_body.get("errors"))[:240])
             check("错误文件不给 diff", "diff" not in bad_body, str(bad_body.keys()))
 
@@ -142,19 +147,33 @@ def main() -> int:
             )
             check("带错写入被 400 拒绝", bad_apply.status_code == 400, f"{bad_apply.status_code} {bad_apply.text[:80]}")
 
-            # 结构错误：表头顺序被改
+            # 结构错误：基本信息表头顺序被改
             struct = load_workbook(BytesIO(raw))
-            ws = struct["基本信息"]
-            ws["A1"].value, ws["B1"].value = ws["B1"].value, ws["A1"].value
+            ws_struct = struct["基本信息"]
+            ws_struct["A1"].value, ws_struct["B1"].value = ws_struct["B1"].value, ws_struct["A1"].value
             sbuf = BytesIO()
             struct.save(sbuf)
-            struct_preview = client.post(
+            struct_body = client.post(
                 f"/api/resumes/{rid}/online-import",
                 files={"file": ("坏结构.xlsx", sbuf.getvalue(), XLSX)},
                 data={"apply": "false"},
             ).json()
-            check("结构错误 ok=False", struct_preview.get("ok") is False, str(struct_preview)[:160])
-            check("结构错误提示列顺序", "列顺序" in str(struct_preview.get("errors")), str(struct_preview.get("errors")))
+            check("结构错误 ok=False", struct_body.get("ok") is False, str(struct_body)[:160])
+            check("结构错误提示列顺序", "列顺序" in str(struct_body.get("errors")), str(struct_body.get("errors")))
+
+            # 模块表多出一列（表头是契约）
+            extra = load_workbook(BytesIO(raw))
+            ws_extra = extra["教育经历"]
+            ws_extra.cell(row=1, column=ws_extra.max_column + 1).value = "备注"
+            xbuf = BytesIO()
+            extra.save(xbuf)
+            extra_body = client.post(
+                f"/api/resumes/{rid}/online-import",
+                files={"file": ("多一列.xlsx", xbuf.getvalue(), XLSX)},
+                data={"apply": "false"},
+            ).json()
+            check("模块表多出列 ok=False", extra_body.get("ok") is False
+                  and "多出" in str(extra_body.get("errors")), str(extra_body.get("errors")))
 
             # 替换模式 + 必填为空：拒绝
             empty_wb = load_workbook(BytesIO(client.get(f"/api/resumes/{rid}/online-export").content))
@@ -176,7 +195,6 @@ def main() -> int:
             )
             check("非 xlsx 返回 400", broken.status_code == 400, f"{broken.status_code} {broken.text[:80]}")
 
-            # 存量简历逐个导出，确认真实数据里的空值/异形字段不会出错
             exported = 0
             for item in client.get("/api/resumes").json()["items"]:
                 if item["id"] == rid:
