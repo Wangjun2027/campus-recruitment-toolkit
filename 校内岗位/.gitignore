@@ -4,4 +4,6 @@ companies.json
 index.html
 jobs.备份-*.json
 *.tmp
+.crawler.lock
+run.log
 __pycache__/

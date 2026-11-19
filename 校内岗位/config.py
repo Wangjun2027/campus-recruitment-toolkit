@@ -1,9 +1,12 @@
 # -*- coding: utf-8 -*-
-"""湖南高校校内岗位配置。
+r"""湖南高校校内岗位配置。
 
+学校清单已收敛到 ``<仓库根目录>\jobkit\schools.py``，本文件只保留省份参数。
 只列“岗位接口可直接匿名读取”的学校；本文件与宣讲会/双选会爬虫无关，
 不读取 data.json、jobs_history.json，也不依赖任何场次时间地点。
 """
+import os
+import sys
 
 PROVINCE = "湖南"
 TITLE = "湖南高校校内岗位"
@@ -12,23 +15,22 @@ SUBTITLE = "学校就业网岗位接口独立抓取，不依赖宣讲会/双选�
 # 每校最多翻多少页；bysjy 每页 100 条，CSU 每页 20 条。
 MAX_PAGES = 8
 CSU_PAGES = 5
+WHU_PAGES = 0
 PAGE_SIZE = 100
 DAYS = 365
 REQUEST_DELAY = 0.35
 
-SCHOOLS = [
-    # ---------- 云就业平台（/module/getjobs 匿名 JSON） ----------
-    {"name": "长沙理工大学", "base": "https://csust.bysjy.com.cn", "provider": "bysjy"},
-    {"name": "湘潭大学", "base": "https://xtdxjy.bysjy.com.cn", "provider": "bysjy"},
-    {"name": "湖南农业大学", "base": "https://jy.hunau.edu.cn", "provider": "bysjy"},
-    {"name": "中南林业科技大学", "base": "https://jy.csuft.edu.cn", "provider": "bysjy"},
-    {"name": "湖南大学", "base": "https://scc.hnu.edu.cn", "provider": "bysjy"},
-    {"name": "湖南科技大学", "base": "https://jy.hnust.edu.cn", "provider": "bysjy"},
-    {"name": "湖南师范大学", "base": "https://hnsf.bysjy.com.cn", "provider": "bysjy"},
-    {"name": "湖南工业大学", "base": "https://hngydx.bysjy.com.cn", "provider": "bysjy"},
-    {"name": "湖南第一师范学院", "base": "https://hndysf.bibibi.net", "provider": "bysjy"},
-    {"name": "湖南中医药大学", "base": "https://jiuye.hnucm.edu.cn", "provider": "bysjy"},
+# 详情抓取：每个域名最多 2 条并发，请求起始间隔 0.2s（批次二 2.6）
+DETAIL_WORKERS = 2
+DETAIL_DELAY = 0.2
 
-    # ---------- 中南大学独立站 /job/search ----------
-    {"name": "中南大学", "base": "https://career.csu.edu.cn", "provider": "csu"},
-]
+# 默认验证 TLS 证书；只有确认证书异常且必须抓取的域名才加到这里（批次二 2.5）
+TLS_INSECURE_HOSTS = ()
+
+_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+if _ROOT not in sys.path:
+    sys.path.insert(0, _ROOT)
+
+from jobkit.schools import schools_for  # noqa: E402
+
+SCHOOLS = schools_for(PROVINCE)

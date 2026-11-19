@@ -14,15 +14,16 @@
 
 | 文件 | 用途 |
 | --- | --- |
-| `config.py` | 学校列表、翻页上限、时间窗口 |
-| `crawler.py` | 独立爬虫，输出 `jobs.json`、`companies.json`、`index.html` |
+| `config.py` | 省份参数（翻页上限、窗口天数、详情并发、TLS 白名单）；学校清单在 `<仓库根目录>\jobkit\schools.py` |
+| `crawler.py` | 入口，只把省份配置传给 `jobkit/campus.py` |
 | `jobs.json` | 原始岗位数据（一条投放一行），`schema_version=2`，`kind=校内岗位` |
 | `companies.json` | **公司 → 岗位** 两级索引（已去重、已补公司字段），`schema_version=3` |
 | `index.html` | 按公司浏览的页面，可直接双击打开 |
-| `template.html` | 旧版平铺模板，仅在 jobkit 不可用时兜底 |
+| `template.html` | 旧版平铺模板，仅在 jobkit 不可用时兜底（当前 `campus.py` 直接回退跳过页面） |
 | `一键刷新.bat` | Windows 双击刷新入口 |
 
-页面的去重、公司聚合、渲染都来自 `<仓库根目录>\jobkit`，三个省共用一份实现，改规则只需改那一处。
+抓取、合并、原子写、单实例锁、备份判断、渲染都在 `<仓库根目录>\jobkit\campus.py`；
+三省共用一份，改规则只需改那一处。学校清单在 `jobkit/schools.py`，新增学校只改一处。
 
 ## 刷新
 
@@ -48,7 +49,33 @@ python -m jobkit.build --province 湖南
 ```
 
 刷新口径：本次抓到的新岗位覆盖同键旧记录；旧岗位保留，不因为翻页窗口缩小而删除。
-每次数据有变化会先写一份 `jobs.备份-YYYYMMDD-HHMM.json`。
+数据有变化才备份，备份名为 `jobs.备份-YYYYMMDD-HHMMSS.json`；只保留最近 3 份，
+另外最近 3 个日期各留 1 份，超出的自动清理（手工命名的备份不动）。
+`updated_at` 每次都变，但备份判断只比较 `data`，所以“没新增”的第二次运行不会多出备份。
+
+其它参数：
+
+```powershell
+python crawler.py --school 长沙理工 --pages 2      # 只跑一所，快速验证
+python crawler.py --days 30                        # 只收最近 30 天发布的岗位
+python crawler.py --detail-workers 1               # 详情改为串行（默认 2/域名）
+```
+
+退出码（`一键刷新.bat` 不判断，调度/定时任务可用）：
+
+| 退出码 | 含义 |
+| --- | --- |
+| 0 | 全部学校成功 |
+| 2 | 有学校失败，已抓到的学校和旧数据已完整写入 |
+| 3 | 已有实例在跑（`.crawler.lock`），本次未写任何文件 |
+| 4 | 旧 `jobs.json` 损坏，拒绝覆盖写入；先从 `jobs.备份-*.json` 恢复 |
+
+进程锁：同一目录同时只允许一个实例；写文件走 `.tmp + os.replace`，
+中途被杀/断电不会留下半截 JSON。
+重试：只对超时、连接错误、5xx 重试 1 次，退避 1~1.5s 带抖动；
+404 等 4xx 和 JSON 解析错误直接失败，日志会写“不可重试”。
+TLS 默认验证证书；只有确认证书异常且必须抓取的域名才写进
+`config.py` 的 `TLS_INSECURE_HOSTS`，降级时日志会留一行。
 
 ## 数据字段
 
