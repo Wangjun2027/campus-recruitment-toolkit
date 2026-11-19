@@ -70,6 +70,11 @@ class CrawlOptions:
     request_delay: float = 0.35   # 列表页之间的间隔
     detail_delay: float = 0.2     # 详情请求的起始间隔（按域名）
     detail_workers: int = 2       # 每个域名的详情并发；1 = 串行
+    school_workers: int = 1       # 校际并发；1 = 逐校串行（默认，保持旧行为）
+    request_timeout: int = TIMEOUT
+    detail_ttl_days: int = 0      # 0 = 不复用旧详情，每次全量抓
+    detail_fresh_days: int = 0     # 发布时间在 N 天内的岗位强制刷新详情
+    detail_cache_path: str = ""   # 详情缓存文件；空 = 不启用
     insecure_hosts: tuple[str, ...] = ()
 
 
@@ -159,12 +164,14 @@ def fetch(url: str, referer: str = "", json_mode: bool = False, timeout: int = T
     return json.loads(text) if json_mode else text
 
 
-def fetch_json(url: str, referer: str = "", insecure_hosts: tuple[str, ...] = ()):
-    return fetch(url, referer=referer, json_mode=True, insecure_hosts=insecure_hosts)
+def fetch_json(url: str, referer: str = "", timeout: int = TIMEOUT,
+               insecure_hosts: tuple[str, ...] = ()):
+    return fetch(url, referer=referer, json_mode=True, timeout=timeout,
+                 insecure_hosts=insecure_hosts)
 
 
 def post_form(url: str, data: dict, referer: str = "", token: str = "",
-              insecure_hosts: tuple[str, ...] = ()) -> dict:
+              timeout: int = TIMEOUT, insecure_hosts: tuple[str, ...] = ()) -> dict:
     body = urllib.parse.urlencode(data).encode("utf-8")
     headers = {
         "User-Agent": UA,
@@ -175,7 +182,7 @@ def post_form(url: str, data: dict, referer: str = "", token: str = "",
         headers["token"] = token
 
     def call():
-        return _request(url, data=body, headers=headers,
+        return _request(url, data=body, headers=headers, timeout=timeout,
                         insecure_hosts=insecure_hosts)
 
     return json.loads(_with_retry(call, url))
@@ -222,6 +229,80 @@ def _detail_map(items: list, worker, label_of, opts: CrawlOptions, host: str,
     if failed:
         print(f"      详情失败合计 {failed} 条（记录已保留，详情字段为空）")
     return results
+
+
+# ------------------------------------------------------------------ 详情缓存
+def _load_detail_cache(path: str) -> dict:
+    """读取详情缓存；文件损坏只告警，不影响本次抓取。"""
+    if not path or not os.path.exists(path):
+        return {"version": 1, "jobs": {}}
+    try:
+        with open(path, encoding="utf-8") as fh:
+            obj = json.load(fh)
+        jobs = obj.get("jobs")
+        if isinstance(jobs, dict):
+            return {"version": 1, "jobs": jobs}
+    except (OSError, ValueError) as exc:
+        print(f"  [warn] 详情缓存不可读（{exc}），本次按全量抓取")
+    return {"version": 1, "jobs": {}}
+
+
+def _cache_lookup(jobs_cache: dict, key: str, ttl_days: int,
+                  card: dict | None = None) -> dict | None:
+    """TTL 内、详情非空、且列表字段未变才复用；TTL=0 表示不复用。"""
+    if ttl_days <= 0 or not key:
+        return None
+    entry = jobs_cache.get(key)
+    if not isinstance(entry, dict):
+        return None
+    detail = entry.get("detail")
+    if not isinstance(detail, dict) or not _valid_descript(detail.get("descript", "")):
+        return None
+    saved_card = entry.get("card")
+    if card and isinstance(saved_card, dict):
+        for field in ("title", "company", "city", "publish_date"):
+            if (saved_card.get(field) or "") != (card.get(field) or ""):
+                return None
+    elif card:
+        # 老缓存没有列表快照，无法判断是否变更，按未命中处理
+        return None
+    try:
+        fetched_at = datetime.fromisoformat(str(entry.get("fetched_at") or ""))
+    except ValueError:
+        return None
+    age = (datetime.now() - fetched_at).total_seconds()
+    if age < 0 or age > ttl_days * 86400:
+        return None
+    return detail
+
+
+def _cache_store(jobs_cache: dict, key: str, detail: dict,
+                 card: dict | None = None) -> None:
+    if not key or not isinstance(detail, dict) or not detail:
+        return
+    if not _valid_descript(detail.get("descript", "")):
+        return
+    entry = {
+        "fetched_at": datetime.now().isoformat(timespec="seconds"),
+        "detail": detail,
+    }
+    if card:
+        entry["card"] = {
+            field: card.get(field) or ""
+            for field in ("title", "company", "city", "publish_date")
+        }
+    jobs_cache[key] = entry
+
+
+def _save_detail_cache(path: str, cache: dict) -> None:
+    if not path:
+        return
+    payload = {
+        "version": 1,
+        "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "jobs": cache.get("jobs") or {},
+    }
+    atomic_write_json(path, payload)
 
 
 # ------------------------------------------------------------------ 文本清洗
@@ -288,6 +369,7 @@ def bysjy_jobs(school: dict, pages: int, cutoff: str, opts: CrawlOptions) -> lis
             "start_page": 1, "start": page, "count": opts.page_size, "with_counts": 1,
         }
         body = fetch_json(base + "/module/getjobs?" + urllib.parse.urlencode(q), referer,
+                          timeout=opts.request_timeout,
                           insecure_hosts=opts.insecure_hosts)
         batch = body.get("data") if isinstance(body, dict) else None
         if not isinstance(batch, list) or not batch:
@@ -373,6 +455,22 @@ def _parse_csu_list(html: str, base: str) -> list[dict]:
     return out
 
 
+def _valid_descript(text: str) -> bool:
+    text = (text or "").strip()
+    return bool(text) and "访问过于频繁" not in text and "请稍后再试" not in text
+
+
+def _csu_description(text: str) -> str:
+    """去掉中南详情页的导航/页脚，只留“职位说明”之后的内容。"""
+    marker = text.find("职位说明：")
+    body = text[marker + len("职位说明："):] if marker >= 0 else text
+    for stop in ("中南大学官方微信", "通讯地址：", "邮政编码："):
+        pos = body.find(stop)
+        if pos > 0:
+            body = body[:pos]
+    return body.strip()[:2500]
+
+
 def _parse_csu_detail(html: str) -> dict:
     text = clean_html(html)
     return {
@@ -382,7 +480,7 @@ def _parse_csu_detail(html: str) -> dict:
         "city": field(text, "工作地点"),
         "keywords": field(text, "职位类别"),
         "require": "",
-        "descript": text[:2500],
+        "descript": _csu_description(text),
     }
 
 
@@ -396,7 +494,8 @@ def csu_jobs(school: dict, pages: int, cutoff: str, opts: CrawlOptions) -> list[
             url = base + "/job/search"
         else:
             url = f"{base}/job/search/doxxx1/{urllib.parse.urlparse(base).netloc}/page/{page}"
-        html = fetch(url, referer=referer, insecure_hosts=opts.insecure_hosts)
+        html = fetch(url, referer=referer, timeout=opts.request_timeout,
+                     insecure_hosts=opts.insecure_hosts)
         cards = _parse_csu_list(html, base)
         if not cards:
             break
@@ -409,16 +508,62 @@ def csu_jobs(school: dict, pages: int, cutoff: str, opts: CrawlOptions) -> list[
             break
         time.sleep(opts.request_delay)
 
-    details = _detail_map(
-        cards_all,
-        lambda card: _parse_csu_detail(fetch(card["job_url"], referer=referer,
-                                             insecure_hosts=opts.insecure_hosts)),
+    details_by_key: dict[str, dict] = {}
+    pending: list[dict] = []
+    reused = 0
+    fresh_cutoff = (date.today() - timedelta(
+        days=max(0, opts.detail_fresh_days))).isoformat()
+    cache = _load_detail_cache(opts.detail_cache_path)
+    jobs_cache = cache["jobs"]
+    for card in cards_all:
+        key = card["job_url"]
+        force = (opts.detail_fresh_days > 0
+                 and (not card["publish_date"]
+                      or card["publish_date"] >= fresh_cutoff))
+        hit = None if force else _cache_lookup(
+            jobs_cache, key, opts.detail_ttl_days, card)
+        if hit:
+            details_by_key[key] = hit
+            reused += 1
+        else:
+            pending.append(card)
+    if opts.detail_cache_path:
+        print(f"    详情缓存：复用 {reused} 条，抓取 {len(pending)} 条"
+              f"（TTL {opts.detail_ttl_days} 天，近 {opts.detail_fresh_days} 天强制刷新）")
+
+    def detail_of(card: dict) -> dict:
+        for attempt in range(3):
+            if attempt:
+                _gate(host, 1.0)
+            detail = _parse_csu_detail(fetch(
+                card["job_url"], referer=referer, timeout=opts.request_timeout,
+                insecure_hosts=opts.insecure_hosts))
+            if _valid_descript(detail.get("descript", "")):
+                return detail
+            if attempt < 2:
+                time.sleep(2.0 + attempt * 2.0)
+        raise RuntimeError("CSU 详情被限流，丢弃该条详情")
+
+    fetched = _detail_map(
+        pending,
+        detail_of,
         lambda card: card["job_url"],
         opts, host,
     )
+    for card, detail in zip(pending, fetched):
+        if detail:
+            details_by_key[card["job_url"]] = detail
+            _cache_store(jobs_cache, card["job_url"], detail, card)
+
+    if opts.detail_cache_path:
+        keep = {card["job_url"] for card in cards_all}
+        cache["jobs"] = {key: value for key, value in jobs_cache.items()
+                         if key in keep}
+        _save_detail_cache(opts.detail_cache_path, cache)
+
     out: list[dict] = []
-    for card, detail in zip(cards_all, details):
-        detail = detail or {}
+    for card in cards_all:
+        detail = details_by_key.get(card["job_url"]) or {}
         out.append({
             "school": school["name"],
             "company": card["company"],
@@ -467,7 +612,8 @@ def hust_jobs(school: dict, pages: int, cutoff: str, opts: CrawlOptions) -> list
     cards_all: list[dict] = []
     for page in range(1, pages + 1):
         url = base + "/zpxx123123/index.htm" if page == 1 else base + f"/zpxx123123/index_{page}.htm"
-        html = fetch(url, referer=referer, insecure_hosts=opts.insecure_hosts)
+        html = fetch(url, referer=referer, timeout=opts.request_timeout,
+                     insecure_hosts=opts.insecure_hosts)
         cards = HUST_LIST_RE.findall(html)
         if not cards:
             break
@@ -486,6 +632,7 @@ def hust_jobs(school: dict, pages: int, cutoff: str, opts: CrawlOptions) -> list
     details = _detail_map(
         cards_all,
         lambda card: _parse_hust_detail(fetch(card["url"], referer=base + "/",
+                                              timeout=opts.request_timeout,
                                               insecure_hosts=opts.insecure_hosts)),
         lambda card: card["url"],
         opts, host,
@@ -518,10 +665,10 @@ def hust_jobs(school: dict, pages: int, cutoff: str, opts: CrawlOptions) -> list
 
 
 # ------------------------------------------------------------------ 武汉大学
-def _whu_token(base: str, insecure_hosts: tuple[str, ...]) -> str:
+def _whu_token(base: str, insecure_hosts: tuple[str, ...], timeout: int = TIMEOUT) -> str:
     try:
         body = fetch_json(base + "/f/ajaxHome/getToken?ts=" + str(int(time.time())),
-                          insecure_hosts=insecure_hosts)
+                          timeout=timeout, insecure_hosts=insecure_hosts)
         token = (body or {}).get("data")
         if token:
             return str(token)
@@ -530,11 +677,13 @@ def _whu_token(base: str, insecure_hosts: tuple[str, ...]) -> str:
     return "111"
 
 
-def _whu_detail(base: str, rid: str, token: str, insecure_hosts: tuple[str, ...]) -> dict:
+def _whu_detail(base: str, rid: str, token: str,
+                insecure_hosts: tuple[str, ...], timeout: int = TIMEOUT) -> dict:
     referer = f"{base}/f/recruitmentinfo/show?recruitmentId={rid}"
     body = post_form(
         base + "/f/recruitmentinfo/ajax_show?ts=" + str(int(time.time())),
-        {"recruitmentId": rid}, referer, token, insecure_hosts=insecure_hosts,
+        {"recruitmentId": rid}, referer, token, timeout=timeout,
+        insecure_hosts=insecure_hosts,
     )
     if body.get("state") != 1:
         return {}
@@ -571,7 +720,7 @@ def _whu_company(item: dict, base: str) -> dict:
 def whu_jobs(school: dict, pages: int, cutoff: str, opts: CrawlOptions) -> list[dict]:
     base = school["base"].rstrip("/")
     host = _netloc_of(base)
-    token = _whu_token(base, opts.insecure_hosts)
+    token = _whu_token(base, opts.insecure_hosts, opts.request_timeout)
     items_all: list[dict] = []
     list_url = base + "/f/recruitmentinfo/ajax_frontRecruitinfo?ts=" + str(int(time.time()))
     for page in range(1, pages + 1):
@@ -584,6 +733,7 @@ def whu_jobs(school: dict, pages: int, cutoff: str, opts: CrawlOptions) -> list[
             },
             base + "/frontpage/whu/html/recruitmentinfoList.html?type=1",
             token,
+            timeout=opts.request_timeout,
             insecure_hosts=opts.insecure_hosts,
         )
         if body.get("state") != 1:
@@ -605,7 +755,8 @@ def whu_jobs(school: dict, pages: int, cutoff: str, opts: CrawlOptions) -> list[
 
     details = _detail_map(
         items_all,
-        lambda item: _whu_detail(base, str(item.get("id") or ""), token, opts.insecure_hosts),
+        lambda item: _whu_detail(base, str(item.get("id") or ""), token,
+                                 opts.insecure_hosts, opts.request_timeout),
         lambda item: f"recruitmentId={item.get('id')}",
         opts, host,
     )
@@ -704,7 +855,17 @@ def merge_previous(path: str, jobs: list[dict], old_payload: dict | None = None)
         if isinstance(job, dict) and job.get("title"):
             merged[_job_key(job)] = job
     for job in jobs:
-        merged[_job_key(job)] = job
+        key = _job_key(job)
+        old_job = merged.get(key)
+        if (old_job and not _valid_descript(job.get("descript", ""))
+                and _valid_descript(old_job.get("descript", ""))):
+            # 新抓详情被限流/为空时，保留旧的有效详情，只更新列表字段
+            job = dict(job)
+            job["descript"] = old_job.get("descript", "")
+            for field in ("salary", "degree", "headcount", "keywords", "city"):
+                if not job.get(field):
+                    job[field] = old_job.get(field, "")
+        merged[key] = job
     return sorted(
         merged.values(),
         key=lambda j: (j.get("publish_date", ""), j.get("school", ""),
@@ -742,7 +903,9 @@ def run_province(*, base_dir: str, province: str, title: str, subtitle: str,
                  schools: list[dict], max_pages: int, csu_pages: int = 0,
                  whu_pages: int = 0, page_size: int = 100, days: int = 365,
                  request_delay: float = 0.35, detail_workers: int = 2,
-                 detail_delay: float = 0.2,
+                 detail_delay: float = 0.2, school_workers: int = 1,
+                 request_timeout: int = TIMEOUT, detail_ttl_days: int = 0,
+                 detail_fresh_days: int = 0, detail_cache: str = "",
                  insecure_hosts: tuple[str, ...] = (), argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=f"{province}校内岗位独立抓取")
     ap.add_argument("--pages", type=int, default=max_pages, help="每校最多翻页")
@@ -752,12 +915,28 @@ def run_province(*, base_dir: str, province: str, title: str, subtitle: str,
     ap.add_argument("--school", default="", help="只跑名称含该词的学校")
     ap.add_argument("--detail-workers", type=int, default=detail_workers,
                     help="每个域名的详情并发；1 为串行")
+    ap.add_argument("--school-workers", type=int, default=school_workers,
+                    help="校际并发；1 为逐校串行")
+    ap.add_argument("--timeout", type=int, default=request_timeout,
+                    help="单请求超时秒数")
+    ap.add_argument("--detail-ttl-days", type=int, default=detail_ttl_days,
+                    help="详情缓存有效期（天）；0 为不复用")
+    ap.add_argument("--detail-fresh-days", type=int, default=detail_fresh_days,
+                    help="发布时间在 N 天内的岗位强制刷新详情")
+    ap.add_argument("--detail-cache", default=detail_cache,
+                    help="详情缓存文件；相对路径按省份目录解析")
     args = ap.parse_args(argv)
 
     cutoff = (date.today() - timedelta(days=max(1, args.days))).isoformat()
     targets = [s for s in schools if not args.school or args.school in s["name"]]
+    # 有详情页的学校（中南/武大/华科）先跑，和云就业列表抓取重叠，缩短总耗时
+    targets.sort(key=lambda s: 0 if s.get("provider") != "bysjy" else 1)
+    cache_path = args.detail_cache
+    if cache_path and not os.path.isabs(cache_path):
+        cache_path = os.path.join(base_dir, cache_path)
     print(f"{province}校内岗位：{len(targets)} 所学校，发布时间 >= {cutoff}"
-          f"（详情并发 {args.detail_workers}/域名）")
+          f"（校际并发 {max(1, args.school_workers)}，详情并发 {args.detail_workers}/域名，"
+          f"请求超时 {args.timeout}s）")
 
     data_path = os.path.join(base_dir, "jobs.json")
     lock = FileLock(os.path.join(base_dir, ".crawler.lock"))
@@ -775,11 +954,18 @@ def run_province(*, base_dir: str, province: str, title: str, subtitle: str,
         opts = CrawlOptions(
             page_size=page_size, request_delay=request_delay,
             detail_delay=detail_delay, detail_workers=max(1, args.detail_workers),
+            school_workers=max(1, args.school_workers),
+            request_timeout=max(1, args.timeout),
+            detail_ttl_days=max(0, args.detail_ttl_days),
+            detail_fresh_days=max(0, args.detail_fresh_days),
+            detail_cache_path=cache_path,
             insecure_hosts=tuple(insecure_hosts),
         )
         all_jobs: list[dict] = []
         failed: list[str] = []
-        for school in targets:
+
+        def crawl_one(school: dict) -> tuple[dict, list[dict] | None, str, float]:
+            started = time.perf_counter()
             try:
                 provider = school["provider"]
                 if provider == "bysjy":
@@ -791,13 +977,21 @@ def run_province(*, base_dir: str, province: str, title: str, subtitle: str,
                 elif provider == "whu":
                     jobs = whu_jobs(school, args.whu_pages, cutoff, opts)
                 else:
-                    print(f"    跳过 {school['name']}：未知 provider {school['provider']}")
-                    continue
-                all_jobs.extend(jobs)
-                print(f"  {school['name']}: {len(jobs)} 条")
+                    return (school, None, f"未知 provider {provider}",
+                            time.perf_counter() - started)
+                return school, jobs, "", time.perf_counter() - started
             except Exception as exc:  # noqa: BLE001
-                failed.append(f"{school['name']}: {type(exc).__name__}: {exc}")
-                print(f"  {school['name']} 失败：{type(exc).__name__}: {exc}")
+                return (school, None, f"{type(exc).__name__}: {exc}",
+                        time.perf_counter() - started)
+
+        results = _parallel_map(targets, crawl_one, max(1, args.school_workers))
+        for school, jobs, error, elapsed in results:
+            if error:
+                failed.append(f"{school['name']}: {error}")
+                print(f"  {school['name']} 失败（{elapsed:.1f}s）：{error}")
+            else:
+                all_jobs.extend(jobs or [])
+                print(f"  {school['name']}: {len(jobs or [])} 条（{elapsed:.1f}s）")
 
         merged = merge_previous(data_path, all_jobs, old_payload=old)
         payload = {

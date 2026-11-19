@@ -7,8 +7,10 @@ import os
 import ssl
 import sys
 import tempfile
+import time
 import unittest
 import urllib.error
+from datetime import datetime, timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
@@ -87,6 +89,94 @@ class TestTls(unittest.TestCase):
     def test_whitelist_downgrades(self):
         ctx = campus._context_for("csust.bysjy.com.cn", ("csust.bysjy.com.cn",))
         self.assertEqual(ctx.verify_mode, ssl.CERT_NONE)
+
+
+class TestDetailCache(unittest.TestCase):
+    def _entry(self, days_ago=0, descript="岗位职责"):
+        return {
+            "fetched_at": (datetime.now() - timedelta(days=days_ago)).isoformat(
+                timespec="seconds"),
+            "detail": {"salary": "10k", "descript": descript},
+        }
+
+    def test_fresh_is_reused(self):
+        cache = {"u": self._entry()}
+        self.assertIsNotNone(campus._cache_lookup(cache, "u", 3))
+
+    def test_stale_is_not_reused(self):
+        cache = {"u": self._entry(days_ago=10)}
+        self.assertIsNone(campus._cache_lookup(cache, "u", 3))
+
+    def test_ttl_zero_disables_reuse(self):
+        cache = {"u": self._entry()}
+        self.assertIsNone(campus._cache_lookup(cache, "u", 0))
+
+    def test_empty_descript_is_not_reused(self):
+        cache = {"u": self._entry(descript="")}
+        self.assertIsNone(campus._cache_lookup(cache, "u", 3))
+
+    def test_bad_timestamp_is_not_reused(self):
+        cache = {"u": {"fetched_at": "坏时间", "detail": {"descript": "x"}}}
+        self.assertIsNone(campus._cache_lookup(cache, "u", 3))
+
+    def test_store_sets_timestamp(self):
+        cache = {}
+        campus._cache_store(cache, "u", {"descript": "x"})
+        self.assertIn("fetched_at", cache["u"])
+        self.assertEqual(campus._cache_lookup(cache, "u", 3)["descript"], "x")
+
+    def test_card_change_not_reused(self):
+        cache = {}
+        card = {"title": "岗位A", "company": "公司A", "city": "长沙",
+                "publish_date": "2026-11-19"}
+        campus._cache_store(cache, "u", {"descript": "x"}, card)
+        changed = dict(card, title="岗位B")
+        self.assertIsNone(campus._cache_lookup(cache, "u", 3, changed))
+        self.assertIsNotNone(campus._cache_lookup(cache, "u", 3, card))
+
+    def test_old_cache_without_card_snapshot_not_reused(self):
+        cache = {"u": self._entry()}
+        card = {"title": "岗位A", "company": "公司A", "city": "长沙",
+                "publish_date": "2026-11-19"}
+        self.assertIsNone(campus._cache_lookup(cache, "u", 3, card))
+
+
+class TestParallelMap(unittest.TestCase):
+    def test_preserves_order_with_multiple_workers(self):
+        items = list(range(12))
+        result = campus._parallel_map(
+            items, lambda x: (time.sleep(0.01), x * 2)[1], 5)
+        self.assertEqual(result, [x * 2 for x in items])
+
+
+class TestDetailQuality(unittest.TestCase):
+    def test_rate_limit_text_is_invalid(self):
+        self.assertFalse(campus._valid_descript("访问过于频繁，请稍后再试（1）"))
+        self.assertFalse(campus._valid_descript(""))
+        self.assertTrue(campus._valid_descript("岗位职责：负责产品设计"))
+
+    def test_csu_description_strips_nav_and_footer(self):
+        html = ("<div>中南大学就业信息网 登录 注册</div>"
+                "<div>职位说明：</div><div>岗位职责：负责产品设计</div>"
+                "<div>中南大学官方微信</div>")
+        detail = campus._parse_csu_detail(html)
+        self.assertIn("岗位职责：负责产品设计", detail["descript"])
+        self.assertNotIn("登录", detail["descript"])
+        self.assertNotIn("官方微信", detail["descript"])
+
+    def test_merge_keeps_old_detail_when_new_is_rate_limited(self):
+        old = {"data": [{"school": "中南大学", "company": "公司", "title": "岗位",
+                         "job_url": "u", "publish_date": "2026-11-18",
+                         "salary": "10k", "descript": "岗位职责：做A"}]}
+        new = [{"school": "中南大学", "company": "公司", "title": "岗位",
+                "job_url": "u", "publish_date": "2026-11-19",
+                "salary": "", "descript": "访问过于频繁，请稍后再试（1）"}]
+        with tempfile.TemporaryDirectory() as d:
+            merged = campus.merge_previous(os.path.join(d, "jobs.json"), new,
+                                           old_payload=old)
+        self.assertEqual(merged[0]["title"], "岗位")
+        self.assertEqual(merged[0]["descript"], "岗位职责：做A")
+        self.assertEqual(merged[0]["salary"], "10k")
 
 
 class TestSchoolsSingleSource(unittest.TestCase):
