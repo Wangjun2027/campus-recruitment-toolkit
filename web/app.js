@@ -70,6 +70,15 @@ const state = {
   saveTimer: null,
   analysis: null,
   rewriting: false,
+  llmInfo: null,
+  tailor: null,
+  tailorJd: '',
+  tailorSeq: 0,
+  tailoring: false,
+  applyingTailor: false,
+  tailorSelected: new Set(),
+  tailorAfter: null,
+  tailorError: '',
   tataJob: null,
   tataTimer: null,
   tataKick: null,
@@ -132,6 +141,7 @@ async function boot() {
   } catch (e) { toast('模板令牌读取失败：' + e.message, true); }
   try {
     const health = await api('/api/health');
+    state.llmInfo = health.llm;
     state.mode = health.llm.configured ? 'llm' : 'rule';
     state.model = health.llm.model || '';
     paintMode();
@@ -144,6 +154,7 @@ async function boot() {
   refreshVersions();
   refreshLibBadge();
   refreshApplications();
+  renderTailor();
 }
 
 function paintMode() {
@@ -151,7 +162,148 @@ function paintMode() {
   $('#modePill').textContent = llm ? '模型模式' : '规则模式';
   $('#modePill').classList.toggle('on', llm);
   $('#modeText').textContent = llm ? `模型模式 · ${state.model}` : '规则模式';
-  $('#llmText').textContent = '';
+  $('#llmText').textContent = llm ? '已连接' : '未配置';
+  const hint = $('#tailorHint');
+  if (hint && !state.tailor) {
+    hint.textContent = llm
+      ? '先在“职位对齐”里粘贴 JD，再生成方案。只会改写简历里已有的事实，应用前自动存一份版本快照。'
+      : '先在“API 设置”里填写接口地址、Key 和模型，再回来生成方案。也可以用下方按钮直接配置。';
+  }
+  refreshTailorButton();
+}
+
+/* ---------------- 模型 API 设置 ---------------- */
+
+let apiTesting = false;
+let apiSaving = false;
+
+function apiNotice(text, kind = '') {
+  const el = $('#apiTestResult');
+  if (!el) return;
+  el.hidden = false;
+  el.className = 'api-test' + (kind ? ` ${kind}` : '');
+  el.textContent = text;
+}
+
+function apiFormPayload() {
+  const base_url = $('#apiBase').value.trim();
+  const model = $('#apiModel').value.trim();
+  const timeout = Number($('#apiTimeout').value || 60);
+  const rawExtra = $('#apiExtra').value.trim();
+  let extra = {};
+  if (rawExtra) {
+    try {
+      extra = JSON.parse(rawExtra);
+    } catch (e) {
+      throw new Error('附加请求参数不是合法 JSON：' + e.message);
+    }
+    if (!extra || typeof extra !== 'object' || Array.isArray(extra)) {
+      throw new Error('附加请求参数必须是 JSON 对象');
+    }
+  }
+  const payload = { base_url, model, timeout, extra };
+  const key = $('#apiKey').value.trim();
+  if (key) payload.api_key = key;
+  return payload;
+}
+
+function fillApiForm(cfg) {
+  state.llmInfo = cfg;
+  $('#apiBase').value = cfg.base_url || '';
+  $('#apiModel').value = cfg.model || '';
+  $('#apiTimeout').value = cfg.timeout || 60;
+  $('#apiExtra').value = cfg.extra && Object.keys(cfg.extra).length
+    ? JSON.stringify(cfg.extra, null, 2) : '';
+  $('#apiKey').value = '';
+  $('#apiKey').placeholder = cfg.has_key ? '已保存 Key，留空表示不修改' : 'sk-...';
+  $('#apiKeyHint').textContent = cfg.has_key
+    ? '已有 Key 保存在本机。要更换直接输入新 Key；留空保存其它字段不会清掉。'
+    : 'Key 只存在本机 data/llm.json，不会随代码或页面发出去。';
+  $('#apiStatusPill').textContent = cfg.configured ? `已配置 · ${cfg.model}` : '未配置';
+  $('#apiStatusPill').classList.toggle('on', !!cfg.configured);
+  $('#btnApiClear').hidden = !cfg.has_key;
+}
+
+async function openApiSettings() {
+  $('#modalApi').hidden = false;
+  $('#apiTestResult').hidden = true;
+  $('#apiTestResult').className = 'api-test';
+  $('#apiTestResult').textContent = '';
+  const body = $('#modalApi .modal-body');
+  if (body) body.scrollTop = 0;
+  try {
+    fillApiForm(await api('/api/settings/llm'));
+  } catch (e) {
+    apiNotice('读取配置失败：' + apiErrorText(e), 'err');
+  }
+  setTimeout(() => { if (!$('#modalApi').hidden) $('#apiBase').focus(); }, 60);
+}
+
+async function testApiSettings() {
+  if (apiTesting) return;
+  let payload;
+  try { payload = apiFormPayload(); } catch (e) { apiNotice(e.message, 'err'); return; }
+  apiTesting = true;
+  const btn = $('#btnApiTest');
+  btn.disabled = true;
+  btn.textContent = '测试中…';
+  apiNotice('正在向接口发一条最小请求…');
+  try {
+    const res = await api('/api/settings/llm/test', { method: 'POST', body: payload });
+    if (res.ok) {
+      apiNotice(`连接成功 · ${res.model} · ${res.latency_ms}ms${res.reply ? `\n返回：${res.reply}` : ''}`, 'ok');
+    } else {
+      apiNotice('连接失败：' + (res.error || '接口没有返回错误说明'), 'err');
+    }
+  } catch (e) {
+    apiNotice('测试失败：' + apiErrorText(e), 'err');
+  } finally {
+    apiTesting = false;
+    btn.disabled = false;
+    btn.textContent = '测试连接';
+  }
+}
+
+async function saveApiSettings() {
+  if (apiSaving) return;
+  let payload;
+  try { payload = apiFormPayload(); } catch (e) { apiNotice(e.message, 'err'); return; }
+  apiSaving = true;
+  const btn = $('#btnApiSave');
+  btn.disabled = true;
+  btn.textContent = '保存中…';
+  try {
+    const cfg = await api('/api/settings/llm', { method: 'PUT', body: payload });
+    state.llmInfo = cfg;
+    state.mode = cfg.configured ? 'llm' : 'rule';
+    state.model = cfg.model || '';
+    paintMode();
+    fillApiForm(cfg);
+    apiNotice(`已保存并启用 · ${cfg.model}`, 'ok');
+    toast('模型 API 已保存，当前为模型模式');
+  } catch (e) {
+    apiNotice('保存失败：' + apiErrorText(e), 'err');
+  } finally {
+    apiSaving = false;
+    btn.disabled = false;
+    btn.textContent = '保存并启用';
+  }
+}
+
+async function clearApiKey() {
+  if (!confirm('清除本机保存的 API Key？\n\n地址和模型会保留，下次只需重新填 Key。')) return;
+  try {
+    const cfg = await api('/api/settings/llm', { method: 'DELETE' });
+    state.llmInfo = cfg;
+    state.mode = 'rule';
+    state.model = cfg.model || '';
+    paintMode();
+    fillApiForm(cfg);
+    apiNotice('Key 已清除，当前回到规则模式。', 'ok');
+    toast('API Key 已清除');
+  } catch (e) {
+    apiNotice('清除失败：' + apiErrorText(e), 'err');
+  }
 }
 
 async function openResume(rid) {
@@ -161,6 +313,14 @@ async function openResume(rid) {
   state.sel = null;
   state.analysis = null;
   state.currentJob = null;
+  state.tailor = null;
+  state.tailorJd = '';
+  state.tailorSeq += 1;
+  state.tailoring = false;
+  state.tailorSelected = new Set();
+  state.tailorAfter = null;
+  state.tailorError = '';
+  renderTailor();
   $('#modalOnline').hidden = true;
   onlineActive = 'basic';
   localStorage.setItem('rw.lastResume', rid);
@@ -170,6 +330,7 @@ async function openResume(rid) {
   render();
   refreshVersions();
   refreshApplications();
+  saveStatus('已保存', 'ok');
 }
 
 /* ---------------- 渲染 ---------------- */
@@ -190,12 +351,19 @@ function render() {
   $('#btnAnalyze').disabled = !has;
   $('#btnSnapshot').disabled = !has;
   $('#btnRewrite').disabled = !has || !state.sel;
+  refreshTailorButton();
   if (!has) {
     $('#docTitle').textContent = '等待载入';
     $('#sectionList').innerHTML = '<li class="rail-empty">尚未载入简历</li>';
     $('#cards').innerHTML = '';
-    $('#docHead').innerHTML = '';
+    $('#docHead').innerHTML = `
+      <div class="kicker">Resume · 简历工作台</div>
+      <h1>等待载入一份简历</h1>
+      <div class="sub">从简历库切换、上传 DOCX / PDF，或从空白开始</div>
+    `;
     $('#statText').textContent = '—';
+    saveStatus('未打开');
+    updateOverview();
     return;
   }
 
@@ -370,7 +538,7 @@ async function refreshVersions() {
     $('#versionList').innerHTML = res.items.length ? res.items.map((v) => `
       <li class="rail-item" data-vid="${v.id}">
         <span class="idx">${esc(v.label)}</span>
-        <span class="name" style="font-size:11px;color:var(--muted)">${esc(v.created_at.slice(5, 16))}</span>
+        <span class="name">${esc(v.created_at.slice(5, 16))}</span>
       </li>`).join('') : '<li class="rail-empty">还没有快照</li>';
     $('#verCount').textContent = String(res.items.length);
   } catch (e) { /* 忽略 */ }
@@ -403,6 +571,41 @@ function updateStats() {
   const bullets = (d.sections || []).flatMap((s) => (s.entries || []).flatMap((e) => e.bullets || []));
   const chars = bullets.join('').length + (d.sections || []).reduce((n, s) => n + (s.text || '').length, 0);
   $('#statText').textContent = `${(d.sections || []).length} 节 · ${bullets.length} 条要点 · ${chars} 字`;
+  updateOverview();
+}
+
+function updateOverview() {
+  const has = !!(state.resume && state.resume.data);
+  const data = has ? state.resume.data : { basics: {}, sections: [] };
+  const secs = data.sections || [];
+  const bullets = secs.flatMap((s) => (s.entries || []).flatMap((e) => e.bullets || []));
+  const apps = (typeof appState !== 'undefined' && appState.items) ? appState.items : [];
+  const intents = apps.filter((x) => (x.status || '') === '意向').length;
+  const active = apps.filter((x) => ['已投递', '笔试', '一面', '二面', '终面'].includes(x.status || '已投递')).length;
+
+  const set = (id, text) => { const el = $(id); if (el) el.textContent = text; };
+
+  set('#statSections', String(secs.length));
+  set('#statBullets', String(bullets.length));
+  set('#statApps', String(apps.length));
+  set('#statAppsFoot', apps.length ? `意向 ${intents} · 在途 ${active}` : '意向与在途进度');
+  set('#statSectionsFoot', has ? `已排除 ${secs.filter((s) => s.hidden).length} 节` : '基本信息固定在顶部');
+  set('#statBulletsFoot', has ? '可直接点选生成改写候选' : '经历要点会汇总到这里');
+
+  const a = state.analysis;
+  const blocked = !!(a && a.verdict && a.verdict.key === 'blocked');
+  const score = a && !blocked ? String(a.score) : '—';
+  set('#statMatch', score);
+  set('#statMatchDelta', a ? (blocked ? '门槛未过' : (a.verdict && a.verdict.label) || '已分析') : '待分析');
+  set('#statMatchFoot', a ? (a.summary || '匹配度来自右侧职位对齐') : '粘贴 JD 后给出匹配分');
+
+  const b = data.basics || {};
+  set('#sideName', has ? (b.name || state.resume.name || '未命名简历') : '未命名简历');
+  set('#sideMeta', has ? `${secs.length} 节 · ${state.resume.source || '空白创建'}` : '在上方上传或新建');
+  set('#heroSource', has ? (state.resume.source || '空白创建') : '本地存储');
+
+  const avatar = $('#sideAvatar');
+  if (avatar) avatar.textContent = has ? ((b.name || '简').slice(0, 1)) : '简';
 }
 
 function growAll() {
@@ -464,6 +667,8 @@ async function saveNow(opts = {}) {
 function saveStatus(text, kind) {
   $('#saveText').textContent = text;
   $('#saveDot').className = 'dot' + (kind === 'busy' ? ' busy' : kind === 'err' ? ' err' : '');
+  const chip = $('#saveChip');
+  if (chip) chip.classList.toggle('is-err', kind === 'err');
 }
 
 /* ---------------- 事件 ---------------- */
@@ -530,6 +735,23 @@ function bindEvents() {
 
   $('#btnAnalyze').addEventListener('click', analyze);
   $('#btnRewrite').addEventListener('click', rewrite);
+  $('#btnApiSettings').addEventListener('click', openApiSettings);
+  $('#btnApiSettings2').addEventListener('click', openApiSettings);
+  $('#btnTailor').addEventListener('click', startTailor);
+  $('#tailorBox').addEventListener('change', onTailorCheck);
+  $('#tailorBox').addEventListener('click', onTailorClick);
+  $('#btnApiTest').addEventListener('click', testApiSettings);
+  $('#btnApiSave').addEventListener('click', saveApiSettings);
+  $('#btnApiClear').addEventListener('click', clearApiKey);
+  $('#apiPresets').addEventListener('click', (e) => {
+    const preset = e.target.closest('[data-base]');
+    if (!preset) return;
+    $('#apiBase').value = preset.dataset.base || '';
+    if (preset.dataset.model && !$('#apiModel').value.trim()) {
+      $('#apiModel').placeholder = preset.dataset.model;
+    }
+    $('#apiBase').focus();
+  });
   $('#btnExport').addEventListener('click', exportDocx);
   $('#previewPdf').addEventListener('click', exportPdf);
   $('#previewDocx').addEventListener('click', exportDocx);
@@ -636,6 +858,11 @@ function bindEvents() {
     if (state.currentJob) {
       state.currentJob = null;
       renderJdSource();
+    }
+    refreshTailorButton();
+    if (state.tailor && state.tailorJd && $('#jdInput').value.trim() !== state.tailorJd) {
+      const hint = $('#tailorHint');
+      if (hint) hint.textContent = 'JD 已经改过。当前方案是按旧 JD 生成的，建议重新生成后再应用。';
     }
   });
 
@@ -881,6 +1108,7 @@ function renderApplications() {
   if (list) list.innerHTML = html;
   const modalList = $('#appModalList');
   if (modalList) modalList.innerHTML = shown.length ? shown.map(applicationItemHTML).join('') : (n ? emptyFiltered : emptyAll);
+  updateOverview();
 }
 
 async function refreshApplications() {
@@ -985,6 +1213,7 @@ async function analyze() {
     await saveNow();
     state.analysis = await api('/api/analyze', { method: 'POST', body: { resume_id: state.rid, jd } });
     $('#analysisBox').innerHTML = analysisHTML(state.analysis);
+    updateOverview();
     if (state.analysis.mode === 'rule' && state.mode === 'llm') {
       toast('模型调用失败，已回落到规则分析');
     }
@@ -1033,8 +1262,8 @@ function analysisHTML(a) {
   <div class="score-wrap">
     <div class="score-ring">
       <svg viewBox="0 0 74 74">
-        <circle cx="37" cy="37" r="${r}" fill="none" stroke="#e3dccf" stroke-width="6"></circle>
-        <circle cx="37" cy="37" r="${r}" fill="none" stroke="#1e5b4f" stroke-width="6"
+        <circle class="ring-track" cx="37" cy="37" r="${r}" fill="none" stroke-width="6"></circle>
+        <circle class="ring-fill" cx="37" cy="37" r="${r}" fill="none" stroke-width="6"
           stroke-dasharray="${dash} ${c}" stroke-linecap="round" transform="rotate(-90 37 37)"></circle>
       </svg>
       <div class="score-num${blocked ? ' blocked' : ''}">${blocked ? '—' : score}<small>${blocked ? '门槛' : 'MATCH'}</small></div>
@@ -1116,6 +1345,256 @@ document.addEventListener('click', async (e) => {
     dropBtn.closest('.rewrite-card').remove();
   }
 });
+
+/* ---------------- AI 定制 ---------------- */
+
+const TAILOR_FIELD_LABEL = { bullet: '要点', header: '条目标题', meta: '时间/机构', text: '整段' };
+
+function tailorApplicable(edit) {
+  return !!(edit && edit.proposed && !edit.needs_proof);
+}
+
+function tailorClip(text, max = 280) {
+  const value = String(text || '');
+  return value.length > max ? value.slice(0, max) + '…' : value;
+}
+
+function refreshTailorButton() {
+  const btn = $('#btnTailor');
+  if (!btn) return;
+  const jd = $('#jdInput') ? $('#jdInput').value.trim() : '';
+  btn.disabled = !state.rid || !jd || state.tailoring;
+  btn.textContent = state.tailoring ? '生成中…' : '生成定制方案';
+}
+
+async function startTailor() {
+  if (!state.rid) { toast('先打开一份简历', true); return; }
+  if (state.tailoring) return;
+  if (state.mode !== 'llm') {
+    toast('先配置模型 API，再生成定制方案', true);
+    await openApiSettings();
+    return;
+  }
+  const jd = $('#jdInput').value.trim();
+  if (!jd) {
+    toast('先在“职位对齐”里粘贴 JD', true);
+    switchPanelTab('jd');
+    $('#jdInput').focus();
+    return;
+  }
+  const rid = state.rid;
+  const seq = ++state.tailorSeq;
+  state.tailoring = true;
+  state.tailorAfter = null;
+  state.tailorError = '';
+  $('#tailorPill').textContent = '生成中';
+  $('#tailorBox').innerHTML = '<div class="tailor-empty">模型正在读 JD 和简历。深度思考模型可能要几十秒，请不要关闭页面。</div>';
+  refreshTailorButton();
+  try {
+    await saveNow();
+    if (state.dirty) throw new Error('简历还没保存成功，先处理保存冲突再生成');
+    const res = await api('/api/tailor', {
+      method: 'POST',
+      body: { resume_id: rid, jd, max_edits: 12 },
+    });
+    if (seq !== state.tailorSeq || rid !== state.rid) return;
+    state.tailor = res;
+    state.tailorJd = jd;
+    state.tailorSelected = new Set((res.edits || []).filter(tailorApplicable).map((x) => x.id));
+    renderTailor();
+    if (!res.edits || !res.edits.length) toast('模型没有给出可直接应用的改写，先看下面的缺口');
+  } catch (e) {
+    if (seq === state.tailorSeq && rid === state.rid) {
+      state.tailor = null;
+      state.tailorSelected = new Set();
+      state.tailorError = apiErrorText(e);
+      renderTailor();
+      toast('生成定制方案失败：' + apiErrorText(e), true);
+    }
+  } finally {
+    if (seq === state.tailorSeq) {
+      state.tailoring = false;
+      refreshTailorButton();
+      renderTailor();
+    }
+  }
+}
+
+function renderTailor() {
+  const box = $('#tailorBox');
+  const pill = $('#tailorPill');
+  if (!box || !pill) return;
+  if (state.tailoring) {
+    pill.textContent = '生成中';
+    box.innerHTML = '<div class="tailor-empty">模型正在读 JD 和简历。深度思考模型可能要几十秒，请不要关闭页面。</div>';
+    return;
+  }
+  if (!state.tailor) {
+    if (state.tailorAfter) {
+      pill.textContent = '已应用';
+      box.innerHTML = `<div class="tailor-summary">已应用 ${state.tailorAfter.count} 处修改，并生成版本快照「${esc(state.tailorAfter.label)}」。<br>
+        如果改坏了，打开左侧“版本”列表恢复这一份；也可以重新生成方案。</div>`;
+      return;
+    }
+    pill.textContent = state.tailorError ? '生成失败' : '待生成';
+    const error = state.tailorError
+      ? `<div class="tailor-empty">生成失败：${esc(state.tailorError)}</div>` : '';
+    const empty = state.mode === 'llm'
+      ? '粘贴 JD 后点上方按钮，模型会给出逐条改写建议。'
+      : '还没有配置模型 API。点下方按钮填写接口地址、Key 和模型；Key 只存在本机。';
+    box.innerHTML = `${error}<div class="tailor-empty">${empty}</div>`
+      + (state.mode === 'llm' ? '' : '<button class="btn btn-soft btn-block" id="tailorConfigBtn" type="button">配置模型 API</button>');
+    return;
+  }
+
+  const t = state.tailor;
+  const edits = t.edits || [];
+  const applicable = edits.filter(tailorApplicable);
+  pill.textContent = `${edits.length} 条建议`;
+  const coverage = (t.keyword_coverage || []).length
+    ? `<div class="tailor-coverage">${t.keyword_coverage.map((x) => `
+        <span class="chip ${x.hit ? 'hit' : 'miss'}" title="${esc(x.where || '')}">${x.hit ? '✓' : '✕'} ${esc(x.term)}</span>`).join('')}</div>`
+    : '';
+  const gaps = (t.gaps || []).length
+    ? `<div class="kv-label">JD 有要求、简历没证据</div><ul class="tailor-gaps">${t.gaps.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>`
+    : '';
+  const cards = edits.length ? edits.map((e) => {
+    const on = state.tailorSelected.has(e.id);
+    const applicableEdit = tailorApplicable(e);
+    const fieldLabel = TAILOR_FIELD_LABEL[e.field] || e.field;
+    return `
+    <div class="tailor-card ${on ? 'is-on' : ''} ${e.needs_proof ? 'is-proof' : ''}" data-tailor-card="${esc(e.id)}">
+      <div class="tc-head">
+        <input class="tc-check" type="checkbox" data-tailor-pick="${esc(e.id)}" ${on ? 'checked' : ''} ${applicableEdit ? '' : 'disabled'} aria-label="选择这条修改">
+        <div class="tc-title"><b>${esc(e.section_title || '未命名章节')}</b>${e.entry_header ? ` · ${esc(e.entry_header)}` : ''}</div>
+        <span class="tc-field">${esc(fieldLabel)}</span>
+      </div>
+      ${e.original ? `<div class="tc-orig" title="${esc(e.original)}">${esc(tailorClip(e.original))}</div>` : ''}
+      ${e.needs_proof
+        ? `<div class="tc-proof">需补材料：${esc(e.reason || '这条需要你先补事实，系统不替你编')}</div>`
+        : `<div class="tc-new">${esc(tailorClip(e.proposed, 360))}</div>`}
+      ${e.reason && !e.needs_proof ? `<div class="tc-why">${esc(e.reason)}</div>` : ''}
+      ${e.evidence ? `<div class="tc-evidence">依据：${esc(tailorClip(e.evidence, 220))}</div>` : ''}
+      ${e.risk ? `<div class="tc-risk">风险：${esc(e.risk)}</div>` : ''}
+    </div>`;
+  }).join('') : `<div class="tailor-empty">模型没有给出可直接应用的改写。先看下面的缺口，补好事实后再生成。</div>`;
+
+  box.innerHTML = `
+    <div class="tailor-summary">${esc(t.summary || '')}</div>
+    ${coverage}
+    ${gaps}
+    ${edits.length ? `<div class="tailor-bar">
+      <label class="tailor-select"><input type="checkbox" id="tailorAll"> 全选可应用条目</label>
+      <span class="tailor-count" id="tailorCount"></span>
+    </div>` : ''}
+    ${cards}
+    ${edits.length ? `<div class="tailor-actions">
+      <button class="btn btn-primary" id="btnTailorApply" type="button">应用选中修改</button>
+    </div>
+    <p class="fineprint">应用前会自动存一份“AI定制前”版本快照；应用后可在左侧“版本”里恢复。</p>` : ''}
+    ${t.rejected ? `<div class="tailor-rejected">有 ${t.rejected} 条模型建议因原文对不上或字段不合法被丢弃，没有写入。</div>` : ''}
+  `;
+  updateTailorBar();
+}
+
+function updateTailorBar() {
+  const t = state.tailor;
+  const all = $('#tailorAll');
+  const count = $('#tailorCount');
+  const apply = $('#btnTailorApply');
+  if (!t) {
+    if (all) all.checked = false;
+    if (count) count.textContent = '';
+    if (apply) apply.disabled = true;
+    return;
+  }
+  const applicable = (t.edits || []).filter(tailorApplicable);
+  const selected = applicable.filter((e) => state.tailorSelected.has(e.id)).length;
+  if (all) {
+    all.checked = applicable.length > 0 && selected === applicable.length;
+    all.indeterminate = selected > 0 && selected < applicable.length;
+    all.disabled = applicable.length === 0;
+  }
+  if (count) count.textContent = `已选 ${selected}/${applicable.length} 条`;
+  if (apply) {
+    apply.disabled = selected === 0 || state.applyingTailor;
+    apply.textContent = state.applyingTailor ? '应用中…' : `应用选中修改${selected ? `（${selected}）` : ''}`;
+  }
+}
+
+function onTailorCheck(e) {
+  const pick = e.target.closest('[data-tailor-pick]');
+  if (pick) {
+    const id = pick.dataset.tailorPick;
+    if (pick.checked) state.tailorSelected.add(id); else state.tailorSelected.delete(id);
+    const card = pick.closest('.tailor-card');
+    if (card) card.classList.toggle('is-on', pick.checked);
+    updateTailorBar();
+    return;
+  }
+  if (e.target.id === 'tailorAll' && state.tailor) {
+    const applicable = (state.tailor.edits || []).filter(tailorApplicable);
+    state.tailorSelected = e.target.checked ? new Set(applicable.map((x) => x.id)) : new Set();
+    renderTailor();
+  }
+}
+
+function onTailorClick(e) {
+  if (e.target.closest('#btnTailorApply')) applyTailor();
+  if (e.target.closest('#tailorConfigBtn')) openApiSettings();
+}
+
+async function applyTailor() {
+  if (!state.tailor || !state.rid || state.applyingTailor) return;
+  const edits = (state.tailor.edits || []).filter((e) => state.tailorSelected.has(e.id) && tailorApplicable(e));
+  if (!edits.length) { toast('先勾选要应用的修改', true); return; }
+  if (!confirm(`应用 ${edits.length} 处修改？\n\n会先自动保存当前简历，并生成一份“AI定制前”版本快照，应用后可在版本列表恢复。`)) return;
+  state.applyingTailor = true;
+  updateTailorBar();
+  try {
+    await saveNow();
+    if (state.dirty) throw new Error('简历还有未保存的修改，先处理保存冲突再应用');
+    const res = await api('/api/tailor/apply', {
+      method: 'POST',
+      body: {
+        resume_id: state.rid,
+        revision: state.resume.revision,
+        edits: edits.map((e) => ({
+          section_id: e.section_id,
+          entry_index: e.entry_index,
+          field: e.field,
+          bullet_index: e.bullet_index,
+          original: e.original,
+          proposed: e.proposed,
+        })),
+      },
+    });
+    state.resume = res.resume;
+    state.dirty = false;
+    state.tailorSeq += 1;
+    state.tailor = null;
+    state.tailorSelected = new Set();
+    state.tailorAfter = { count: res.applied, label: res.snapshot_label };
+    state.tailorError = '';
+    render();
+    renderTailor();
+    refreshVersions();
+    saveStatus('已保存', 'ok');
+    toast(`已应用 ${res.applied} 处修改，并生成版本快照`);
+  } catch (e) {
+    const msg = apiErrorText(e);
+    if (e.status === 409) {
+      state.tailor = null;
+      state.tailorSelected = new Set();
+      state.tailorError = msg;
+      renderTailor();
+    }
+    toast('应用失败：' + msg, true);
+  } finally {
+    state.applyingTailor = false;
+    updateTailorBar();
+  }
+}
 
 /* ---------------- 塔塔同步 ---------------- */
 
@@ -2898,3 +3377,130 @@ window.addEventListener('message', (event) => {
 
 bindEvents();
 boot();
+
+/* ---------------- 参考版外壳交互（独立于既有业务流程） ---------------- */
+(function initShell() {
+  const root = document.documentElement;
+  const THEME_KEY = 'rw.theme';
+  const setTheme = (theme) => {
+    root.dataset.theme = theme;
+    try { localStorage.setItem(THEME_KEY, theme); } catch (_) { /* 忽略隐私模式限制 */ }
+    const btn = $('#themeToggle');
+    if (btn) {
+      btn.innerHTML = `<svg class="ic"><use href="#i-${theme === 'dark' ? 'sun' : 'moon'}"/></svg>`;
+      btn.setAttribute('aria-label', theme === 'dark' ? '切换到浅色主题' : '切换到深色主题');
+    }
+  };
+  let theme = 'light';
+  try { theme = localStorage.getItem(THEME_KEY) || 'light'; } catch (_) { /* 忽略 */ }
+  setTheme(theme);
+  const themeBtn = $('#themeToggle');
+  if (themeBtn) themeBtn.addEventListener('click', () => setTheme(root.dataset.theme === 'dark' ? 'light' : 'dark'));
+
+  const RAIL_KEY = 'rw.railCollapsed';
+  const applyCollapse = (on) => {
+    document.body.classList.toggle('rail-collapsed', on);
+    try { localStorage.setItem(RAIL_KEY, on ? '1' : '0'); } catch (_) { /* 忽略 */ }
+  };
+  let collapsed = false;
+  try { collapsed = localStorage.getItem(RAIL_KEY) === '1'; } catch (_) { /* 忽略 */ }
+  if (collapsed) applyCollapse(true);
+  const collapseBtn = $('#btnCollapse');
+  if (collapseBtn) collapseBtn.addEventListener('click', () => applyCollapse(!document.body.classList.contains('rail-collapsed')));
+
+  $$('[data-click]').forEach((b) => b.addEventListener('click', () => {
+    const target = $(b.dataset.click);
+    if (target && !target.disabled) target.click();
+  }));
+
+  /* 命令面板 */
+  const palette = $('#palette');
+  const input = $('#paletteInput');
+  const list = $('#paletteList');
+  const items = list ? $$('#paletteList li') : [];
+  let filtered = items.slice();
+  let cursor = 0;
+
+  const closePalette = () => {
+    if (!palette) return;
+    palette.hidden = true;
+    if (input) input.value = '';
+    items.forEach((li) => { li.hidden = false; li.classList.remove('is-on'); });
+    filtered = items.slice();
+    cursor = 0;
+  };
+  const highlight = () => {
+    filtered.forEach((li, i) => li.classList.toggle('is-on', i === cursor));
+    const on = filtered[cursor];
+    if (on && on.scrollIntoView) on.scrollIntoView({ block: 'nearest' });
+  };
+  const needsResume = (id) => {
+    const btn = $(id);
+    if (btn && btn.disabled) { toast('请先打开一份简历', true); return true; }
+    return false;
+  };
+  const runCmd = (cmd) => {
+    closePalette();
+    switch (cmd) {
+      case 'library': $('#btnLibrary').click(); break;
+      case 'apps': $('#btnApplications').click(); break;
+      case 'jobs': $('#btnJobs').click(); break;
+      case 'layout': if (!needsResume('#btnLayout')) $('#btnLayout').click(); break;
+      case 'design': if (!needsResume('#btnDesign')) $('#btnDesign').click(); break;
+      case 'online': if (!needsResume('#btnOnline')) $('#btnOnline').click(); break;
+      case 'preview': if (!needsResume('#btnPreview')) $('#btnPreview').click(); break;
+      case 'export': if (!needsResume('#btnExport')) $('#btnExport').click(); break;
+      case 'snapshot': {
+        const tab = $('.rail-tab[data-rail-tab="versions"]');
+        if (tab) tab.click();
+        if (!needsResume('#btnSnapshot')) $('#btnSnapshot').click();
+        break;
+      }
+      case 'theme': $('#themeToggle').click(); break;
+      case 'upload': $('#fileInput').click(); break;
+      case 'blank': $('#btnBlank').click(); break;
+      default: break;
+    }
+  };
+  const openPalette = () => {
+    if (!palette) return;
+    palette.hidden = false;
+    if (input) { input.value = ''; input.focus(); }
+    items.forEach((li) => { li.hidden = false; li.classList.remove('is-on'); });
+    filtered = items.slice();
+    cursor = 0;
+    highlight();
+  };
+  const trigger = $('#searchTrigger');
+  if (trigger) trigger.addEventListener('click', openPalette);
+  $$('[data-close-palette]').forEach((el) => el.addEventListener('click', closePalette));
+  if (input) {
+    input.addEventListener('input', () => {
+      const q = input.value.trim().toLowerCase();
+      filtered = items.filter((li) => !q || (li.textContent || '').toLowerCase().includes(q));
+      cursor = 0;
+      items.forEach((li) => { li.hidden = true; li.classList.remove('is-on'); });
+      filtered.forEach((li) => { li.hidden = false; });
+      highlight();
+    });
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown') { e.preventDefault(); cursor = Math.min(cursor + 1, Math.max(0, filtered.length - 1)); highlight(); }
+      if (e.key === 'ArrowUp') { e.preventDefault(); cursor = Math.max(cursor - 1, 0); highlight(); }
+      if (e.key === 'Enter') { e.preventDefault(); const li = filtered[cursor]; if (li) runCmd(li.dataset.cmd); }
+      if (e.key === 'Escape') { e.preventDefault(); closePalette(); }
+    });
+  }
+  if (list) {
+    list.addEventListener('click', (e) => {
+      const li = e.target.closest('li[data-cmd]');
+      if (li) runCmd(li.dataset.cmd);
+    });
+  }
+  document.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      if (palette && !palette.hidden) closePalette(); else openPalette();
+    }
+    if (e.key === 'Escape' && palette && !palette.hidden) closePalette();
+  });
+})();

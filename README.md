@@ -413,12 +413,17 @@ data ─┬─ web/render.js ─┬─ 应用内预览（.sheet，按窗口缩�
 
 ## 规则模式与模型模式
 
-把 `.env.example` 复制成 `.env` 并填 `LLM_API_KEY`（`LLM_BASE_URL` 支持任何 OpenAI 协议端点：OpenAI / DeepSeek / 通义 / 智谱 / 本地 vLLM、Ollama 的 `/v1`），重启服务即生效。
+页面右上角「更多 → API 设置」，或右侧「分析引擎 → 配置模型 API」，可以填写任意 OpenAI 兼容接口：
 
-- **规则模式**（默认，未配 key）：词表 + 数字/动词规则，能定位缺口和风险，不理解语义。
-- **模型模式**：同一套返回结构，判断更细；调用失败会自动回落到规则模式，并在返回里带 `fallback_reason`。
+- **API 地址**：以 `http://` 或 `https://` 结尾到 `/v1`，例如 `https://api.deepseek.com/v1`、`https://api.openai.com/v1`。
+- **API Key**：只写入本机 `data/llm.json`，接口不会回传明文；页面留空保存时不会清掉已有 Key。
+- **模型**：填服务商实际支持的模型名，例如 `deepseek-reasoner`、`gpt-4.1-mini`、`qwen-plus`。
+- **超时（秒）**：5–300，深度思考模型建议 120 以上。
+- **高级**：可填附加请求参数 JSON，例如 `{"reasoning_effort": "high"}`；`model`、`messages`、`stream` 不允许被覆盖。
 
-注意：模型分支只写了代码、做过降级验证，**尚未用真实 key 跑通**。
+保存后运行时热更新，不需要重启服务。配置优先级：`data/llm.json`（页面写入） > `.env` 的 `LLM_API_KEY` / `LLM_BASE_URL` > 默认值。没有配置 Key 时使用规则模式；模型调用失败会自动回落到规则模式，并在返回里带 `fallback_reason`。
+
+**AI 定制**：在「职位对齐」粘贴 JD 后，切到「AI 定制」生成逐条 diff；可勾选要应用的条目，应用前自动存一份「AI定制前」版本快照。只允许替换简历里已有的要点、条目标题、条目时间和整段文本，不新增/删除/重排章节，避免 AI 改动结构。JD 要求但简历没有证据的内容会列为缺口，不会硬写。生成失败或接口返回 401/404 时，页面会显示具体状态码和错误信息。
 
 ## API
 
@@ -436,6 +441,10 @@ data ─┬─ web/render.js ─┬─ 应用内预览（.sheet，按窗口缩�
 | POST | `/api/resumes/{id}/restore/{vid}` | 恢复某个版本 |
 | POST | `/api/analyze` | `{resume_id, jd}` → 匹配分、门槛 `gates`、维度 `dimensions`、结论 `verdict`、缺口与风险 |
 | POST | `/api/rewrite` | `{resume_id, jd, section_id, entry_index, bullet_index}` |
+| GET/PUT/DELETE | `/api/settings/llm` | 读取 / 保存 / 清除模型配置；GET 不返回明文 Key；PUT 留空 `api_key` 表示保留旧 Key；DELETE 只清 Key，保留地址与模型 |
+| POST | `/api/settings/llm/test` | 用当前表单值发一条最小请求，返回 `ok / model / latency_ms / reply / error` |
+| POST | `/api/tailor` | `{resume_id, jd, max_edits?}` → `summary / keyword_coverage / gaps / edits / rejected / resume_revision`；只返回能落到真实字段且原文对得上的建议，越界建议计入 `rejected`，不写库 |
+| POST | `/api/tailor/apply` | `{resume_id, revision, edits[]}` → 逐条校验后应用，写前自动 `add_version` 存「AI定制前」快照；旧版本号返回 409，原文不匹配 / 空内容 / `needs_proof` 返回 400 |
 | POST | `/api/export` | `{resume_id}` → 下载 DOCX（ATS 版） |
 | GET | `/api/resumes/{id}/pdf` | `design` 可选 → 用本机 Chrome/Edge 把 `/print.html` 打成 A4 PDF（和预览一致） |
 | POST | `/api/resumes/{id}/reparse` | `dry=1`（默认）只返回前后差异与逐章节 diff（新增/变化/删除/保留）；`dry=0` 用原始上传文件重新解析并写库，保留章节 id/hidden 与用户自己加的章节，写前备份到 `data/backup/` |
