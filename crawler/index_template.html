@@ -38,6 +38,8 @@ input[type=search]:focus,select:focus{border-color:var(--accent);box-shadow:0 0 
 .chip.sch{background:var(--accent-soft);color:#1d4fd0}
 .chip.comp{background:#f5f7fa;color:#374151;max-width:100%;overflow:hidden;
   text-overflow:ellipsis;white-space:nowrap}
+.chip.cohort.explicit{background:#e8f5ec;color:#17663a}
+.chip.cohort.other{background:#fff1e6;color:#9a4a00}
 table{border-collapse:collapse;width:100%;margin-top:11px;font-size:12.6px}
 th,td{border-bottom:1px solid #eff1f4;padding:7px 8px;text-align:left;vertical-align:top}
 th{color:var(--muted);font-weight:500;background:#fafbfc;white-space:nowrap}
@@ -68,6 +70,12 @@ tbody tr:hover td{background:#fcfdff}
       <option value="实习">实习</option>
       <option value="公告">无岗位表公告</option>
     </select>
+    <select id="cohort">
+      <option value="current">2027届</option>
+      <option value="other">其他届别</option>
+      <option value="social">社招/不限</option>
+      <option value="all">全部届别</option>
+    </select>
     <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:#6b7280;cursor:pointer">
       <input type="checkbox" id="onlyJobs" checked style="accent-color:#1f6feb">只看有岗位的
     </label>
@@ -82,7 +90,9 @@ tbody tr:hover td{background:#fcfdff}
 <script>
 const RAW = /*__DATA__*/{};
 
-const state = {prov: (RAW.provinces && RAW.provinces[0] && RAW.provinces[0].name) || "", school: "", kind: "", q: "", searchJobsOnly: true, hit: [], shown: 0};
+const state = {prov: (RAW.provinces && RAW.provinces[0] && RAW.provinces[0].name) || "", school: "", kind: "", cohort: "current", q: "", searchJobsOnly: true, hit: [], shown: 0};
+const CURRENT_COHORT = ((RAW.cohort || {}).cohort) || "2027届";
+document.querySelector('#cohort option[value="current"]').textContent = CURRENT_COHORT;
 
 function esc(s){return String(s == null ? "" : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
 function rows(prov){return (RAW.data && RAW.data[prov]) || [];}
@@ -109,7 +119,17 @@ function renderSchools(){
   sel.value = state.school;
 }
 
+function cohortOk(a){
+  const rc = a.recruit_cohort || "";
+  if(state.cohort === "all") return true;
+  if(state.cohort === "current") return rc === CURRENT_COHORT;
+  if(state.cohort === "other") return rc && rc !== CURRENT_COHORT && rc !== "社招/不限";
+  if(state.cohort === "social") return rc === "社招/不限";
+  return true;
+}
+
 function match(a){
+  if(!cohortOk(a)) return false;
   if(state.school && !schoolsOf(a).includes(state.school)) return false;
   if(state.searchJobsOnly && !(a.jobs || []).length) return false;
   if(state.kind){
@@ -146,6 +166,10 @@ function card(a, i){
   const sch = schoolsOf(a);
   const chips = [`<span class="chip sch"${sch.length > 1 ? ` title="${esc(sch.join("、"))}"` : ""}>${esc(sch[0])}${sch.length > 1 ? ` 等${sch.length}校` : ""}</span>`];
   if(a.company) chips.push(`<span class="chip comp">${esc(a.company)}</span>`);
+  if(a.recruit_cohort){
+    const cls = a.recruit_cohort === CURRENT_COHORT ? "explicit" : "other";
+    chips.push(`<span class="chip cohort ${cls}">${esc(a.recruit_cohort)}</span>`);
+  }
   if(a.date) chips.push(`<span class="chip">${esc(a.date)}</span>`);
   if(a.expired) chips.push(`<span class="chip">截止 ${esc(a.expired)}</span>`);
   if(a.views) chips.push(`<span class="chip">浏览 ${esc(a.views)}</span>`);
@@ -166,10 +190,10 @@ function render(){
   const jobs = hit.reduce((s, a) => s + (a.jobs || []).length, 0);
   const prov = (RAW.provinces || []).find(p => p.name === state.prov) || {};
   document.getElementById("stat").textContent =
-    `${hit.length} 条公告 / ${jobs} 个岗位（本省共 ${all.length} 条）`;
+    `${hit.length} 条公告 / ${jobs} 个岗位（${CURRENT_COHORT} ${hit.filter(a => a.recruit_cohort === CURRENT_COHORT).length} 条；本省共 ${all.length} 条）`;
   const cohort = RAW.cohort || {};
   const cohortText = cohort.cohort
-    ? `当前届别：${cohort.cohort}（窗口 ${cohort.window_start} ~ ${cohort.window_end}）　`
+    ? `当前届别：${cohort.cohort}　抓取窗口 ${cohort.window_start} ~ ${cohort.window_end}　`
     : "";
   document.getElementById("sub").textContent =
     cohortText + `数据更新：${prov.updated_at || "-"}　生成：${RAW.generated_at || "-"}`;
@@ -210,6 +234,7 @@ function footText(){
   const pend = (RAW.pending || {})[state.prov] || [];
   return `<div>只收企业直接发布在就业网上的招聘公告（不含宣讲会 / 双选会，那两类在各省宣讲会项目里）。</div>` +
     `<div>岗位字段：岗位名 / 薪资 / 学历 / 需求专业 / 城市 / 人数；无岗位表的公告整篇作为一条记录保留，正文可展开。</div>` +
+    `<div>届别口径：标题/正文/岗位字段写明届别的按写明算；没有写的按发布日期归入对应届别。</div>` +
     `<div>勾掉「只看有岗位的」可以看到没有岗位表的公告（整篇正文当一条记录），以及正文是图片、只剩标题和原文链接的公告。</div>` +
     (pend.length ? `<div>暂未接入（平台列表由前端异步加载，接口待定位）：${esc(pend.join("、"))}</div>` : "");
 }
@@ -217,6 +242,7 @@ function footText(){
 document.getElementById("q").addEventListener("input", e => { state.q = e.target.value.trim(); render(); });
 document.getElementById("school").addEventListener("change", e => { state.school = e.target.value; render(); });
 document.getElementById("kind").addEventListener("change", e => { state.kind = e.target.value; render(); });
+document.getElementById("cohort").addEventListener("change", e => { state.cohort = e.target.value; render(); });
 document.getElementById("onlyJobs").addEventListener("change", e => { state.searchJobsOnly = e.target.checked; render(); });
 
 document.getElementById("list").addEventListener("click", e => {

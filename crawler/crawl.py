@@ -26,10 +26,10 @@
   index.html         两份 json 内联进去，双击即可看（file:// 下 fetch 会被 CORS 拦）。
 
 用法
-  python crawl.py                        # 三省都刷；窗口 = 当前届别（如 2027 届从 2026-06-01 起）
+  python crawl.py                        # 三省都刷；默认抓最近 90 天
   python crawl.py --province 湖北
   python crawl.py --only 华中科技大学     # 只刷一所；不重建 index / 不更新岗位库索引
-  python crawl.py --days 7               # 调试用：改用滚动 7 天窗口（不改变届别归档规则）
+  python crawl.py --days 30              # 改抓最近 30 天（届别归档规则不变）
   python crawl.py --no-index             # 只更新数据，不重建 index.html / 岗位库索引
 
 产物补充
@@ -62,13 +62,16 @@ from html import unescape
 from urllib.parse import urlparse
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # <仓库根目录>\非校内招聘信息
+DEFAULT_DAYS = 90   # 默认只抓最近 90 天，减少翻页和 404；不影响届别归档
 JOBKIT_ROOT = os.path.dirname(ROOT)                                  # <仓库根目录>（jobkit 所在目录）
 
 # 共享工具放在 <仓库根目录>\jobkit：届别窗口、原子写、单实例锁、备份保留。
 # 三个省的校内爬虫也会用同一份实现，避免各写一套。
 if JOBKIT_ROOT not in sys.path:
     sys.path.insert(0, JOBKIT_ROOT)
-from jobkit.cohort import cohort_of, cohort_window  # noqa: E402
+from jobkit.cohort import (  # noqa: E402
+    cohort_of, cohort_window, recruit_cohort_of_record,
+)
 from jobkit.fsutil import (  # noqa: E402
     FileLock, atomic_write_json, atomic_write_text, backup_json,
 )
@@ -1776,8 +1779,8 @@ def load_payload(path):
 def merge_previous(path, data, old_payload=None):
     """把磁盘上的上一版数据并入本次抓取结果：旧记录全部保留，只追加新岗位。
 
-    --days 只决定这次翻多少页，不决定保留范围；重复项交给 dedupe_rows /
-    dedupe_jobs 合并，同一岗位只留信息最全的一份。
+    --days 只决定本次抓取的地板日期（最近 N 天），不决定保留范围；重复项交给
+    dedupe_rows / dedupe_jobs 合并，同一岗位只留信息最全的一份。
     """
     old = load_payload(path) if old_payload is None else old_payload
     old_data = old if isinstance(old, list) else (old.get("data") or [])
@@ -1807,6 +1810,14 @@ def _event_key(ev):
         ev.get("date") or "",
         ev.get("url") or "",
     )
+
+
+def annotate_recruit_cohort(rows, current=""):
+    """给每条记录写招聘届别；有明确写法按写明，没有则按发布日期兜底。"""
+    current = current or cohort_window(date.today())[2]
+    for row in rows:
+        row.update(recruit_cohort_of_record(row, current=current))
+    return rows
 
 
 def _apply_cohort(rows, cohort, warnings):
@@ -1914,6 +1925,7 @@ def crawl_province(name, cutoff, max_pages, only=None, cohort="", window_start="
 
     warnings = {}
     data = _apply_cohort(data, cohort, warnings)
+    annotate_recruit_cohort(data, cohort)
     history = [row for row in data if row.get("cohort") != cohort]
     data = [row for row in data if row.get("cohort") == cohort]
     archived = archive_old_cohort(folder, name, history)
@@ -1929,7 +1941,7 @@ def crawl_province(name, cutoff, max_pages, only=None, cohort="", window_start="
         "warnings": warnings,
         "announcements": len(data),
         "count": sum(len(x.get("jobs") or []) for x in data),
-        "scope": (f"学校就业网公告/岗位；当前届别 {cohort}，窗口 {window_start} ~ {window_end}"
+        "scope": (f"学校就业网公告/岗位；当前届别 {cohort}，抓取窗口 {window_start} ~ {window_end}"
                   f"（cutoff {cutoff}）；旧届记录移入 jobs_history.json，不销毁"),
         "data": data,
     }
@@ -2000,6 +2012,12 @@ def build_index(cohort_info=None):
                     "cutoff": v.get("cutoff", ""),
                 }
                 break
+
+    # 招聘届别：标题/正文/岗位有明确年份就按写明，没有则按发布日期兜底；
+    # 发布日期届别仍留在 `cohort`，两者不混用。
+    current = (cohort_info or {}).get("cohort") or cohort_window(date.today())[2]
+    for v in provinces.values():
+        annotate_recruit_cohort(v.get("data", []), current)
 
     with open(TEMPLATE_PATH, encoding="utf-8") as fh:
         html = fh.read()
@@ -2101,19 +2119,18 @@ def main():
     ap = argparse.ArgumentParser(description="非校内招聘信息抓取（按省份）")
     ap.add_argument("--province", choices=list(SOURCES), help="只刷某个省")
     ap.add_argument("--only", metavar="关键词", help="只刷名称含该词的学校（不重建 index / 岗位库索引）")
-    ap.add_argument("--days", type=int, default=None,
-                    help="调试用：改用滚动 N 天窗口；不传则按当前届别窗口（如 2027 届从 2026-06-01 起）")
+    ap.add_argument("--days", type=int, default=DEFAULT_DAYS,
+                    help=f"抓取最近 N 天，默认 {DEFAULT_DAYS} 天；不影响届别归档")
     ap.add_argument("--max-pages", type=int, default=80, help="每校列表最多翻多少页")
     ap.add_argument("--no-index", action="store_true", help="不重建 index.html，也不更新岗位库索引")
     args = ap.parse_args()
 
-    start, end, cohort = cohort_window(date.today())
-    if args.days is None:
-        cutoff = start.isoformat()
-        window_note = f"届别窗口 {start.isoformat()} ~ {end.isoformat()}（cutoff {cutoff}）"
-    else:
-        cutoff = (date.today() - timedelta(days=args.days)).isoformat()
-        window_note = f"调试滚动 {args.days} 天（cutoff {cutoff}）；归档仍按 {cohort}"
+    _, _, cohort = cohort_window(date.today())
+    days = max(1, args.days or DEFAULT_DAYS)
+    cutoff = (date.today() - timedelta(days=days)).isoformat()
+    window_start = cutoff
+    window_end = date.today().isoformat()
+    window_note = f"抓取近 {days} 天（{window_start} ~ {window_end}）；届别 {cohort}"
 
     lock = FileLock(LOCK_PATH)
     if not lock.acquire():
@@ -2131,7 +2148,7 @@ def main():
         for name in names:
             _, failed = crawl_province(
                 name, cutoff, args.max_pages, args.only,
-                cohort=cohort, window_start=start.isoformat(), window_end=end.isoformat(),
+                cohort=cohort, window_start=window_start, window_end=window_end,
             )
             failed_total += len(failed)
 
@@ -2142,8 +2159,8 @@ def main():
             print("\n--no-index：跳过 index.html 与岗位库索引重建")
         else:
             build_index({
-                "cohort": cohort, "window_start": start.isoformat(),
-                "window_end": end.isoformat(), "cutoff": cutoff,
+                "cohort": cohort, "window_start": window_start,
+                "window_end": window_end, "cutoff": cutoff,
             })
             index_ok = update_jobkit_index()
 

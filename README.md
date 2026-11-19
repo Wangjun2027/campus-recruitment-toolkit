@@ -89,12 +89,12 @@
 2026-11-19 三校 `/campus` 公告页恢复后，已加入 `crawl.py` 的 `SOURCES`，公告正文这条线也已接通；
 在线职位仍是岗位数量的主力。
 
-数字是某次刷新的快照。2026-11-18 起抓取窗口改为**届别窗口**：按 6 月 1 日切届，
-2027 届 = `2026-06-01 ~ 2027-06-01`，本次抓取下限固定为窗口起点 `2026-06-01`（不是“往前 30 天”）。
-窗口外的旧记录不再进入主文件，移入 `<省份>/jobs_history.json`（移动，不销毁）。
-旧记录仍然全部保留，文件只增不减，后续刷新不会再因窗口滚动而减少。
+数字是某次刷新的快照。2026-11-19 起默认抓取窗口改为**最近 90 天**（`cutoff = 今天 - 90 天`），
+届别仍按 6 月 1 日切；`cohort` 回答“哪一届”，`recruit_cohort` 回答“这条招聘实际招哪届”。
+主 `jobs.json` 只保留当前届；更早届别移入 `<省份>/jobs_history.json`（移动，不销毁）。
+窗口外的当前届旧记录仍保留在文件里，不会被本次 90 天窗口删掉。
 一次全量刷新 11-19 实测约 **9 分 45 秒**（404 修复那次：湖北 5 分 02 秒 + 湖南 4 分 09 秒 + 江西 34 秒），
-比 30 天窗口慢，原因是华科/武大/中南要翻到 80 页上限且详情页从约 1600 涨到约 3300；
+那是 2026-06-01 起的老窗口；改成 90 天后翻页深度变浅，但中南单校 90 天仍有 1600 条，实测约 4 分钟。
 11-18 的 8.3 分钟对应的是更小的抓取量（公告 13372 / 岗位 18756，11-19 为 14436 / 20700）。
 中南旧版表接通后单校重爬 1600 条详情约 4 分钟；江西在线全量 10 校约 11 分钟，均属于一次性补抓，
 日常刷新只增量追加，不会每次重跑全部详情。
@@ -165,8 +165,8 @@
 失败写入 `江西/failed-online.json`；详见文末「已知站点风险」。
 
 ```bash
-python crawler/crawl_online_jx.py            # 10 所，窗口 = 当前届别（默认）
-python crawler/crawl_online_jx.py --days 90  # 调试：滚动 90 天窗口（归档仍按届别）
+python crawler/crawl_online_jx.py            # 10 所，默认最近 90 天
+python crawler/crawl_online_jx.py --days 30  # 改抓最近 30 天
 python crawler/crawl_online_jx.py --school ecut
 ```
 
@@ -205,14 +205,14 @@ python crawler/crawl_online_jx.py --school ecut
 ## 用法
 
 ```
-双击 一键刷新.bat                    # 三省都刷 + 江西在线职位 + 去重 + 重建 index
+双击 一键刷新.bat                    # 三省都刷 + 江西在线职位 + 去重 + 重建 index（默认最近 90 天）
 一键刷新.bat --province 湖北          # 只刷一个省（江西/湖南同理）
-一键刷新.bat --days 30               # 调试：改用滚动 30 天窗口（归档仍按届别）
+一键刷新.bat --days 30               # 改抓最近 30 天
 一键刷新.bat --only 华中科技大学      # 只刷一所：不重建 index、不更新岗位库索引
 ```
 
-`--days` 只影响本次翻页深度，不影响届别归档：主 `jobs.json` 永远只保留当前届，
-窗口外的记录移进 `jobs_history.json`。不传 `--days` 时 cutoff = 届别窗口起点（2026-11-18 为 `2026-06-01`）。
+`--days` 只影响本次抓取的地板日期，不影响届别归档：主 `jobs.json` 只保留当前届，
+更早届别移进 `jobs_history.json`。不传 `--days` 时默认 90 天（2026-11-19 为 `2026-08-21` 起）。
 
 等价命令行（解释器用工作台 venv，不装新依赖）：
 
@@ -233,9 +233,9 @@ python crawler/crawl_online_jx.py --school ecut
   "updated_at": "2026-11-18 23:39:00",
   "province": "湖北",
   "cohort": "2027届",
-  "window_start": "2026-06-01",
-  "window_end": "2027-06-01",
-  "cutoff": "2026-06-01",
+  "window_start": "2026-08-21",
+  "window_end": "2026-11-19",
+  "cutoff": "2026-08-21",
   "history_archived": 0,
   "warnings": {},
   "announcements": 120,
@@ -248,6 +248,10 @@ python crawler/crawl_online_jx.py --school ecut
     "date": "2026-11-13", "time": "", "expired": "", "views": "",
     "url": "https://job.hust.edu.cn/zpinfo1/2467xxx.htm",
     "body": "公告正文纯文本（截 6000 字）",
+    "cohort": "2027届",
+    "recruit_cohort": "2027届",
+    "cohort_basis": "正文",
+    "cohort_conflict": false,
     "jobs": [{
       "title": "技术研发岗", "salary": "", "degree": "硕士、博士",
       "majors": ["电力电子", "电气工程"], "city": "", "headcount": "",
@@ -259,7 +263,10 @@ python crawler/crawl_online_jx.py --school ecut
 ```
 
 `cohort` 由发布日期换算（6 月 1 日切届，如 `2026-11-13` → `2027届`），日期缺失时按当前届记账并计入
-`warnings.missing_date`，不静默丢弃。`window.json` 存同一份窗口信息，排查时先看它。
+`warnings.missing_date`，不静默丢弃。`recruit_cohort` 是招聘届别：标题/正文/岗位字段写明 `2027届`、
+`2027年校园招聘`、`27届` 等就按写明算；没有写就按 `date` 换算的 `cohort` 兜底，`cohort_basis` 记录依据
+（`标题` / `正文` / `岗位` / `发布日期` / `当前届别`）。`cohort_conflict=true` 表示同一段正文里还出现了
+其他届别，供排查用；页面只显示最终的 `recruit_cohort`，不再拆“明确/推断”。`window.json` 存本次抓取窗口。
 
 字段与宣讲会项目的 `jobs.json` 同名同义，简历工作台的 `app/jobs.py` 可直接合并导入
 （湖北、湖南、江西三份公告 + 江西 `jobs-online.json` + 江西宣讲会两份都已加进 `DEFAULT_SOURCES`，

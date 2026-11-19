@@ -21,8 +21,8 @@ r"""江西省 10 所推免高校「在线职位」抽取（补充岗位池 + 非
       旧届归档 `江西\jobs-online_history.json`（移动，不销毁）
 
 用法
-  python crawl_online_jx.py                 # 10 所；窗口 = 当前届别（如 2027 届从 2026-06-01 起）
-  python crawl_online_jx.py --days 30       # 调试用：改用滚动 30 天
+  python crawl_online_jx.py                 # 10 所；默认抓最近 90 天
+  python crawl_online_jx.py --days 30       # 改抓最近 30 天
   python crawl_online_jx.py --school nchu
 """
 
@@ -40,11 +40,12 @@ from datetime import date, datetime, timedelta
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(BASE_DIR)                  # <仓库根目录>\非校内招聘信息
+DEFAULT_DAYS = 90   # 默认只抓最近 90 天
 JOBKIT_ROOT = os.path.dirname(ROOT)               # <仓库根目录>
 if JOBKIT_ROOT not in sys.path:
     sys.path.insert(0, JOBKIT_ROOT)
 
-from jobkit.cohort import cohort_of, cohort_window  # noqa: E402
+from jobkit.cohort import cohort_of, cohort_window, recruit_cohort_of_record  # noqa: E402
 from jobkit.fsutil import FileLock, atomic_write_json, backup_json  # noqa: E402
 from crawl import (  # noqa: E402
     CrawlError, _same_content, dedupe_jobs, fetch, merge_previous,
@@ -250,18 +251,17 @@ def _write_failed(failed):
 
 def main():
     ap = argparse.ArgumentParser(description="江西 10 校在线职位抽取")
-    ap.add_argument("--days", type=int, default=None,
-                    help="调试用：改用滚动 N 天窗口；不传则按当前届别窗口")
+    ap.add_argument("--days", type=int, default=DEFAULT_DAYS,
+                    help=f"抓取最近 N 天，默认 {DEFAULT_DAYS} 天")
     ap.add_argument("--school", help="只跑含该关键词的子站前缀，如 nchu")
     args = ap.parse_args()
 
-    start, end, cohort = cohort_window(date.today())
-    if args.days is None:
-        cutoff = start.isoformat()
-        window_note = f"届别窗口 {start.isoformat()} ~ {end.isoformat()}（cutoff {cutoff}）"
-    else:
-        cutoff = (date.today() - timedelta(days=args.days)).isoformat()
-        window_note = f"调试滚动 {args.days} 天（cutoff {cutoff}）；归档仍按 {cohort}"
+    _, _, cohort = cohort_window(date.today())
+    days = max(1, args.days or DEFAULT_DAYS)
+    cutoff = (date.today() - timedelta(days=days)).isoformat()
+    window_start = cutoff
+    window_end = date.today().isoformat()
+    window_note = f"抓取近 {days} 天（{window_start} ~ {window_end}）；届别 {cohort}"
 
     lock = FileLock(LOCK_PATH)
     if not lock.acquire():
@@ -304,6 +304,8 @@ def main():
 
         warnings = {}
         deduped = _apply_cohort(deduped, cohort, warnings)
+        for ev in deduped:
+            ev.update(recruit_cohort_of_record(ev, current=cohort))
         history = [ev for ev in deduped if ev.get("cohort") != cohort]
         deduped = [ev for ev in deduped if ev.get("cohort") == cohort]
         archived = _archive_old(history)
@@ -312,14 +314,14 @@ def main():
         payload = {
             "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             "cohort": cohort,
-            "window_start": start.isoformat(),
-            "window_end": end.isoformat(),
+            "window_start": window_start,
+            "window_end": window_end,
             "cutoff": cutoff,
             "history_archived": archived,
             "warnings": warnings,
             "announcements": len(deduped),
             "count": sum(len(e.get("jobs") or []) for e in deduped),
-            "scope": (f"江西省平台 10 校在线职位；当前届别 {cohort}，窗口 {start} ~ {end}"
+            "scope": (f"江西省平台 10 校在线职位；当前届别 {cohort}，抓取窗口 {window_start} ~ {window_end}"
                       f"（cutoff {cutoff}）；旧届记录移入 jobs-online_history.json"),
             "data": deduped,
         }
