@@ -172,22 +172,76 @@ function paintMode() {
   refreshTailorButton();
 }
 
-/* ---------------- 侧栏选中态 ---------------- */
-// 简历库 / 投递看板 / 岗位发现都是弹层：打开时把对应侧栏项切成选中态，
-// 关闭后回到“简历编辑”。只改视觉，不影响任何数据或业务流程。
+/* ---------------- 侧栏页面与选中态 ---------------- */
+// 简历库 / 投递看板 / 岗位发现 / 排版 / 样式 / 网申都改成右侧独立页面。
+// 仍然复用原来的弹层容器和全部处理逻辑，只把展示方式从居中弹窗改成页面。
 const NAV_MODAL_MAP = [
   ['modalLibrary', 'btnLibrary'],
   ['modalApplications', 'btnApplications'],
   ['modalJobs', 'btnJobs'],
+  ['modalLayout', 'btnLayout'],
+  ['modalDesign', 'btnDesign'],
+  ['modalOnline', 'btnOnline'],
 ];
+const NAV_LABELS = {
+  navEditor: '简历编辑',
+  btnLibrary: '简历库',
+  btnApplications: '投递看板',
+  btnJobs: '岗位发现',
+  btnLayout: '排版总览',
+  btnDesign: '简历样式',
+  btnOnline: '网申填写',
+};
 
-function syncNavActive() {
+function activeNavId() {
   let target = 'navEditor';
+  let topZ = -1;
   for (const [modalId, navId] of NAV_MODAL_MAP) {
     const modal = $('#' + modalId);
-    if (modal && !modal.hidden) { target = navId; break; }
+    if (!modal || modal.hidden) continue;
+    const z = Number(modal.style.zIndex) || 25;
+    if (z >= topZ) { topZ = z; target = navId; }
   }
+  return target;
+}
+
+let pageZ = 25;
+function showPageModal(modalId) {
+  const modal = $('#' + modalId);
+  if (!modal) return;
+  modal.hidden = false;
+  pageZ = pageZ >= 28 ? 25 : pageZ + 1;
+  modal.style.zIndex = String(pageZ);
+  const body = modal.querySelector('.modal-body');
+  if (body) body.scrollTop = 0;
+  syncNavActive();
+}
+
+function updateDocTitle(navId = activeNavId()) {
+  const title = $('#docTitle');
+  if (!title) return;
+  if (navId !== 'navEditor') {
+    title.textContent = NAV_LABELS[navId] || '工作区';
+    return;
+  }
+  if (!state.resume) {
+    title.textContent = '等待载入';
+    return;
+  }
+  title.innerHTML = `<b>${esc(state.resume.name || '未命名简历')}</b>`;
+}
+
+function syncNavActive() {
+  const target = activeNavId();
   $$('.nav-item').forEach((el) => el.classList.toggle('is-active', el.id === target));
+  updateDocTitle(target);
+}
+
+function closePageModals(exceptId = null) {
+  NAV_MODAL_MAP.forEach(([modalId]) => {
+    const modal = $('#' + modalId);
+    if (modal && modal.id !== exceptId) modal.hidden = true;
+  });
 }
 
 /* ---------------- 模型 API 设置 ---------------- */
@@ -371,7 +425,7 @@ function render() {
   $('#btnRewrite').disabled = !has || !state.sel;
   refreshTailorButton();
   if (!has) {
-    $('#docTitle').textContent = '等待载入';
+    updateDocTitle();
     $('#sectionList').innerHTML = '<li class="rail-empty">尚未载入简历</li>';
     $('#cards').innerHTML = '';
     $('#docHead').innerHTML = `
@@ -386,7 +440,7 @@ function render() {
   }
 
   const r = state.resume;
-  $('#docTitle').innerHTML = `<b>${esc(r.name || '未命名简历')}</b>`;
+  updateDocTitle();
   $('#docHead').innerHTML = `
     <div class="kicker">Resume · 简历</div>
     <h1>${esc(r.data.basics.name || r.name || '未命名')}</h1>
@@ -869,6 +923,27 @@ function bindEvents() {
     }
   });
   $('#btnLibrary').addEventListener('click', showLibrary);
+
+  // 把这些侧栏入口从居中弹窗改为占满右侧工作区的页面；返回箭头仍复用 data-close。
+  const navTarget = { navEditor: null };
+  NAV_MODAL_MAP.forEach(([modalId, navId]) => {
+    navTarget[navId] = modalId;
+    const modal = $('#' + modalId);
+    if (!modal) return;
+    modal.classList.add('page-modal');
+    const back = modal.querySelector('.modal-head [data-close]');
+    if (back) {
+      back.textContent = '←';
+      back.title = '返回简历编辑';
+      back.setAttribute('aria-label', '返回简历编辑');
+    }
+  });
+  $$('.nav-item').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (btn.disabled) return;
+      closePageModals(navTarget[btn.id] || null);
+    });
+  });
   $('#libUpload').addEventListener('click', () => { $('#modalLibrary').hidden = true; $('#fileInput').click(); });
   $('#libBlank').addEventListener('click', async () => { $('#modalLibrary').hidden = true; await blankResume(); });
   $('#jdInput').addEventListener('input', () => {
@@ -1149,8 +1224,7 @@ async function refreshApplications() {
 }
 
 async function openApplications() {
-  $('#modalApplications').hidden = false;
-  syncNavActive();
+  showPageModal('modalApplications');
   await refreshApplications();
 }
 
@@ -1929,7 +2003,7 @@ function openDesign() {
       <div class="d-thumb">${sheetHTML(d.key)}<i class="d-mask"></i></div>
       <div class="d-info"><b>${esc(d.label)}${d.key === cur ? '<i>当前</i>' : ''}</b><span>${esc(d.desc || '')}</span></div>
     </div>`).join('');
-  $('#modalDesign').hidden = false;
+  showPageModal('modalDesign');
   requestAnimationFrame(scaleThumbs);
 }
 
@@ -2072,7 +2146,7 @@ function renderOnline() {
 async function openOnline() {
   if (!state.rid || !state.resume) return;
   onlineData();
-  $('#modalOnline').hidden = false;
+  showPageModal('modalOnline');
   $('#onlineNav').innerHTML = '';
   $('#onlineFields').innerHTML = '<div class="hint">正在读取塔塔模板…</div>';
   $('#onlineTitle').textContent = '基本信息';
@@ -2449,7 +2523,7 @@ function renderLayout() {
 
 function openLayout() {
   if (!state.rid) return;
-  $('#modalLayout').hidden = false;
+  showPageModal('modalLayout');
   renderLayout();
 }
 
@@ -2621,8 +2695,7 @@ async function showLibrary() {
         </div>
         <button class="icon-btn x danger" data-del="${r.id}" title="删除">×</button>
       </div>`).join('') : '<div class="hint">还没有简历。上传一份或空白新建。</div>';
-    $('#modalLibrary').hidden = false;
-    syncNavActive();
+    showPageModal('modalLibrary');
   } catch (e) { toast('读取失败：' + e.message, true); }
 }
 
@@ -2691,8 +2764,7 @@ function jobSchoolCount(s) {
 }
 
 async function openJobs() {
-  $('#modalJobs').hidden = false;
-  syncNavActive();
+  showPageModal('modalJobs');
   syncJobsToolbar();
   await refreshApplications();
   await refreshJobsMeta();

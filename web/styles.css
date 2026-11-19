@@ -3548,3 +3548,84 @@ body.rail-collapsed .nav-group-rail { display: none; }
   .api-grid { grid-template-columns: 1fr; }
   .api-actions .btn-primary { margin-left: 0; }
 }
+
+/* ---------- 侧栏页面：点击后占满右侧工作区，不在页面中间弹窗 ---------- */
+.page-modal {
+  top: 64px;
+  left: 252px;
+  right: 0;
+  bottom: 0;
+  z-index: 25;
+  display: block;
+  padding: 0;
+  background: transparent;
+  overflow: hidden;
+  transition: left .28s cubic-bezier(.2, .8, .2, 1);
+}
+.page-modal[hidden] { display: none; }
+body.rail-collapsed .page-modal { left: 84px; }
+
+.page-modal .modal-box,
+#modalLibrary.page-modal .modal-box,
+#modalApplications.page-modal .modal-box,
+#modalJobs.page-modal .modal-box,
+#modalLayout.page-modal .modal-box,
+#modalDesign.page-modal .modal-box,
+#modalOnline.page-modal .modal-box {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  border: 0;
+  border-radius: 0;
+  background: var(--bg);
+  box-shadow: none;
+  animation: page-in .22s cubic-bezier(.2, .8, .2, 1) both;
+}
+@keyframes page-in {
+  from { opacity: 0; transform: translateX(10px); }
+  to { opacity: 1; transform: none; }
+}
+
+.page-modal .modal-head {
+  height: 64px;
+  padding: 0 26px;
+  gap: 12px;
+  background: var(--surface-solid);
+}
+.page-modal .modal-head .t { font-size: 18px; font-weight: 650; }
+.page-modal .modal-head .x {
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--line);
+  background: var(--surface-muted);
+  color: var(--muted);
+  font-size: 16px;
+}
+.page-modal .modal-head .x:hover { background: var(--surface-solid); color: var(--ink); }
+
+.page-modal .modal-body {
+  flex: 1;
+  width: 100%;
+  padding: 24px 32px 40px;
+  overscroll-behavior: contain;
+}
+.page-modal .layout-body,
+.page-modal .online-body,
+.page-modal .modal-body.flush {
+  padding: 0;
+}
+
+@media (max-width: 1080px) {
+  .page-modal { left: 84px; }
+  .page-modal .modal-head { padding: 0 18px; }
+  .page-modal .modal-body { padding: 20px 18px 32px; }
+}
+@media (max-width: 980px) {
+  .page-modal { top: 56px; }
+  .page-modal .modal-head { height: 56px; }
+}
+@media (max-width: 640px) {
+  .page-modal .modal-head { padding: 0 14px; }
+  .page-modal .modal-head .t { font-size: 16px; }
+  .page-modal .modal-body { padding: 16px 14px 28px; }
+}
