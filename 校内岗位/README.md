@@ -19,7 +19,7 @@
 | `jobs.json` | 原始岗位数据（一条投放一行），`schema_version=2`，`kind=校内岗位` |
 | `companies.json` | **公司 → 岗位** 两级索引（已去重、已补公司字段），`schema_version=3` |
 | `index.html` | 按公司浏览的页面，可直接双击打开 |
-| `template.html` | 旧版平铺模板，仅在 jobkit 不可用时兜底（当前 `campus.py` 直接回退跳过页面） |
+| `template.html` | 旧版平铺模板，当前共享实现不再调用（保留备查） |
 | `一键刷新.bat` | Windows 双击刷新入口 |
 
 抓取、合并、原子写、单实例锁、备份判断、渲染都在 `<仓库根目录>\jobkit\campus.py`；
