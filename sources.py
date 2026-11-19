@@ -20,8 +20,11 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 PROVINCES = ("湖南", "湖北", "江西")
 
-# (province, kind, relative path, shape)
-SOURCES: tuple[tuple[str, str, str, str], ...] = (
+MANIFEST = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sources.json")
+
+# 来源清单唯一一份：sources.json（工作台 app/jobs.py 也读它）。
+# 文件缺失时才退回下面的内置清单，保证单独拷走 jobkit 仍能跑。
+_BUILTIN_SOURCES: tuple[tuple[str, str, str, str], ...] = (
     # 校内岗位：学校就业网岗位接口，一条记录就是一个岗位
     ("湖南", "校内", r"湖南\校内岗位\jobs.json", "flat"),
     ("湖北", "校内", r"湖北\校内岗位\jobs.json", "flat"),
@@ -40,6 +43,25 @@ SOURCES: tuple[tuple[str, str, str, str], ...] = (
     ("江西", "非校内", r"非校内招聘信息\江西\jobs.json", "nested"),
     ("江西", "非校内", r"非校内招聘信息\江西\jobs-online.json", "nested"),
 )
+
+
+def _load_manifest() -> tuple[tuple[str, str, str, str], ...]:
+    try:
+        with open(MANIFEST, encoding="utf-8") as fh:
+            payload = json.load(fh)
+        rows = [
+            (str(item["province"]), str(item["kind"]), str(item["path"]), str(item["shape"]))
+            for item in payload.get("sources") or []
+            if isinstance(item, dict) and item.get("path")
+        ]
+        if rows:
+            return tuple(rows)
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return _BUILTIN_SOURCES
+
+
+SOURCES = _load_manifest()
 
 # 企业字段的候选键名，按优先级排列。
 # 第一个是爬虫落盘用的键，后面是各平台原始接口里的键名（武汉大学、云就业命名不同）。
