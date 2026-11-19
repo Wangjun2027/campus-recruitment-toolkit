@@ -891,6 +891,12 @@ def build_index(payload: dict, *, base_dir: str, province: str, title: str,
     except ImportError as exc:
         print(f"  [warn] jobkit.render 不可用（{exc}），跳过页面重建")
         return None
+    except Exception as exc:  # noqa: BLE001
+        # jobs.json 此时已经落盘，索引只是附属产物：磁盘满、编码异常之类不该把
+        # 整个抓取判成失败，下次构建会按新数据重算
+        print(f"  [warn] 索引重建失败（{type(exc).__name__}: {exc}），"
+              "岗位数据已写入，下次构建会补")
+        return None
     stats = index["stats"]
     print(f"  index → {os.path.join(base_dir, 'index.html')} ({html_size / 1048576:.1f} MB)")
     print(f"  companies → companies.json ({json_size / 1048576:.1f} MB)："
