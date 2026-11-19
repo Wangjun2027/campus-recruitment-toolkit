@@ -77,7 +77,8 @@ def main() -> int:
     group = next((row for row in listing["items"] if len(row["pool_keys"]) > 1), None)
     check("存在多单位集团", group is not None)
     if group:
-        scoped = jobs.company_rows(keys=group["pool_keys"], limit=60)
+        # 一次取全该集团的公司，别用分页上限把尾部公司截掉再比总数
+        scoped = jobs.company_rows(keys=group["pool_keys"], limit=len(group["pool_keys"]))
         check("keys 限定公司范围", scoped["total"] == len(group["pool_keys"]),
               f"{scoped['total']} != {len(group['pool_keys'])}")
         check("keys 岗位合计与入口一致",
