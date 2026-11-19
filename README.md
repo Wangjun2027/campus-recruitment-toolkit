@@ -26,8 +26,29 @@ index.html（公司一级入口，点开展开岗位）
 | `sources.py` | 四种来源文件的读取与适配（扁平 / 公告嵌套） |
 | `company_index.py` | 去重、公司聚合、质量统计 |
 | `render.py` | 静态页渲染，模板只有一份 `templates/jobs.html` |
+| `campus.py` | 三省校内岗位爬虫共享实现（请求/重试/TLS/合并/原子写/锁/备份/入口） |
+| `schools.py` | 三省校内岗位学校清单单一来源 |
+| `fsutil.py` | 原子写、单实例锁、备份保留 |
+| `cohort.py` / `expiry.py` | 非校内 crawler 的届别窗口与截止日期过滤 |
 | `build.py` | 命令行入口 |
 | `tests/test_jobkit.py` | 纯逻辑回归测试，不联网不读生产数据 |
+
+## 校内岗位爬虫（批次二）
+
+- 三份 `{省}/校内岗位/crawler.py` 只是入口，把 `config.py` 的省份参数传给
+  `campus.run_province()`；抓取、合并、写入、渲染只有 `campus.py` 一份。
+- 学校清单在 `schools.py`，新增/下线学校只改这一处，三份 config 通过
+  `schools_for(PROVINCE)` 读取。
+- `jobs.json` 仍是 `schema_version=2` 的扁平结构，字段集合与重构前一致；
+  工作台按 `data[]` 读取，不受影响。
+- 原子写 + `.crawler.lock` 单实例锁：写文件走 `.tmp + os.replace`，旧文件损坏时
+  退出码 4、拒绝覆盖。
+- 备份只比较 `data`（忽略 `updated_at`），文件名带秒，保留最近 3 份 +
+  最近 3 个日期各 1 份。
+- 只重试超时 / 连接错误 / 5xx，4xx 与解析错误直接失败；退避 1~1.5s 带抖动。
+- TLS 默认验证证书，`TLS_INSECURE_HOSTS` 白名单才降级。
+- 详情按域名 2 并发，请求起始间隔 0.2s；`--detail-workers 1` 可回串行。
+- 本批次不做届别时间规则：`--days` 默认仍是 365，cutoff = today - days。
 
 ## 用法
 
