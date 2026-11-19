@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<style>
+:root{--bg:#f5f7f5;--card:#fff;--ink:#17201d;--muted:#64716b;--line:#dfe6e1;--accent:#0f6b57;--accent2:#eaf5f1;--tag:#f1f4f2;--warn:#9a5b13}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(900px 500px at 20% -10%,#e4f2ec 0,transparent 60%),var(--bg);color:var(--ink);font:14px/1.65 -apple-system,"Segoe UI","Microsoft YaHei",system-ui,sans-serif}
+.wrap{max-width:1180px;margin:0 auto;padding:34px 20px 72px}
+.hero{display:flex;justify-content:space-between;gap:18px;align-items:flex-end;flex-wrap:wrap;border-bottom:1px solid var(--line);padding-bottom:18px}
+h1{font-size:24px;letter-spacing:.3px;margin:0;font-weight:680}
+.sub{color:var(--muted);font-size:13px;margin-top:5px}
+.stamp{font-size:12px;color:var(--muted);text-align:right;white-space:nowrap}
+.bar{display:flex;gap:9px;flex-wrap:wrap;align-items:center;margin:18px 0 8px;background:#fff;border:1px solid var(--line);border-radius:14px;padding:10px}
+input,select{border:1px solid var(--line);background:#fff;border-radius:9px;padding:8px 11px;font-size:13px;color:var(--ink);outline:none}
+input:focus,select:focus{border-color:var(--accent);box-shadow:0 0 0 3px #0f6b5714}
+input[type=search]{flex:1;min-width:220px}
+.stat{margin-left:auto;color:var(--muted);font-size:12.5px;white-space:nowrap}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px 14px;margin-top:12px;box-shadow:0 1px 0 rgba(20,40,30,.02);transition:.16s}
+.card:hover{border-color:#bfd5ca;box-shadow:0 8px 24px rgba(16,60,45,.06);transform:translateY(-1px)}
+.top{display:flex;justify-content:space-between;gap:14px;align-items:baseline}
+.title{font-size:16px;font-weight:650;line-height:1.5;margin:0}
+.title a{color:inherit;text-decoration:none}
+.title a:hover{color:var(--accent);text-decoration:underline;text-underline-offset:3px}
+.pub{color:var(--muted);font-size:12px;white-space:nowrap}
+.company{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px;color:#34423c;font-size:13px}
+.company b{font-weight:600;color:#1c2a24}
+.tags{display:flex;gap:7px;flex-wrap:wrap;margin-top:9px}
+.tag{background:var(--tag);color:#53605a;border-radius:999px;padding:1px 9px;font-size:11.5px}
+.tag.school{background:var(--accent2);color:#0d5b4a}
+.tag.degree{background:#f5efe2;color:#7a541a}
+.tag.hot{background:#eef2ff;color:#354c9a}
+.majors{margin-top:9px;color:#45524c;font-size:12.6px;line-height:1.7}
+.actions{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-top:11px;padding-top:9px;border-top:1px dashed #e8eeea;font-size:12.5px}
+.actions a{color:var(--accent);text-decoration:none}
+.actions a:hover{text-decoration:underline}
+.actions .src{margin-left:auto;color:var(--muted);font-size:11.5px}
+.empty{padding:80px 0;text-align:center;color:var(--muted);border:1px dashed var(--line);border-radius:14px;margin-top:14px;background:#fff}
+.more{display:block;width:100%;margin-top:14px;border:1px solid var(--line);background:#fff;border-radius:11px;padding:10px;color:var(--accent);cursor:pointer;font-size:13px}
+.foot{margin-top:30px;border-top:1px solid var(--line);padding-top:14px;color:var(--muted);font-size:12px;line-height:1.9}
+@media(max-width:620px){.hero{align-items:flex-start}.stamp{text-align:left}.stat{width:100%;margin-left:0}.top{display:block}.pub{margin-top:4px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hero">
+    <div><h1>__TITLE__</h1><div class="sub">__SUBTITLE__</div></div>
+    <div class="stamp">数据更新：__UPDATED__<br><span id="allCount"></span></div>
+  </div>
+  <div class="bar">
+    <input type="search" id="q" placeholder="搜岗位 / 企业 / 专业 / 城市">
+    <select id="school"><option value="">全部学校</option></select>
+    <select id="degree"><option value="">全部学历</option></select>
+    <span class="stat" id="stat"></span>
+  </div>
+  <div id="list"></div>
+  <button class="more" id="more" hidden>加载更多</button>
+  <div class="foot">
+    本页只展示各校就业网<strong>岗位接口</strong>抓到的岗位，不含宣讲会/双选会的时间地点，也不依赖宣讲会爬虫。<br>
+    岗位数据与工作台共用同一份 <code>jobs.json</code>；工作台按 <code>kind=校内</code> 单独筛选。
+  </div>
+</div>
+<script>
+const DATA = __DATA__;
+const JOBS = (DATA && DATA.data) || [];
+const PAGE = 80;
+let shown = 0;
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const $ = (s) => document.querySelector(s);
+
+function degreeOptions() {
+  const vals = [...new Set(JOBS.map(j => (j.degree || '').trim()).filter(Boolean))].sort();
+  $('#degree').innerHTML = '<option value="">全部学历</option>' + vals.map(v => `<option value="${esc(v)}">${esc(v)}</option>`).join('');
+}
+function schoolOptions() {
+  const vals = [...new Set(JOBS.map(j => j.school).filter(Boolean))];
+  $('#school').innerHTML = '<option value="">全部学校</option>' + vals.map(v => `<option value="${esc(v)}">${esc(v)}</option>`).join('');
+}
+function filtered() {
+  const q = ($('#q').value || '').trim().toLowerCase();
+  const school = $('#school').value;
+  const degree = $('#degree').value;
+  return JOBS.filter(j => {
+    if (school && j.school !== school) return false;
+    if (degree && (j.degree || '') !== degree) return false;
+    if (!q) return true;
+    return [j.title, j.company, (j.majors || []).join(' '), j.city, j.category].join(' ').toLowerCase().includes(q);
+  });
+}
+function card(j) {
+  const href = j.job_url || j.event_url || '';
+  const title = href ? `<a href="${esc(href)}" target="_blank" rel="noopener">${esc(j.title)}</a>` : esc(j.title);
+  const tags = [
+    j.school ? `<span class="tag school">${esc(j.school)}</span>` : '',
+    j.degree ? `<span class="tag degree">${esc(j.degree)}</span>` : '',
+    j.salary ? `<span class="tag">${esc(j.salary)}</span>` : '',
+    j.city ? `<span class="tag">${esc(j.city)}</span>` : '',
+    j.headcount ? `<span class="tag">招 ${esc(j.headcount)} 人</span>` : '',
+    j.publish_date ? `<span class="tag">发布 ${esc(j.publish_date)}</span>` : '',
+  ].join('');
+  const majors = j.majors && j.majors.length ? `<div class="majors">需求专业：${esc(j.majors.join('、'))}</div>` : '';
+  return `<div class="card">
+    <div class="top"><h2 class="title">${title}</h2><span class="pub">${esc(j.publish_date || '')}</span></div>
+    <div class="company"><b>${esc(j.company || '未标注企业')}</b>${j.source ? `<span class="tag">${esc(j.source)}</span>` : ''}</div>
+    <div class="tags">${tags}</div>
+    ${majors}
+    <div class="actions">
+      ${href ? `<a href="${esc(href)}" target="_blank" rel="noopener">岗位原页</a>` : ''}
+      <span class="src">${esc(j.category || j.keywords || '')}</span>
+    </div>
+  </div>`;
+}
+function render(reset) {
+  if (reset) shown = 0;
+  const arr = filtered();
+  if (!arr.length) {
+    $('#list').innerHTML = '<div class="empty">没有符合条件的岗位。换个学校、学历或关键词试试。</div>';
+    $('#more').hidden = true;
+  } else {
+    const n = Math.min(arr.length, shown + PAGE);
+    $('#list').innerHTML = arr.slice(0, n).map(card).join('');
+    shown = n;
+    $('#more').hidden = n >= arr.length;
+  }
+  $('#stat').textContent = `筛出 ${arr.length} / ${JOBS.length} 条`;
+  $('#allCount').textContent = `共 ${DATA.count || JOBS.length} 条岗位`;
+}
+schoolOptions();
+degreeOptions();
+$('#q').addEventListener('input', () => render(true));
+$('#school').addEventListener('change', () => render(true));
+$('#degree').addEventListener('change', () => render(true));
+$('#more').addEventListener('click', () => render(false));
+render(true);
+</script>
+</body>
+</html>
