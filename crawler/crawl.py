@@ -417,6 +417,13 @@ PENDING = {
 _gate_guard = threading.Lock()
 _gate_locks = {}
 _gate_last = {}
+_gate_cooldown = {}   # 站点返回 404 后，整域冷却到某个时刻，避免并发 worker 继续打
+
+
+def _cool(host, seconds):
+    """把某个域名的下一次请求推到 seconds 秒之后；同域所有线程一起生效。"""
+    with _gate_guard:
+        _gate_cooldown[host] = max(_gate_cooldown.get(host, 0), time.time() + seconds)
 
 
 def _gate(url):
@@ -424,7 +431,8 @@ def _gate(url):
     with _gate_guard:
         lock = _gate_locks.setdefault(host, threading.Lock())
     with lock:
-        wait = _gate_last.get(host, 0) + DELAY - time.time()
+        target = max(_gate_last.get(host, 0) + DELAY, _gate_cooldown.get(host, 0))
+        wait = target - time.time()
         if wait > 0:
             time.sleep(wait)
         _gate_last[host] = time.time()
@@ -456,13 +464,21 @@ def _backoff(attempt: int) -> None:
 
 
 def _log_retry(attempt: int, total: int, exc: Exception, retrying: bool) -> None:
-    action = "退避后重试" if retrying else "不可重试，直接失败"
-    print(f"    第{attempt}/{total}次失败 {type(exc).__name__}: {exc}；{action}")
+    if retrying:
+        print(f"    第{attempt}/{total}次失败 {type(exc).__name__}: {exc}；退避后重试")
+    else:
+        print(f"    失败 {type(exc).__name__}: {exc}；不可重试")
 
 
-def fetch(url, attempts=RETRY, context=None):
-    """GET 页面，返回 utf-8 文本；可重试错误才重试，仍失败抛最后一次异常。"""
+def fetch(url, attempts=RETRY, context=None, retry_404=False, quick_404=False):
+    """GET 页面，返回 utf-8 文本；可重试错误才重试，仍失败抛最后一次异常。
+
+    retry_404 只给列表页/才立方用：这些站点在翻页或限流时会短暂返回 404，
+    同一个 URL 过几秒又恢复 200。命中 404 时先整域冷却再重试一次，仍 404 才抛。
+    quick_404 给详情页用：只睡 0.3~0.5 秒再试一次，不拖累整域。
+    """
     last = None
+    host = urlparse(url).netloc
     for i in range(attempts):
         try:
             _gate(url)
@@ -476,6 +492,14 @@ def fetch(url, attempts=RETRY, context=None):
             return raw.decode("utf-8", "ignore")
         except Exception as exc:  # noqa: BLE001
             last = exc
+            if (retry_404 and i == 0 and isinstance(exc, urllib.error.HTTPError)
+                    and exc.code == 404):
+                if quick_404:
+                    time.sleep(0.35 + random.uniform(0, 0.2))
+                else:
+                    print(f"    404（{host}）冷却后重试")
+                    _cool(host, 1.5 + random.uniform(0, 0.5))
+                continue
             if i + 1 < attempts and _retryable(exc):
                 _log_retry(i + 1, attempts, exc, True)
                 _backoff(i)
@@ -486,9 +510,11 @@ def fetch(url, attempts=RETRY, context=None):
     raise last
 
 
-def post_json(url, form, token="", referer="", attempts=RETRY):
+def post_json(url, form, token="", referer="", attempts=RETRY, retry_404=False,
+              quick_404=False):
     """POST 表单，按 JSON 解析；失败重试。"""
     last = None
+    host = urlparse(url).netloc
     body = urllib.parse.urlencode(form).encode("utf-8")
     for i in range(attempts):
         try:
@@ -509,6 +535,14 @@ def post_json(url, form, token="", referer="", attempts=RETRY):
             return json.loads(raw.decode("utf-8", "ignore"))
         except Exception as exc:  # noqa: BLE001
             last = exc
+            if (retry_404 and i == 0 and isinstance(exc, urllib.error.HTTPError)
+                    and exc.code == 404):
+                if quick_404:
+                    time.sleep(0.35 + random.uniform(0, 0.2))
+                else:
+                    print(f"    404（{host}）冷却后重试")
+                    _cool(host, 1.5 + random.uniform(0, 0.5))
+                continue
             if i + 1 < attempts and _retryable(exc):
                 _log_retry(i + 1, attempts, exc, True)
                 _backoff(i)
@@ -519,9 +553,10 @@ def post_json(url, form, token="", referer="", attempts=RETRY):
     raise last
 
 
-def get_json(url, referer="", attempts=RETRY):
+def get_json(url, referer="", attempts=RETRY, retry_404=False):
     """GET 并按 JSON 解析（云就业那类 XHR 接口用）。"""
     last = None
+    host = urlparse(url).netloc
     for i in range(attempts):
         try:
             _gate(url)
@@ -539,6 +574,11 @@ def get_json(url, referer="", attempts=RETRY):
             return json.loads(raw.decode("utf-8", "ignore"))
         except Exception as exc:  # noqa: BLE001
             last = exc
+            if (retry_404 and i == 0 and isinstance(exc, urllib.error.HTTPError)
+                    and exc.code == 404):
+                print(f"    404（{host}）冷却后重试")
+                _cool(host, 1.5 + random.uniform(0, 0.5))
+                continue
             if i + 1 < attempts and _retryable(exc):
                 _log_retry(i + 1, attempts, exc, True)
                 _backoff(i)
@@ -685,7 +725,17 @@ def crawl_cailifang(src, cutoff, max_pages, failed=None):
     seen, items, page = set(), [], 1
     while page <= max_pages:
         url = base + "/campus" + ("" if page == 1 else f"?page={page}")
-        raw = fetch(url)
+        try:
+            raw = fetch(url, retry_404=True)
+        except Exception as exc:  # noqa: BLE001
+            if page == 1:
+                failed.append(_failure(src["school"], "列表", url, exc))
+                print(f"    × 第1页失败 {type(exc).__name__}: {exc}")
+                return []
+            # 翻到后面才失败：已经抓到的页不能丢，按末页处理
+            print(f"    [WARNING] 第{page}页失败 {type(exc).__name__}: {exc}；"
+                  f"保留已抓 {len(items)} 条，按末页处理")
+            break
         content = cailifang_content(raw)
         batch = parse_campus_list(content, base)
         if not batch:
@@ -1004,7 +1054,16 @@ def crawl_hust(src, cutoff, max_pages, failed=None):
         print(f"    [{spec['name']}]")
         page, url = 1, base + spec["url"]
         while url and page <= max_pages:
-            html = fetch(url)
+            try:
+                html = fetch(url, retry_404=True)
+            except Exception as exc:  # noqa: BLE001
+                if page == 1:
+                    failed.append(_failure(src["school"], "列表", url, exc))
+                    print(f"    × 第1页失败 {type(exc).__name__}: {exc}")
+                    break
+                print(f"    [WARNING] 「{spec['name']}」第{page}页失败 "
+                      f"{type(exc).__name__}: {exc}；保留已抓 {len(out)} 条，按末页处理")
+                break
             items = parse_hust_list(html, base)
             if not items:
                 if page == 1:
@@ -1043,9 +1102,10 @@ def crawl_hust(src, cutoff, max_pages, failed=None):
 WHU_TOKEN = "111"   # 前端 init.js 里 window._config.token 的默认游客值
 
 
-def whu_api(src, path, form):
+def whu_api(src, path, form, retry_404=False, quick_404=False):
     referer = src["base"] + "/frontpage/whu/html/recruitmentinfoList.html"
-    return post_json(src["base"] + path, form, token=WHU_TOKEN, referer=referer)
+    return post_json(src["base"] + path, form, token=WHU_TOKEN, referer=referer,
+                     retry_404=retry_404, quick_404=quick_404)
 
 
 def crawl_whu(src, cutoff, max_pages, failed=None):
@@ -1055,11 +1115,20 @@ def crawl_whu(src, cutoff, max_pages, failed=None):
         print(f"    [{t['name']}]")
         page = 1
         while page <= max_pages:
-            obj = whu_api(src, "/f/recruitmentinfo/ajax_frontRecruitinfo", {
-                "pageNo": page, "pageSize": 20, "positionType": t["type"],
-                "city": "", "title": "", "corporationNature": "",
-                "corporationinfo.industry": "",
-            }).get("object") or {}
+            try:
+                obj = whu_api(src, "/f/recruitmentinfo/ajax_frontRecruitinfo", {
+                    "pageNo": page, "pageSize": 20, "positionType": t["type"],
+                    "city": "", "title": "", "corporationNature": "",
+                    "corporationinfo.industry": "",
+                }, retry_404=True).get("object") or {}
+            except Exception as exc:  # noqa: BLE001
+                if page == 1:
+                    failed.append(_failure(src["school"], "列表", src["base"], exc))
+                    print(f"    × 第1页失败 {type(exc).__name__}: {exc}")
+                    break
+                print(f"    [WARNING] 「{t['name']}」第{page}页失败 "
+                      f"{type(exc).__name__}: {exc}；保留已抓 {len(out)} 条，按末页处理")
+                break
             rows = obj.get("list") or []
             if not rows:
                 if page == 1:
@@ -1095,7 +1164,8 @@ def crawl_whu(src, cutoff, max_pages, failed=None):
 
 def parse_whu_detail(src, it):
     info = (whu_api(src, "/f/recruitmentinfo/ajax_show",
-                    {"recruitmentId": it["id"]}).get("object") or {}).get("recruitmentinfo") or {}
+                    {"recruitmentId": it["id"]},
+                    retry_404=True, quick_404=True).get("object") or {}).get("recruitmentinfo") or {}
     body = plain(info.get("content") or "")[:6000]
     jobs = []
     for p in info.get("recruitmentPositionList") or []:
@@ -1160,7 +1230,7 @@ def crawl_school(src, cutoff, max_pages, failed=None):
             listing = crawl_whu(src, cutoff, max_pages, failed)
         elif src["kind"] == "bysjy":
             # 列表接口每条就是一条岗位，字段已齐，不必再抓详情页
-            rows = crawl_bysjy(src, cutoff, max_pages)
+            rows = crawl_bysjy(src, cutoff, max_pages, failed)
             for r in rows:
                 r["school"] = src["school"]
             print(f"    岗位 {len(rows)} 条，用时 {time.time() - t0:.0f}s")
@@ -1175,6 +1245,7 @@ def crawl_school(src, cutoff, max_pages, failed=None):
     print(f"    公告 {len(listing)} 条，抓详情…")
     results = []
     empty_details = []
+    detail_failures = []
 
     def one(it):
         html = ""
@@ -1182,13 +1253,13 @@ def crawl_school(src, cutoff, max_pages, failed=None):
             if src["kind"] == "whu":
                 d = parse_whu_detail(src, it)   # 详情也是 POST 接口，不走 fetch
             else:
-                html = fetch(it["url"])
+                html = fetch(it["url"], retry_404=True, quick_404=True)
                 if src["kind"] == "cailifang":
                     d = parse_cailifang_detail(html, it["url"])
                 else:
                     d = parse_hust_detail(html, it["url"])
         except Exception as exc:  # noqa: BLE001
-            failed.append(_failure(src["school"], "详情", it["url"], exc))
+            detail_failures.append((it["url"], exc))
             print(f"      × {it['url']} {type(exc).__name__}")
             return None
         d["school"] = src["school"]
@@ -1206,6 +1277,16 @@ def crawl_school(src, cutoff, max_pages, failed=None):
         for r in pool.map(one, listing):
             if r:
                 results.append(r)
+
+    if detail_failures:
+        sample_url, sample_exc = detail_failures[0]
+        kinds = "、".join(sorted({type(e).__name__ for _, e in detail_failures}))
+        failed.append(_failure(
+            src["school"], "详情", sample_url,
+            ValueError(f"详情失败 {len(detail_failures)} 条（{kinds}；示例 {sample_url}；"
+                       f"公告已保留，岗位未解析）"),
+        ))
+        print(f"    [警告] 详情失败 {len(detail_failures)} 条（已聚合记入 failed.json）")
 
     if empty_details:
         failed.append(_failure(
@@ -1372,17 +1453,28 @@ BYSJY_COMMON = {
 }
 
 
-def crawl_bysjy(src, cutoff, max_pages):
+def crawl_bysjy(src, cutoff, max_pages, failed=None):
     """云就业岗位列表：GET /module/getjobs，按发布日倒序，条数用 count=100 压请求数。
 
     接口参数取自站点自己的 /js/page_v2/jobs.js（buildParams + fetchList 两段式请求），
     匿名可读，不需要登录。返回的每条就是一个岗位，字段直接给全（学历/专业/薪资/城市/人数）。
     """
+    failed = failed if failed is not None else []
     base = src["base"].rstrip("/")
     out, page = [], 1
     while page <= max_pages:
         q = urllib.parse.urlencode({**BYSJY_COMMON, "start_page": 1, "start": page, "count": 100})
-        rows = get_json(base + "/module/getjobs?" + q, referer=base + "/module/jobs")
+        try:
+            rows = get_json(base + "/module/getjobs?" + q, referer=base + "/module/jobs",
+                            retry_404=True)
+        except Exception as exc:  # noqa: BLE001
+            if page == 1:
+                failed.append(_failure(src["school"], "列表", base, exc))
+                print(f"    × 第1页失败 {type(exc).__name__}: {exc}")
+                return out
+            print(f"    [WARNING] 第{page}页失败 {type(exc).__name__}: {exc}；"
+                  f"保留已抓 {len(out)} 条，按末页处理")
+            break
         if isinstance(rows, dict):
             rows = rows.get("data") or []
         if not rows:
