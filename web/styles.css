@@ -2389,7 +2389,7 @@ body.rail-collapsed .nav-group-rail { display: none; }
 .icon-btn .ic { width: 17px; height: 17px; }
 .icon-btn:hover { background: var(--surface-muted); color: var(--ink); border-color: var(--line); }
 .icon-btn:active { transform: scale(.96); }
-.icon-btn.danger { color: var(--danger); }
+.icon-btn.danger { color: var(--faint); }
 .icon-btn.danger:hover { background: var(--danger-soft); border-color: transparent; color: var(--danger); }
 .card-head .tools .icon-btn,
 .bullet-tools .icon-btn { width: 24px; height: 24px; border-radius: 7px; font-size: 12px; }
@@ -2828,9 +2828,7 @@ body.rail-collapsed .nav-group-rail { display: none; }
   position: fixed; inset: 0; z-index: 80;
   display: grid; place-items: center;
   padding: 26px;
-  background: rgba(12, 20, 40, .42);
-  -webkit-backdrop-filter: blur(6px);
-  backdrop-filter: blur(6px);
+  background: rgba(9, 16, 32, .48);
   overflow: auto;
 }
 .modal[hidden] { display: none; }
@@ -2838,10 +2836,10 @@ body.rail-collapsed .nav-group-rail { display: none; }
   width: min(760px, 100%);
   max-height: calc(100vh - 52px);
   display: flex; flex-direction: column;
-  border: 1px solid var(--line);
-  border-radius: var(--r-xl);
+  border: 1px solid rgba(91, 113, 150, .2);
+  border-radius: 16px;
   background: var(--surface-solid);
-  box-shadow: var(--shadow-pop);
+  box-shadow: 0 28px 70px -30px rgba(4, 10, 26, .55), 0 8px 22px -14px rgba(4, 10, 26, .35);
   overflow: hidden;
   animation: pop .18s ease both;
 }
@@ -2850,14 +2848,16 @@ body.rail-collapsed .nav-group-rail { display: none; }
 .modal-box.sheet-modal { width: min(780px, 100%); }
 .modal-box.online-modal { width: min(1080px, 100%); height: min(760px, calc(100vh - 52px)); }
 .modal-box.layout-modal { width: min(1180px, 100%); height: min(840px, calc(100vh - 52px)); }
+#modalLibrary .modal-box { width: min(680px, 94vw); }
 
 .modal-head {
   display: flex; align-items: center; gap: 10px;
   flex: none;
-  padding: 14px 18px;
+  padding: 15px 20px;
   border-bottom: 1px solid var(--line);
+  background: linear-gradient(180deg, rgba(79, 123, 247, .055), rgba(79, 123, 247, 0));
 }
-.modal-head .t { display: flex; align-items: center; gap: 8px; font-family: var(--font); font-size: 14px; font-weight: 650; letter-spacing: -.01em; }
+.modal-head .t { display: flex; align-items: center; gap: 8px; font-family: var(--font); font-size: 15px; font-weight: 650; letter-spacing: -.01em; }
 .modal-head .x { margin-left: auto; width: 30px; height: 30px; }
 .modal-body { padding: 18px; overflow: auto; min-height: 0; }
 .modal-body.flush { padding: 0; background: var(--surface-sunken); }
