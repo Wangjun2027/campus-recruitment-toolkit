@@ -395,6 +395,11 @@ SOURCES = {
         # 实测 http 直连 200 且返回同一套接口，因此这里用 http。
         {"school": "江西财经大学", "kind": "bysjy", "base": "http://career.jxufe.edu.cn"},
         {"school": "江西中医药大学", "kind": "bysjy", "base": "http://zsjyc.jxutcm.edu.cn"},
+        # 2026-11-19 复测：省平台三个子站的 /campus 公告页已不再跳登录，解压后是标准 infoList；
+        # 绝对 URL 的 href 已由 CAMPUS_LINK 兼容，详情走才立方解析（多数无职位表，正文当公告）。
+        {"school": "华东交通大学", "kind": "cailifang", "base": "https://jxdxsjy.jx.edu.cn/ecjtu"},
+        {"school": "南昌航空大学", "kind": "cailifang", "base": "https://jxdxsjy.jx.edu.cn/nchu"},
+        {"school": "景德镇陶瓷大学", "kind": "cailifang", "base": "https://jxdxsjy.jx.edu.cn/jci"},
     ],
 }
 
@@ -402,12 +407,10 @@ SOURCES = {
 PENDING = {
     "湖南": [],
     "湖北": ["武汉理工大学", "中南财经政法大学"],
-    # 江西 4 所：宣讲会/招聘会已经在 <仓库根目录>\江西\project 接入（省平台子站 cailifang 引擎、
-    # 江西理工 jxust 引擎）。岗位另有两路：省平台三校走子站 job/search（crawl_online_jx.py →
-    # 江西\jobs-online.json），江西理工走 lectureDetail.positionList（江西\project\extract_jobs_platform.py）。
-    # 仍缺的只是「公告正文」这条线：省平台子站没有公告列表页、江西理工相关接口 total=0。
-    # 站点实测状态见 <仓库根目录>\江西\待爬高校清单.md。
-    "江西": ["华东交通大学", "南昌航空大学", "江西理工大学", "景德镇陶瓷大学"],
+    # 江西 4 所里：华东交通/南昌航空/景德镇陶瓷的 /campus 公告页 2026-11-19 已恢复，已加入 SOURCES；
+    # 江西理工是自建 SPA，公告走 /api/portal/zp/zpList、岗位走 lectureDetail.positionList，
+    # 已由 <仓库根目录>\江西\project\extract_jobs_platform.py + crawl_online_jx.py 两条路覆盖。
+    "江西": ["江西理工大学"],
 }
 
 # ---------------------------------------------------------------- HTTP
@@ -674,7 +677,8 @@ def cailifang_content(html):
 # ---------------------------------------------------------------- 才立方：列表
 
 INFO_BLOCK = re.compile(r'<ul class="infoList">([\s\S]*?)</ul>')
-CAMPUS_LINK = re.compile(r'href="(/campus/view/id/(\d+))"[\s\S]*?>([\s\S]{0,120}?)</a>')
+CAMPUS_LINK = re.compile(
+    r'href="(?:https?://[^"]+)?(/campus/view/id/(\d+))"[\s\S]*?>([\s\S]{0,120}?)</a>')
 DATE_RE = re.compile(r"20\d\d-\d\d-\d\d")
 
 
@@ -834,6 +838,64 @@ def parse_cailifang_jobs(html, page_url):
     return out
 
 
+def parse_csu_jobs(html, page_url):
+    """中南大学旧版详情：`ul#vTab1` 下的 `table.standmap`，7 列。
+
+    表头：职位编号 / 职位名称 / 需求专业 / 需求人数 / 工作性质 / 薪资 / 操作。
+    与新版才立方 `<h5>职位列表</h5>` 的 3 列结构不同，必须单独解析；
+    只匹配 `id=vTab1` 或 `class=standmap`，不会误伤新版页面。
+    """
+    m = re.search(r'id=["\']vTab1["\']', html) \
+        or re.search(r'class=["\'][^"\']*standmap', html)
+    if not m:
+        return []
+    segment = html[m.end():]
+    end = segment.find("</table>")
+    table = segment[:end] if end > 0 else segment[:30000]
+
+    origin = origin_of(page_url)
+    out = []
+    for row in re.findall(r"<tr[^>]*>([\s\S]*?)</tr>", table):
+        tds = re.findall(r"<td[^>]*>([\s\S]*?)</td>", row)
+        if len(tds) < 7:
+            continue   # 表头/空行
+        link = re.search(
+            r'<a[^>]+href="(/job/view/id/(\d+)[^"]*)"[^>]*>([\s\S]*?)</a>',
+            tds[1],
+        )
+        if not link:
+            continue
+        path, job_id = link.group(1), link.group(2)
+        a_tag = re.search(r'<a[^>]+href="%s"[^>]*>' % re.escape(path), tds[1])
+        title = ""
+        if a_tag:
+            t = re.search(r'title="([^"]*)"', a_tag.group(0))
+            if t:
+                title = unescape(t.group(1)).strip()
+        if not title:
+            title = plain(link.group(3)).strip()
+        if not title:
+            continue
+        raw_majors = plain(tds[2]).strip()
+        majors = [] if raw_majors in ("不限专业", "专业不限", "不限") \
+            else split_majors(raw_majors)
+        out.append({
+            "title": title,
+            "salary": plain(tds[5]),
+            "city": "",
+            "degree": "",              # 旧表没有学历列，交给 refine_jobs 从正文补
+            "majors": majors,
+            "headcount": plain(tds[3]),
+            "descript": "",
+            "require": "",
+            "keywords": plain(tds[4]),  # 工作性质：全职/实习
+            "welfare": "",
+            "publish_id": job_id,
+            "job_url": origin + path,
+        })
+    return out
+
+
 def parse_cailifang_detail(html, url):
     title = ""
     m = re.search(r'class="title-message">\s*<h5>([\s\S]*?)</h5>', html)
@@ -867,6 +929,9 @@ def parse_cailifang_detail(html, url):
     body = plain(decoded).strip()[:6000] if decoded != html else ""
 
     jobs = parse_cailifang_jobs(html, url)
+    if not jobs:
+        # 中南大学等旧版详情：职位表是 ul#vTab1 下的 7 列 standmap
+        jobs = parse_csu_jobs(html, url)
     if not jobs and body:
         # 没有职位表：整篇公告当作一条岗位记录，正文进 descript，至少能搜、能投
         jobs = [{
