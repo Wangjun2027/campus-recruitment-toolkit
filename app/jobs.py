@@ -336,7 +336,12 @@ def _rebind_applications(conn) -> int:
                               _field(row, "title").strip().lower(),
                               _field(row, "date").strip()), set()).add(key)
     rebound = 0
-    for app in conn.execute("SELECT * FROM applications").fetchall():
+    apps = conn.execute("SELECT * FROM applications ORDER BY id").fetchall()
+    # 已经有稳定键的记录先占位：老记录算出同一个键时不能再写一遍，
+    # 否则 UPDATE 会撞 applications(job_key) 的部分唯一索引，整个同步事务回滚。
+    claimed = {a["job_key"]: a["id"] for a in apps if a["job_key"]}
+    conflicts: list[tuple[int, int]] = []
+    for app in apps:
         key = _field(app, "job_key")
         if not key:
             kind = (_field(app, "kind") or KIND_XUAN).strip()
@@ -348,6 +353,15 @@ def _rebind_applications(conn) -> int:
                                    _field(app, "date").strip())) or set()
                 if len(cands) == 1:
                     key = next(iter(cands))
+            if key:
+                owner = claimed.get(key)
+                if owner is not None:
+                    # 同一岗位已有投递记录：保留先有的那条，本条按「已下线」显示，
+                    # 记录本身不删，用户可在投递库里自行清理
+                    conflicts.append((app["id"], owner))
+                    key = ""
+                else:
+                    claimed[key] = app["id"]
         new_id = index.get(key) if key else None
         company = clean_company(_field(app, "company"), _field(app, "school"))
         if (key != (_field(app, "job_key") or "") or new_id != app["job_id"]
@@ -359,6 +373,9 @@ def _rebind_applications(conn) -> int:
             )
             if new_id and new_id != app["job_id"]:
                 rebound += 1
+    if conflicts:
+        detail = "、".join(f"#{a}→#{b}" for a, b in conflicts[:5])
+        print(f"[jobs] {len(conflicts)} 条投递记录与已有记录属同一岗位，已保留前者：{detail}")
     return rebound
 
 

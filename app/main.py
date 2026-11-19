@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 import threading
 import uuid
@@ -22,6 +23,9 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 WEB_DIR = BASE_DIR / "web"
 
 MAX_PHOTO = 5 * 1024 * 1024
+# 简历 id 由后端生成（uuid4 hex 前 12 位），照片接口只接受这个形态，
+# 避免把 rid 当通配符带进 glob / 拼路径
+_RESUME_ID_RE = re.compile(r"[0-9a-f]{6,32}")
 
 if sys.stdout and hasattr(sys.stdout, "reconfigure"):
     try:
@@ -420,29 +424,44 @@ async def upload_photo(rid: str, file: UploadFile = File(...),
 
 @app.get("/api/resumes/{rid}/photo")
 def get_photo(rid: str) -> FileResponse:
-    for candidate in sorted(db.PHOTO_DIR.glob(f"{rid}.*")):
-        if candidate.name.endswith(".new"):
-            continue
-        media = "image/jpeg" if candidate.suffix == ".jpg" else "image/png"
-        return FileResponse(path=candidate, media_type=media)
-    raise HTTPException(status_code=404, detail="没有照片")
+    """按库里的 basics.photo 返回照片，不再拿 rid 拼 glob。
+
+    旧实现 `PHOTO_DIR.glob(f"{rid}.*")` 会把 rid 当通配符：`/api/resumes/*/photo`
+    能命中任意一份简历的照片（实测 200 + 111KB）。这里先校验 id 形态，再以库里的
+    文件名为准，顺带解决「同 rid 有多张旧图时按字典序返回错的那张」。
+    """
+    if not _RESUME_ID_RE.fullmatch(rid):
+        raise HTTPException(status_code=404, detail="没有照片")
+    item = db.get_resume(rid)
+    if not item:
+        raise HTTPException(status_code=404, detail="没有照片")
+    name = ((item["data"].get("basics") or {}).get("photo") or "").strip()
+    path = db.photo_file(name)
+    if not path:
+        raise HTTPException(status_code=404, detail="没有照片")
+    media = "image/jpeg" if path.suffix.lower() in (".jpg", ".jpeg") else "image/png"
+    return FileResponse(path=path, media_type=media)
 
 
 @app.delete("/api/resumes/{rid}/photo")
-def delete_photo(rid: str, revision: int | None = None) -> dict:
+def delete_photo(rid: str, revision: int) -> dict:
+    """删照片必须带当前 revision：之前不传就能删，等于绕过了乐观锁。"""
     item = db.get_resume(rid)
     if not item:
         raise HTTPException(status_code=404, detail="简历不存在")
     base_revision = item.get("revision", 0)
-    if revision is not None and int(revision) != int(base_revision):
+    if int(revision) != int(base_revision):
         raise HTTPException(status_code=409, detail="简历已在别处被修改，请先保存/刷新再删除照片")
+    old_name = ((item["data"].get("basics") or {}).get("photo") or "").strip()
     try:
         updated = db.set_photo(rid, "", revision=base_revision)
     except db.RevisionConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    for candidate in db.PHOTO_DIR.glob(f"{rid}.*"):
+    # 只删库里记的那一张，不再按 rid 通配删整个前缀
+    target = db.photo_file(old_name)
+    if target:
         try:
-            candidate.unlink()
+            target.unlink()
         except OSError:
             pass
     return updated
@@ -691,9 +710,8 @@ def export(payload: dict = Body(...)) -> FileResponse:
     if not item["data"].get("sections"):
         raise HTTPException(status_code=400, detail="简历还是空的，先上传或填内容")
     photo_name = (item["data"].get("basics") or {}).get("photo") or ""
-    photo_path = db.PHOTO_DIR / photo_name if photo_name else None
-    if photo_path and not photo_path.exists():
-        photo_path = None
+    # 同上：basics.photo 可被改成任意路径，只认 photos 目录里的纯文件名
+    photo_path = db.photo_file(photo_name)
     raw, filename = export_docx.build_docx(item["data"], photo_path)
     out_path = db.EXPORT_DIR / f"{uuid.uuid4().hex[:8]}_{filename}"
     out_path.write_bytes(raw)

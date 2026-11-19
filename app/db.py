@@ -25,6 +25,22 @@ def now() -> str:
     return datetime.now(timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M:%S")
 
 
+def photo_file(name: str) -> Path | None:
+    """把 basics.photo 里的文件名解析成 photos 目录内的真实文件。
+
+    basics.photo 是用户可以随手改的 JSON 字段，直接 `PHOTO_DIR / name` 会被
+    `../` 或绝对路径带到目录外（实测能读到 data/workbench.db）。这里只接受
+    纯文件名，并再用 resolve 确认落在 photos 目录里。
+    """
+    name = (name or "").strip()
+    if not name or "/" in name or "\\" in name or name in (".", ".."):
+        return None
+    path = (PHOTO_DIR / name).resolve()
+    if PHOTO_DIR.resolve() not in path.parents:
+        return None
+    return path if path.is_file() else None
+
+
 def _conn() -> sqlite3.Connection:
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
@@ -263,9 +279,11 @@ def delete_resume(resume_id: str) -> None:
             pass
     photo = (json.loads(row["data_json"]).get("basics") or {}).get("photo") if row else ""
     if photo:
-        for candidate in PHOTO_DIR.glob(f"{resume_id}.*"):
+        # 同上传/读取走同一条解析：只删照片目录内、文件名合法的那一张
+        target = photo_file(photo)
+        if target:
             try:
-                candidate.unlink()
+                target.unlink()
             except OSError:
                 pass
 
