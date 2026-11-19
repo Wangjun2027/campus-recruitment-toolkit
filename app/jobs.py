@@ -19,6 +19,8 @@ import os
 import re
 import sqlite3
 import threading
+import time
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
@@ -29,30 +31,47 @@ from .parsing import plain_text
 from .textnorm import clean_company
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+ROOT_DIR = BASE_DIR.parent  # <仓库根目录>：数据都挂在它下面，换盘符/换机器不用改代码
 
 KIND_XUAN = "宣讲会"
 KIND_OFF = "非校内"
 KIND_CAMPUS = "校内"
 
-# jobs.json 的候选位置：先读 .env 里的 JOBS_SOURCE（可多个，英文逗号分隔），
-# 否则把湖南、湖北、江西三地的文件都读进来合并成一个岗位池。
-# 宣讲会岗位使用已迁出的冻结快照；事件爬虫目录不再产出岗位文件。
-DEFAULT_SOURCES = (
-    Path(r"<仓库根目录>\湖南\校内岗位\jobs.json"),                  # 湖南校内岗位（独立爬虫）
-    Path(r"<仓库根目录>\湖北\校内岗位\jobs.json"),                  # 湖北校内岗位（独立爬虫）
-    Path(r"<仓库根目录>\江西\校内岗位\jobs.json"),                  # 江西校内岗位（独立爬虫）
-    Path(r"<仓库根目录>\宣讲会岗位归档\湖南\jobs.json"),              # 湖南宣讲会岗位（冻结快照）
-    Path(r"<仓库根目录>\宣讲会岗位归档\湖北\jobs.json"),              # 湖北宣讲会岗位（冻结快照）
-    Path(r"<仓库根目录>\宣讲会岗位归档\江西\jobs.json"),              # 江西宣讲会岗位（冻结快照）
-    Path(r"<仓库根目录>\宣讲会岗位归档\江西\jobs-platform.json"),     # 江西宣讲会补充岗位（冻结快照）
-    Path(r"<仓库根目录>\非校内招聘信息\湖北\jobs.json"),              # 湖北非校内招聘公告
-    Path(r"<仓库根目录>\非校内招聘信息\湖南\jobs.json"),              # 湖南非校内招聘公告
-    Path(r"<仓库根目录>\非校内招聘信息\江西\jobs.json"),              # 江西非校内招聘公告
-    Path(r"<仓库根目录>\非校内招聘信息\江西\jobs-online.json"),        # 江西非校内在线职位（省平台三校 job/search）
-    Path(r"<仓库根目录>\宣讲会岗位归档\湖南\jobs_history.json"),      # 已结束宣讲会（场次过期后留档）
-    Path(r"<仓库根目录>\宣讲会岗位归档\湖北\jobs_history.json"),
-    Path(r"<仓库根目录>\宣讲会岗位归档\江西\jobs_history.json"),
+# 数据源清单一处维护：jobkit/sources.json 是爬虫索引和工作台共用的那份。
+# 读不到时退回内置的相对路径，保证单独拷走工作台也能起。
+SOURCE_MANIFEST = ROOT_DIR / "jobkit" / "sources.json"
+
+_FALLBACK_SOURCES = (
+    r"湖南\校内岗位\jobs.json",                  # 湖南校内岗位（独立爬虫）
+    r"湖北\校内岗位\jobs.json",                  # 湖北校内岗位（独立爬虫）
+    r"江西\校内岗位\jobs.json",                  # 江西校内岗位（独立爬虫）
+    r"宣讲会岗位归档\湖南\jobs.json",              # 湖南宣讲会岗位（冻结快照）
+    r"宣讲会岗位归档\湖北\jobs.json",              # 湖北宣讲会岗位（冻结快照）
+    r"宣讲会岗位归档\江西\jobs.json",              # 江西宣讲会岗位（冻结快照）
+    r"宣讲会岗位归档\江西\jobs-platform.json",     # 江西宣讲会补充岗位（冻结快照）
+    r"非校内招聘信息\湖北\jobs.json",
+    r"非校内招聘信息\湖南\jobs.json",
+    r"非校内招聘信息\江西\jobs.json",
+    r"非校内招聘信息\江西\jobs-online.json",
+    r"宣讲会岗位归档\湖南\jobs_history.json",      # 已结束宣讲会（场次过期后留档）
+    r"宣讲会岗位归档\湖北\jobs_history.json",
+    r"宣讲会岗位归档\江西\jobs_history.json",
 )
+
+
+def default_sources() -> tuple[Path, ...]:
+    """岗位数据源清单：优先读 jobkit 的 sources.json，保持与索引构建同源。"""
+    try:
+        rows = json.loads(SOURCE_MANIFEST.read_text(encoding="utf-8"))
+        paths = [ROOT_DIR / str(row["path"]) for row in rows if isinstance(row, dict) and row.get("path")]
+        if paths:
+            return tuple(paths)
+    except (OSError, ValueError, TypeError):
+        pass
+    return tuple(ROOT_DIR / rel for rel in _FALLBACK_SOURCES)
+
+
+DEFAULT_SOURCES = default_sources()
 
 
 def source_paths() -> list[Path]:
@@ -85,8 +104,22 @@ def _conn() -> sqlite3.Connection:
     return conn
 
 
+@contextmanager
+def _db():
+    """连接作用域：提交/回滚后关闭，不把句柄交给 GC。"""
+    conn = _conn()
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
 def init_db() -> None:
-    with _conn() as conn:
+    with _db() as conn:
         conn.execute(
             """CREATE TABLE IF NOT EXISTS jobs(
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -110,7 +143,7 @@ def init_db() -> None:
             conn.execute("ALTER TABLE jobs ADD COLUMN kind TEXT DEFAULT '宣讲会'")
         # 公司维度是后加的：老库逐列补，避免要求用户删库重建
         for column in ("company_key", "company_id", "company_property", "company_industry",
-                       "company_scale", "company_logo", "schools", "kinds"):
+                       "company_scale", "company_logo", "schools", "kinds", "terms"):
             if column not in cols:
                 conn.execute(f"ALTER TABLE jobs ADD COLUMN {column} TEXT DEFAULT ''")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_kind ON jobs(kind, school)")
@@ -124,17 +157,20 @@ def init_db() -> None:
         )
 
 
-def _meta(key: str, value: str | None = None) -> str:
-    with _conn() as conn:
-        if value is None:
-            row = conn.execute("SELECT value FROM jobs_meta WHERE key=?", (key,)).fetchone()
-            return row["value"] if row else ""
-        conn.execute(
-            "INSERT INTO jobs_meta(key,value) VALUES(?,?) "
-            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-            (key, value),
-        )
-        return value
+def _meta(key: str, value: str | None = None, conn=None) -> str:
+    """读写 jobs_meta。传入 conn 时复用它，避免在一个读事务里另开连接写同一张库。"""
+    if conn is None:
+        with _db() as own:
+            return _meta(key, value, own)
+    if value is None:
+        row = conn.execute("SELECT value FROM jobs_meta WHERE key=?", (key,)).fetchone()
+        return row["value"] if row else ""
+    conn.execute(
+        "INSERT INTO jobs_meta(key,value) VALUES(?,?) "
+        "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        (key, value),
+    )
+    return value
 
 
 def _kind_of(path: Path) -> str:
@@ -268,24 +304,61 @@ def _job_key(row) -> tuple:
     )
 
 
+def job_key_str(row) -> str:
+    """稳定键的字符串形态：存进 applications.job_key，跨 sync 的 id 重排不变。"""
+    return "\x1f".join(str(part) for part in _job_key(row))
+
+
+def _terms_text(row) -> str:
+    """岗位术语的原文来源；打分和缓存都以它为准。"""
+    return " ".join(filter(None, [
+        _field(row, "title"), _field(row, "require"), _field(row, "descript"),
+        _field(row, "majors"), _field(row, "keywords"),
+    ]))
+
+
 def _rebind_applications(conn) -> int:
-    """全量重导后岗位 id 会变；按稳定键把投递记录接回新 id，顺带统一企业名。"""
-    index: dict[tuple, int] = {}
+    """全量重导后岗位 id 会变；按稳定键把投递记录接回新 id，顺带统一企业名。
+
+    - 稳定键存在 → 精确接回；库里已经没有这条岗位时把 job_id 置 NULL（前端标已下线），
+      记录本身保留，不会因为岗位下线就丢掉投递历史；
+    - 老记录没有稳定键（旧版 applications 没有这一列）：宣讲会按场次字段重算，
+      岗位按「类别+学校+岗位+日期」反查，唯一命中才认，多条命中不猜。
+    """
+    index: dict[str, int] = {}
+    loose: dict[tuple, set[str]] = {}
     for row in conn.execute("SELECT * FROM jobs").fetchall():
-        index.setdefault(_job_key(row), row["id"])
+        key = job_key_str(row)
+        index.setdefault(key, row["id"])
+        kind = (_field(row, "kind") or KIND_XUAN).strip()
+        if kind != KIND_XUAN:
+            loose.setdefault((kind, _field(row, "school").strip(),
+                              _field(row, "title").strip().lower(),
+                              _field(row, "date").strip()), set()).add(key)
     rebound = 0
     for app in conn.execute("SELECT * FROM applications").fetchall():
-        key = _job_key(app)
-        new_id = index.get(key)
-        company = clean_company(app["company"] or "")
-        if new_id and new_id != app["job_id"]:
+        key = _field(app, "job_key")
+        if not key:
+            kind = (_field(app, "kind") or KIND_XUAN).strip()
+            if kind == KIND_XUAN:
+                key = job_key_str(app)
+            else:
+                cands = loose.get((kind, _field(app, "school").strip(),
+                                   _field(app, "title").strip().lower(),
+                                   _field(app, "date").strip())) or set()
+                if len(cands) == 1:
+                    key = next(iter(cands))
+        new_id = index.get(key) if key else None
+        company = clean_company(_field(app, "company"), _field(app, "school"))
+        if (key != (_field(app, "job_key") or "") or new_id != app["job_id"]
+                or company != (app["company"] or "")):
             conn.execute(
-                "UPDATE applications SET job_id=?, company=?, updated_at=? WHERE id=?",
-                (new_id, company, datetime.now().strftime("%Y-%m-%d %H:%M:%S"), app["id"]),
+                "UPDATE applications SET job_id=?, job_key=?, company=?, updated_at=? WHERE id=?",
+                (new_id, key or "", company,
+                 datetime.now().strftime("%Y-%m-%d %H:%M:%S"), app["id"]),
             )
-            rebound += 1
-        elif company != (app["company"] or ""):
-            conn.execute("UPDATE applications SET company=? WHERE id=?", (company, app["id"]))
+            if new_id and new_id != app["job_id"]:
+                rebound += 1
     return rebound
 
 
@@ -385,7 +458,7 @@ def sync() -> dict:
                "salary", "degree", "majors", "city", "headcount", "descript", "require",
                "keywords", "welfare", "publish_id", "job_url", "company_key", "company_id",
                "company_property", "company_industry", "company_scale", "company_logo",
-               "schools", "kinds")
+               "schools", "kinds", "terms")
     merged: dict[tuple, dict] = {}
     for item in recs:
         key = _job_key(item)
@@ -405,7 +478,12 @@ def sync() -> dict:
                 base[field] = item[field]
     unique = list(merged.values())
 
-    with _conn() as conn:
+    with _db() as conn:
+        # 术语只取决于岗位原文：同步前先记住上一版，原文没变的直接复用，
+        # 避免每次同步都对着 3 万多条全文重跑一遍正则（实测单次约 12 秒）。
+        prev_terms: dict[str, tuple[str, str]] = {}
+        for row in conn.execute("SELECT * FROM jobs").fetchall():
+            prev_terms[job_key_str(row)] = (_terms_text(row), _field(row, "terms"))
         # 已结束的宣讲会保留在库里：全量替换只换未开场和已抓到的部分，历史不随场次过期消失。
         for row in conn.execute("SELECT * FROM jobs WHERE kind = ?", (KIND_XUAN,)).fetchall():
             if not is_past(row["date"], row["time"]):
@@ -420,6 +498,11 @@ def sync() -> dict:
             item["schools"] = joined or item.get("schools") or item.get("school", "")
             kinds = "、".join(item.get("_kinds") or [])
             item["kinds"] = kinds or item.get("kinds") or item.get("kind", "")
+            if not item.get("terms"):
+                text = _terms_text(item)
+                cached = prev_terms.get(job_key_str(item))
+                item["terms"] = (cached[1] if cached and cached[0] == text and cached[1]
+                                 else json.dumps(extract_terms(text), ensure_ascii=False))
         recs = unique
         values = [tuple(rec.get(c, "") for c in columns) for rec in recs]
         conn.execute("DELETE FROM jobs")
@@ -453,102 +536,142 @@ def sync_if_stale() -> dict:
     if not paths:
         return {"ok": False, "reason": "找不到 jobs.json"}
     sig = _input_signature(paths)
-    with _conn() as conn:
+    with _db() as conn:
         total = conn.execute("SELECT COUNT(*) AS n FROM jobs").fetchone()["n"]
     if total and _meta("source_mtime") == sig:
         return {"ok": True, "skipped": True, "count": total}
     return sync()
 
 
+def _stats_base(conn, pool: str) -> dict:
+    """stats() 里不随时间变化的部分，按岗位池指纹缓存在 jobs_meta。
+
+    3.6 万条岗位时，逐行扫表把 kinds、学校、投放范围各算一遍要 300ms 左右；
+    这些只随 sync 变化，放进每次请求都重算没有意义。缓存里只留「基础数字」，
+    「已开场 / 未开场」这种跟当前时刻有关的仍在 stats() 里现算（只涉及 700 多条宣讲会）。
+    """
+    cached = _meta("stats_base", conn=conn)
+    if cached:
+        try:
+            payload = json.loads(cached)
+        except ValueError:
+            payload = None
+        if isinstance(payload, dict) and payload.get("pool") == pool:
+            return payload
+
+    kinds = {KIND_XUAN: 0, KIND_CAMPUS: 0, KIND_OFF: 0}
+    for row in conn.execute(
+        "SELECT COALESCE(NULLIF(kinds, ''), kind) AS k, COUNT(*) c FROM jobs GROUP BY 1"
+    ):
+        for name in (row["k"] or "").split("、"):
+            if name in kinds:
+                kinds[name] += row["c"]
+
+    event_expr = "COUNT(DISTINCT school||'|'||company||'|'||date||'|'||time||'|'||loc)"
+    xuan_events = conn.execute(
+        "SELECT " + event_expr + " c FROM jobs WHERE kind=?", (KIND_XUAN,)
+    ).fetchone()["c"]
+    off_events = conn.execute(
+        "SELECT " + event_expr + " c FROM jobs WHERE " + _kind_sql(), (_school_match(KIND_OFF),)
+    ).fetchone()["c"]
+    company_total = conn.execute(
+        "SELECT COUNT(DISTINCT company_key) c FROM jobs WHERE company_key <> ''"
+    ).fetchone()["c"]
+    schools = [dict(row) for row in conn.execute(
+        "SELECT school, COUNT(*) jobs, "
+        "SUM(CASE WHEN kind=? THEN 1 ELSE 0 END) xuan, "
+        "SUM(CASE WHEN kind=? THEN 1 ELSE 0 END) off, "
+        "SUM(CASE WHEN kind=? THEN 1 ELSE 0 END) campus, "
+        "COUNT(DISTINCT company) companies, MIN(date) next_date "
+        "FROM jobs GROUP BY school ORDER BY jobs DESC",
+        (KIND_XUAN, KIND_OFF, KIND_CAMPUS),
+    ).fetchall()]
+
+    # 校内/非校内的岗位会跨校合并，按「主归属学校」统计会漏掉其余投放学校；
+    # 这两类改成按投放范围逐校计数，下拉框里的数字才对得上筛选结果。
+    spread: dict[str, dict] = {}
+    for row in conn.execute(
+        "SELECT school, schools, COALESCE(NULLIF(kinds, ''), kind) AS k, company_key FROM jobs"
+    ):
+        row_kinds = [k for k in (row["k"] or "").split("、") if k]
+        campus = KIND_CAMPUS in row_kinds
+        off = KIND_OFF in row_kinds
+        if not campus and not off:
+            continue
+        names = (row["schools"] or row["school"] or "").split("、")
+        for name in {n for n in names if n}:
+            bucket = spread.setdefault(name, {"campus": 0, "off": 0, "companies": set()})
+            if campus:
+                bucket["campus"] += 1
+            if off:
+                bucket["off"] += 1
+            if row["company_key"]:
+                bucket["companies"].add(row["company_key"])
+    spread_out = {name: {"campus": b["campus"], "off": b["off"], "companies": len(b["companies"])}
+                  for name, b in spread.items()}
+
+    base = {"pool": pool, "kinds": kinds, "xuan_events": xuan_events,
+            "off_events": off_events, "companies": company_total,
+            "schools": schools, "spread": spread_out}
+    _meta("stats_base", json.dumps(base, ensure_ascii=False))
+    return base
+
+
 def stats() -> dict:
     expr, ps = _past_expr()
-    with _conn() as conn:
+    with _db() as conn:
+        pool = _pool_key(conn)
+        base = _stats_base(conn, pool)
         total = conn.execute("SELECT COUNT(*) c FROM jobs").fetchone()["c"]
-        # 一条岗位可能同时来自校内与非校内两条链路，按 kinds 逐类计数，
-        # 因此三类之和会大于 total（这是口径差异，不是重复）。
-        kinds = {KIND_XUAN: 0, KIND_CAMPUS: 0, KIND_OFF: 0}
-        for row in conn.execute("SELECT COALESCE(NULLIF(kinds, ''), kind) AS k FROM jobs"):
-            for name in (row["k"] or "").split("、"):
-                if name in kinds:
-                    kinds[name] += 1
         past_n = conn.execute(
             "SELECT COUNT(*) c FROM jobs WHERE kind=? AND " + expr, [KIND_XUAN] + ps
         ).fetchone()["c"]
-        event_expr = "COUNT(DISTINCT school||'|'||company||'|'||date||'|'||time||'|'||loc)"
-        xuan_events = conn.execute(
-            "SELECT " + event_expr + " c FROM jobs WHERE kind=?", (KIND_XUAN,)
-        ).fetchone()["c"]
         xuan_past_events = conn.execute(
-            "SELECT " + event_expr + " c FROM jobs WHERE kind=? AND " + expr, [KIND_XUAN] + ps
+            "SELECT COUNT(DISTINCT school||'|'||company||'|'||date||'|'||time||'|'||loc) c "
+            "FROM jobs WHERE kind=? AND " + expr, [KIND_XUAN] + ps
         ).fetchone()["c"]
-        off_events = conn.execute(
-            "SELECT " + event_expr + " c FROM jobs WHERE " + _kind_sql(), (_school_match(KIND_OFF),)
-        ).fetchone()["c"]
-        schools = conn.execute(
-            "SELECT school, COUNT(*) jobs, "
-            "SUM(CASE WHEN kind=? THEN 1 ELSE 0 END) xuan, "
-            "SUM(CASE WHEN kind=? THEN 1 ELSE 0 END) off, "
-            "SUM(CASE WHEN kind=? THEN 1 ELSE 0 END) campus, "
-            "SUM(CASE WHEN kind=? AND " + expr + " THEN 1 ELSE 0 END) xuan_past, "
-            "SUM(CASE WHEN kind=? AND NOT (" + expr + ") THEN 1 ELSE 0 END) xuan_now, "
-            "COUNT(DISTINCT company) companies, MIN(date) next_date "
-            "FROM jobs GROUP BY school ORDER BY jobs DESC",
-            [KIND_XUAN, KIND_OFF, KIND_CAMPUS, KIND_XUAN] + ps + [KIND_XUAN] + ps
-        ).fetchall()
-        company_total = conn.execute(
-            "SELECT COUNT(DISTINCT company_key) c FROM jobs WHERE company_key <> ''"
-        ).fetchone()["c"]
-        # 校内/非校内的岗位会跨校合并，按「主归属学校」统计会漏掉其余投放学校；
-        # 这两类改成按投放范围逐校计数，下拉框里的数字才对得上筛选结果。
-        spread: dict[str, dict] = {}
-        for row in conn.execute(
-            "SELECT school, schools, COALESCE(NULLIF(kinds, ''), kind) AS k, company_key FROM jobs"
-        ):
-            row_kinds = [k for k in (row["k"] or "").split("、") if k]
-            campus = KIND_CAMPUS in row_kinds
-            off = KIND_OFF in row_kinds
-            if not campus and not off:
-                continue
-            names = (row["schools"] or row["school"] or "").split("、")
-            for name in {n for n in names if n}:
-                bucket = spread.setdefault(name, {"campus": 0, "off": 0, "companies": set()})
-                if campus:
-                    bucket["campus"] += 1
-                if off:
-                    bucket["off"] += 1
-                if row["company_key"]:
-                    bucket["companies"].add(row["company_key"])
+        # 每校的已开场/未开场只可能出现在宣讲会上（校内/非校内没有场次时间），
+        # 单查这 700 多条，不必为了两个数字把 3.6 万条重新 GROUP BY。
+        past_schools = {
+            row["school"]: (row["past"], row["now"])
+            for row in conn.execute(
+                "SELECT school, SUM(CASE WHEN " + expr + " THEN 1 ELSE 0 END) past, "
+                "SUM(CASE WHEN NOT (" + expr + ") THEN 1 ELSE 0 END) now "
+                "FROM jobs WHERE kind=? GROUP BY school", ps + ps + [KIND_XUAN])
+        }
 
     merged_schools: dict[str, dict] = {}
-    for row in schools:
+    for row in base["schools"]:
         item = dict(row)
         item["companies"] = item.get("companies") or 0
+        item["xuan_past"], item["xuan_now"] = past_schools.get(item["school"], (0, 0))
         merged_schools[item["school"]] = item
-    for name, bucket in spread.items():
+    for name, bucket in base["spread"].items():
         item = merged_schools.setdefault(name, {
             "school": name, "jobs": 0, "xuan": 0, "off": 0, "campus": 0,
             "xuan_past": 0, "xuan_now": 0, "companies": 0, "next_date": "",
         })
         item["off"] = bucket["off"]
         item["campus"] = bucket["campus"]
-        item["companies"] = max(item.get("companies") or 0, len(bucket["companies"]))
+        item["companies"] = max(item.get("companies") or 0, bucket["companies"])
+        item["xuan_past"], item["xuan_now"] = past_schools.get(name, (0, 0))
     for item in merged_schools.values():
         item["jobs"] = (item.get("xuan") or 0) + (item.get("off") or 0) + (item.get("campus") or 0)
     school_list = sorted(merged_schools.values(), key=lambda x: -x["jobs"])
-    xuan_jobs = kinds.get(KIND_XUAN, 0)
-    off_jobs = kinds.get(KIND_OFF, 0)
-    campus_jobs = kinds.get(KIND_CAMPUS, 0)
+    xuan_jobs = base["kinds"].get(KIND_XUAN, 0)
+    off_jobs = base["kinds"].get(KIND_OFF, 0)
+    campus_jobs = base["kinds"].get(KIND_CAMPUS, 0)
     return {
         "total": total,
-        "companies": company_total,
+        "companies": base["companies"],
         "company_index": company_index.index_signature(),
-        "company_index_ok": company_index.load_index().ok,
+        "company_index_ok": company_index.index_ok(),
         "kinds": {
             KIND_XUAN: {
-                "jobs": xuan_jobs, "events": xuan_events,
+                "jobs": xuan_jobs, "events": base["xuan_events"],
                 "past": past_n, "upcoming": xuan_jobs - past_n,
                 "events_past": xuan_past_events,
-                "events_upcoming": xuan_events - xuan_past_events,
+                "events_upcoming": base["xuan_events"] - xuan_past_events,
             },
             KIND_CAMPUS: {
                 "jobs": campus_jobs, "events": campus_jobs,
@@ -556,9 +679,9 @@ def stats() -> dict:
                 "events_past": 0, "events_upcoming": campus_jobs,
             },
             KIND_OFF: {
-                "jobs": off_jobs, "events": off_events,
+                "jobs": off_jobs, "events": base["off_events"],
                 "past": 0, "upcoming": off_jobs,
-                "events_past": 0, "events_upcoming": off_events,
+                "events_past": 0, "events_upcoming": base["off_events"],
             },
         },
         "schools": school_list,
@@ -569,10 +692,12 @@ def stats() -> dict:
 
 
 def rows(school: str = "", keyword: str = "", kind: str = "",
-         limit: int = 120, offset: int = 0, status: str = "") -> tuple[list[dict], int]:
+         limit: int = 120, offset: int = 0, status: str = "",
+         columns: str = "*") -> tuple[list[dict], int]:
+    """按条件取岗位。columns 可收窄投影：带简历排序时不读职责正文，省一半内存。"""
     if kind == "校内岗位":
         kind = KIND_CAMPUS
-    sql = "SELECT * FROM jobs"
+    sql = f"SELECT {columns} FROM jobs"
     where, params = [], []
     if school:
         # 按投放范围匹配：同一岗位在多个学校重复投放时只存一条，只用 school 会漏掉其余学校
@@ -594,8 +719,9 @@ def rows(school: str = "", keyword: str = "", kind: str = "",
         params.extend([like, like, like, like])
     if where:
         sql += " WHERE " + " AND ".join(where)
-    with _conn() as conn:
-        total = conn.execute(sql.replace("SELECT *", "SELECT COUNT(*) c"), params).fetchone()["c"]
+    count_sql = "SELECT COUNT(*) c FROM jobs" + (" WHERE " + " AND ".join(where) if where else "")
+    with _db() as conn:
+        total = conn.execute(count_sql, params).fetchone()["c"]
         if status == "past":
             sql += " ORDER BY date DESC, time DESC, salary DESC LIMIT ? OFFSET ?"
             extra = []
@@ -619,7 +745,7 @@ def rows(school: str = "", keyword: str = "", kind: str = "",
 
 
 def get(job_id: int) -> dict | None:
-    with _conn() as conn:
+    with _db() as conn:
         row = conn.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
     return dict(row) if row else None
 
@@ -889,17 +1015,27 @@ def resume_context(data: dict) -> dict:
 
 
 # ---- 打分开销的缓存层 ----
-# 全池 19847 条 × 每条几十个术语，实测一次要 5 秒左右；翻页、切学校、切公司视图
+# 全池 3.6 万条 × 每条几十个术语，实测冷打分要 2 秒以上；翻页、切学校、切公司视图
 # 都会重复算同一批 (简历, 岗位)。按「岗位池 + 简历」缓存术语和分数，再按筛选条件
 # 缓存一次排好序的 job_id 列表，后续只用 SQL 取当页 120 条。
 _CACHE_LOCK = threading.Lock()
 _CACHE_STATE = {"pool": "", "resume": "", "scores": {}, "terms": {}, "queries": {}}
 _QUERY_CACHE_MAX = 8
 
+# 排序只需要这几列：职位职责正文有几百字，全池读进来再丢掉一半内存不划算。
+_RANK_COLUMNS = "id,degree,majors,city,title,require,descript,keywords,terms,date,time"
 
-def _pool_key() -> str:
+_PREWARM_LOCK = threading.Lock()
+_PREWARMING: set[str] = set()
+_PREWARMED: set[str] = set()
+
+
+def _pool_key(conn=None) -> str:
     """岗位池指纹：同步后条数或最大 id 变化就全部失效。"""
-    with _conn() as conn:
+    if conn is None:
+        with _db() as own:
+            row = own.execute("SELECT COUNT(*) c, COALESCE(MAX(id), 0) m FROM jobs").fetchone()
+    else:
         row = conn.execute("SELECT COUNT(*) c, COALESCE(MAX(id), 0) m FROM jobs").fetchone()
     return f"{row['c']}-{row['m']}"
 
@@ -914,6 +1050,7 @@ def _cache_for(ctx: dict) -> dict:
     """取当前 (岗位池, 简历) 的缓存。
 
     术语只取决于岗位本身，换简历时保留；分数与排序结果随简历失效。
+    状态只在锁内改动，避免并发冷查询把字典改坏。
     """
     pool, resume = _pool_key(), _resume_key(ctx)
     with _CACHE_LOCK:
@@ -925,7 +1062,19 @@ def _cache_for(ctx: dict) -> dict:
 
 
 def _job_terms(job: dict) -> list[str]:
-    """岗位全文里的术语（与 match_one 的关键词维度同源）。"""
+    """岗位全文里的术语。sync 已把结果写进 jobs.terms，读到就直接用。
+
+    以前冷查询要对 3.6 万条各跑一次 extract_terms（实测 12.5 秒）；现在只有
+    新入库或原文改过的岗位才在 sync 里算一遍，其余直接反序列化。
+    """
+    raw = job.get("terms")
+    if raw:
+        try:
+            payload = json.loads(raw)
+            if isinstance(payload, list):
+                return payload
+        except ValueError:
+            pass
     return extract_terms(" ".join(filter(None, [
         job.get("title", ""), job.get("require", ""), job.get("descript", ""),
         job.get("majors", ""), job.get("keywords", ""),
@@ -934,20 +1083,74 @@ def _job_terms(job: dict) -> list[str]:
 
 def _cached_terms(job: dict, state: dict) -> list[str]:
     jid = job.get("id")
-    terms = state["terms"].get(jid)
+    with _CACHE_LOCK:
+        terms = state["terms"].get(jid)
     if terms is None:
         terms = _job_terms(job)
-        state["terms"][jid] = terms
+        with _CACHE_LOCK:
+            state["terms"][jid] = terms
     return terms
 
 
 def _cached_score(data: dict, job: dict, ctx: dict, state: dict) -> dict:
     jid = job.get("id")
-    hit = state["scores"].get(jid)
+    with _CACHE_LOCK:
+        hit = state["scores"].get(jid)
     if hit is None:
         hit = match_one(data, job, ctx, terms=_cached_terms(job, state))
-        state["scores"][jid] = hit
+        with _CACHE_LOCK:
+            state["scores"][jid] = hit
     return hit
+
+
+def warm_resume(data: dict, limit: int = 0) -> dict:
+    """把一份简历的术语/分数先算出来，冷查询首屏不用干等。
+
+    `limit` 只用于自测（0 = 全池）。线程里调用，失败不影响主流程。
+    """
+    t0 = time.perf_counter()
+    ctx = resume_context(data)
+    state = _cache_for(ctx)
+    items, total = rows(limit=limit or 100000, columns=_RANK_COLUMNS)
+    scored = 0
+    for job in items:
+        _cached_score(data, job, ctx, state)
+        scored += 1
+    return {"resume": _resume_key(ctx), "pool": state["pool"],
+            "scored": scored, "total": total,
+            "seconds": round(time.perf_counter() - t0, 3)}
+
+
+def warm_async(data: dict) -> bool:
+    """后台预热；同一份简历 + 同一个岗位池只跑一次，返回是否真的起了线程。"""
+    if not data:
+        return False
+    ctx = resume_context(data)
+    key = f"{_resume_key(ctx)}@{_pool_key()}"
+    with _PREWARM_LOCK:
+        if key in _PREWARMED or key in _PREWARMING:
+            return False
+        _PREWARMING.add(key)
+
+    def _run():
+        try:
+            result = warm_resume(data)
+            print(f"[jobs] 预热完成：{result['scored']} 条 / {result['seconds']}s")
+            with _PREWARM_LOCK:
+                _PREWARMED.add(key)
+        except Exception as exc:  # noqa: BLE001 预热失败只影响速度，不影响结果
+            print(f"[jobs] 预热失败：{type(exc).__name__} {exc}")
+        finally:
+            with _PREWARM_LOCK:
+                _PREWARMING.discard(key)
+
+    threading.Thread(target=_run, name="jobs-warm", daemon=True).start()
+    return True
+
+
+def warm_status() -> dict:
+    with _PREWARM_LOCK:
+        return {"warming": len(_PREWARMING), "warmed": len(_PREWARMED)}
 
 
 def _jobs_by_ids(ids: list[int]) -> dict[int, dict]:
@@ -955,7 +1158,7 @@ def _jobs_by_ids(ids: list[int]) -> dict[int, dict]:
     if not ids:
         return {}
     sql = f"SELECT * FROM jobs WHERE id IN ({','.join('?' * len(ids))})"
-    with _conn() as conn:
+    with _db() as conn:
         rows = conn.execute(sql, list(ids)).fetchall()
     return {row["id"]: dict(row) for row in rows}
 
@@ -1139,9 +1342,44 @@ def company_rows(kind: str = "", school: str = "", keyword: str = "", limit: int
 
     ctx = resume_context(data) if data else None
     state = _cache_for(ctx) if ctx else None
+    pool = state["pool"] if state else _pool_key()
+    cache_key = (pool, _resume_key(ctx) if ctx else "", kind, school, keyword, min_jobs,
+                 tuple(keys or ()))
+    with _COMPANY_LOCK:
+        cached = _COMPANY_CACHE.get(cache_key)
+    if cached is None:
+        cached = _company_items(where, params, ctx, data, state, min_jobs)
+        with _COMPANY_LOCK:
+            _COMPANY_CACHE[cache_key] = cached
+            while len(_COMPANY_CACHE) > _COMPANY_CACHE_MAX:
+                _COMPANY_CACHE.popitem()
+    total = len(cached)
+    return {"items": [dict(item) for item in cached[offset:offset + limit]],
+            "total": total, "kind": kind}
+
+
+_COMPANY_LOCK = threading.Lock()
+_COMPANY_CACHE: dict[tuple, list[dict]] = {}
+_COMPANY_CACHE_MAX = 8
+
+
+def _company_items(where: list[str], params: list, ctx: dict | None, data: dict | None,
+                   state: dict | None, min_jobs: int) -> list[dict]:
+    """把命中岗位聚合成公司行并排好序；结果按筛选组合缓存，翻页只做切片。
+
+    聚合只需要十来个小字段，但 jobs 表里还有职责/要求两大段正文。原先 `SELECT *`
+    要把 3.7 万条的正文全读出来（0.6s+），这里只取聚合列；需要打分且缓存里还没有
+    的岗位，再按 id 补一次全字段，热点路径（分数已预热）不会触发补查。
+    """
+    where_sql = (" WHERE " + " AND ".join(where)) if where else ""
+    cols = ("id", "company_key", "company", "company_id", "company_property",
+            "company_industry", "company_scale", "company_logo", "date", "schools",
+            "school", "title")
     groups: dict[str, dict] = {}
-    with _conn() as conn:
-        for row in conn.execute("SELECT * FROM jobs" + where_sql, params):
+    pending: list[int] = []
+    scores = state["scores"] if state else {}
+    with _db() as conn:
+        for row in conn.execute("SELECT " + ", ".join(cols) + " FROM jobs" + where_sql, params):
             job = dict(row)
             key = job.get("company_key") or ""
             entry = groups.get(key)
@@ -1176,19 +1414,38 @@ def company_rows(kind: str = "", school: str = "", keyword: str = "", limit: int
                 if not entry[field] and job.get(source):
                     entry[field] = job[source]
             if ctx:
-                result = _cached_score(data, job, ctx, state)
+                jid = job.get("id")
+                if jid in scores:
+                    result = scores[jid]
+                else:
+                    pending.append(jid)
+                    continue
                 current = entry["best"]
                 if current is None or result["score"] > current["score"]:
                     entry["best"] = {"score": result["score"], "verdict": result["verdict"],
-                                     "job_id": job["id"], "title": job["title"]}
+                                     "job_id": jid, "title": job.get("title")}
+        if pending:
+            # 缓存没预热的岗位（新简历第一次进公司视图）补读全字段再打分
+            for chunk_start in range(0, len(pending), 400):
+                chunk = pending[chunk_start:chunk_start + 400]
+                for row in conn.execute(
+                        "SELECT * FROM jobs WHERE id IN (" + ",".join("?" * len(chunk)) + ")", chunk):
+                    job = dict(row)
+                    result = _cached_score(data, job, ctx, state)
+                    entry = groups.get(job.get("company_key") or "")
+                    if entry is None:
+                        continue
+                    current = entry["best"]
+                    if current is None or result["score"] > current["score"]:
+                        entry["best"] = {"score": result["score"], "verdict": result["verdict"],
+                                         "job_id": job["id"], "title": job["title"]}
 
     items = [item for item in groups.values() if item["job_count"] >= min_jobs]
     if ctx:
         items.sort(key=lambda x: (-((x["best"] or {}).get("score") or 0), -x["job_count"], x["name"]))
     else:
         items.sort(key=lambda x: (x["key"] == "", -x["job_count"], x["name"]))
-    total = len(items)
-    return {"items": items[offset:offset + limit], "total": total, "kind": kind}
+    return items
 
 
 def company_jobs(key: str, kind: str = "", limit: int = 60, offset: int = 0,
@@ -1199,7 +1456,7 @@ def company_jobs(key: str, kind: str = "", limit: int = 60, offset: int = 0,
         where.append(_kind_sql())
         params.append(_school_match(kind))
     sql = "SELECT * FROM jobs WHERE " + " AND ".join(where)
-    with _conn() as conn:
+    with _db() as conn:
         total = conn.execute(sql.replace("SELECT *", "SELECT COUNT(*) c"), params).fetchone()["c"]
         rows = conn.execute(
             sql + " ORDER BY date DESC, title LIMIT ? OFFSET ?", params + [limit, offset]
@@ -1235,7 +1492,7 @@ def best_by_company(data: dict, keys: list[str] | None = None) -> dict[str, dict
         params.extend(keys)
     sql = "SELECT * FROM jobs" + ((" WHERE " + " AND ".join(where)) if where else "")
     best: dict[str, dict] = {}
-    with _conn() as conn:
+    with _db() as conn:
         for row in conn.execute(sql, params):
             job = dict(row)
             key = job.get("company_key") or ""
@@ -1257,7 +1514,7 @@ def _job_item(job: dict, match: dict | None = None) -> dict:
     if past is None:
         past = 1 if is_past(job.get("date", ""), job.get("time", "")) else 0
     item = {
-        "id": job["id"], "kind": job.get("kind") or KIND_XUAN,
+        "id": job["id"], "job_key": job_key_str(job), "kind": job.get("kind") or KIND_XUAN,
         "school": job["school"], "company": job["company"],
         "company_key": job.get("company_key") or "",
         "company_property": job.get("company_property") or "",
@@ -1288,23 +1545,27 @@ def query(school: str = "", keyword: str = "", limit: int = 120, offset: int = 0
     ctx = resume_context(data)
     state = _cache_for(ctx)
     cache_key = (school, keyword, kind, status, datetime.now().strftime("%Y-%m-%d"))
-    cached = state["queries"].get(cache_key)
+    with _CACHE_LOCK:
+        cached = state["queries"].get(cache_key)
     if cached is None:
         # 带简历时要对全部命中岗位打分再排序，分页不能先切后排；也不能只取前 N 条，
         # 否则高分岗位只要不在最新 N 条里就永远排不出来（实测只取 1000 条时，
         # 全池最高分 73 会被截到 66）。分数与术语都缓存，第二次查询不再重算。
-        items, total = rows(school, keyword, kind, limit=100000, offset=0, status=status)
+        # 只读打分行需要的那几列：全池 SELECT * 要 400ms，收窄到打分列约 170ms。
+        items, total = rows(school, keyword, kind, limit=100000, offset=0, status=status,
+                            columns=_RANK_COLUMNS)
         ranked = []
         for job in items:
             match = _cached_score(data, job, ctx, state)
             ranked.append((job["id"], match["score"], job.get("date") or ""))
         ranked.sort(key=lambda row: (-row[1], row[2]))
         cached = ([row[0] for row in ranked], total)
-        state["queries"][cache_key] = cached
-        while len(state["queries"]) > _QUERY_CACHE_MAX:  # 筛选组合不能无限堆积
-            # popitem 是原子操作：next(iter(...)) 会先建迭代器，若另一线程同时在
-            # 写入，可能在迭代中触发 "dictionary changed size during iteration"。
-            state["queries"].popitem()
+        with _CACHE_LOCK:
+            state["queries"][cache_key] = cached
+            while len(state["queries"]) > _QUERY_CACHE_MAX:  # 筛选组合不能无限堆积
+                # popitem 是原子操作：next(iter(...)) 会先建迭代器，若另一线程同时在
+                # 写入，可能在迭代中触发 "dictionary changed size during iteration"。
+                state["queries"].popitem()
 
     ordered, total = cached
     page_ids = ordered[offset:offset + limit]
@@ -1314,5 +1575,10 @@ def query(school: str = "", keyword: str = "", limit: int = 120, offset: int = 0
         job = by_id.get(jid)
         if job is None:
             continue
-        out.append(_job_item(job, state["scores"].get(jid)))
+        out.append(_job_item(job, _score_of(state, jid)))
     return {"items": out, "total": total, "kind": kind}
+
+
+def _score_of(state: dict, jid: int) -> dict | None:
+    with _CACHE_LOCK:
+        return state["scores"].get(jid)
