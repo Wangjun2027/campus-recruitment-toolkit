@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import sys
+import threading
 import uuid
+from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
@@ -27,13 +29,38 @@ if sys.stdout and hasattr(sys.stdout, "reconfigure"):
     except Exception:  # noqa: BLE001
         pass
 
-app = FastAPI(title="简历工作台", version="1.0")
+
+def _warm_latest_resume() -> None:
+    """启动后台任务：同步岗位数据 + 预热最近一份简历的打分缓存。
+
+    以前这两件事都在 import 阶段同步跑，进程起来要等好几种；现在 health 先可访问，
+    数据在后台慢慢跟上。
+    """
+    try:
+        jobs.sync_if_stale()  # 爬虫重跑过就自动换池，不让用户记着手动同步
+    except Exception as exc:  # 数据坏了也不能挡住启动
+        print(f"[jobs] 自动同步失败：{exc}")
+    try:
+        items = db.list_resumes()
+        if items:
+            data = db.get_resume(items[0]["id"])
+            if data:
+                jobs.warm_async(data["data"])
+    except Exception as exc:  # noqa: BLE001
+        print(f"[jobs] 预热失败：{exc}")
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    # 建表很快（毫秒级），保留在 import 阶段，测试里直接 import app.main 也能用；
+    # 真正耗时的「同步岗位 + 预热打分」放后台，health 先可用。
+    threading.Thread(target=_warm_latest_resume, name="startup-warm", daemon=True).start()
+    yield
+
+
+app = FastAPI(title="简历工作台", version="1.0", lifespan=lifespan)
 db.init_db()
 jobs.init_db()
-try:
-    jobs.sync_if_stale()  # 爬虫重跑过就自动换池，不让用户记着手动同步
-except Exception as exc:  # 数据坏了也不能挡住启动
-    print(f"[jobs] 自动同步失败：{exc}")
 
 MAX_UPLOAD = 15 * 1024 * 1024
 
@@ -315,6 +342,8 @@ def get_resume(rid: str) -> dict:
     item = db.get_resume(rid)
     if not item:
         raise HTTPException(status_code=404, detail="简历不存在")
+    # 打开简历就顺手预热岗位打分缓存：用户点「找岗位」时不用等全池 3.6 万条
+    jobs.warm_async(item["data"])
     return item
 
 
@@ -351,7 +380,13 @@ def _image_kind(raw: bytes) -> str:
 
 
 @app.post("/api/resumes/{rid}/photo")
-async def upload_photo(rid: str, file: UploadFile = File(...)) -> dict:
+async def upload_photo(rid: str, file: UploadFile = File(...),
+                       revision: int | None = Form(None)) -> dict:
+    """上传证件照：先合并未保存的编辑，再只改 basics.photo。
+
+    旧版把读到的整份 data 写回，会把防抖窗口里的编辑、另一标签页的修改一起覆盖；
+    现在走 set_photo 的读-改-写 + 乐观锁，revision 不一致直接 409。
+    """
     item = db.get_resume(rid)
     if not item:
         raise HTTPException(status_code=404, detail="简历不存在")
@@ -361,39 +396,56 @@ async def upload_photo(rid: str, file: UploadFile = File(...)) -> dict:
     kind = _image_kind(raw)
     if not kind:
         raise HTTPException(status_code=400, detail="只支持 JPG / PNG 的证件照")
+    base_revision = item.get("revision", 0)
+    if revision is not None and int(revision) != int(base_revision):
+        raise HTTPException(status_code=409, detail="简历已在别处被修改，请先保存/刷新再上传照片")
+    # 先写临时文件：数据库更新失败时旧照片还在，不会两头空
+    tmp = db.PHOTO_DIR / f"{rid}.{kind}.new"
+    tmp.write_bytes(raw)
+    try:
+        updated = db.set_photo(rid, f"{rid}.{kind}", revision=base_revision)
+    except db.RevisionConflict as exc:
+        tmp.unlink(missing_ok=True)
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    tmp.replace(db.PHOTO_DIR / f"{rid}.{kind}")
     for old in db.PHOTO_DIR.glob(f"{rid}.*"):
+        if old.name == f"{rid}.{kind}" or old.name.endswith(".new"):
+            continue
         try:
             old.unlink()
         except OSError:
             pass
-    path = db.PHOTO_DIR / f"{rid}.{kind}"
-    path.write_bytes(raw)
-    data = item["data"]
-    data.setdefault("basics", {})["photo"] = path.name
-    return db.update_resume(rid, data=data)
+    return updated
 
 
 @app.get("/api/resumes/{rid}/photo")
 def get_photo(rid: str) -> FileResponse:
     for candidate in sorted(db.PHOTO_DIR.glob(f"{rid}.*")):
+        if candidate.name.endswith(".new"):
+            continue
         media = "image/jpeg" if candidate.suffix == ".jpg" else "image/png"
         return FileResponse(path=candidate, media_type=media)
     raise HTTPException(status_code=404, detail="没有照片")
 
 
 @app.delete("/api/resumes/{rid}/photo")
-def delete_photo(rid: str) -> dict:
+def delete_photo(rid: str, revision: int | None = None) -> dict:
     item = db.get_resume(rid)
     if not item:
         raise HTTPException(status_code=404, detail="简历不存在")
+    base_revision = item.get("revision", 0)
+    if revision is not None and int(revision) != int(base_revision):
+        raise HTTPException(status_code=409, detail="简历已在别处被修改，请先保存/刷新再删除照片")
+    try:
+        updated = db.set_photo(rid, "", revision=base_revision)
+    except db.RevisionConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     for candidate in db.PHOTO_DIR.glob(f"{rid}.*"):
         try:
             candidate.unlink()
         except OSError:
             pass
-    data = item["data"]
-    data.setdefault("basics", {}).pop("photo", None)
-    return db.update_resume(rid, data=data)
+    return updated
 
 
 @app.get("/api/resumes/{rid}/versions")
@@ -577,7 +629,9 @@ def applications_add(payload: dict = Body(...)) -> dict:
     job = jobs.get(int(jid))
     if not job:
         raise HTTPException(status_code=404, detail="岗位不存在")
-    item = db.add_application(job, str(payload.get("resume_id") or ""), str(payload.get("status") or "已投递"))
+    item = db.add_application(job, str(payload.get("resume_id") or ""),
+                              str(payload.get("status") or "已投递"),
+                              job_key=jobs.job_key_str(job))
     return {"item": item}
 
 
@@ -861,6 +915,13 @@ def tata_job_retry(job_id: str) -> dict:
 @app.exception_handler(HTTPException)
 async def http_error(_request, exc: HTTPException) -> JSONResponse:
     return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+
+
+@app.exception_handler(Exception)
+async def unhandled_error(_request, exc: Exception) -> JSONResponse:
+    """兜底异常也返回 JSON：不然前端 `api()` 拿到的是 HTML 500，提示语变成「Unexpected token <」。"""
+    print(f"[api] 未处理异常：{type(exc).__name__} {exc}")
+    return JSONResponse(status_code=500, content={"detail": f"{type(exc).__name__}: {exc}"})
 
 
 if WEB_DIR.exists():
