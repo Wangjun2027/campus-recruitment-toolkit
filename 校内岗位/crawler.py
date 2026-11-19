@@ -18,7 +18,8 @@ if _ROOT not in sys.path:
 from config import (  # noqa: E402
     PROVINCE, TITLE, SUBTITLE, SCHOOLS, MAX_PAGES, CSU_PAGES, WHU_PAGES,
     PAGE_SIZE, DAYS, REQUEST_DELAY, DETAIL_WORKERS, DETAIL_DELAY,
-    TLS_INSECURE_HOSTS,
+    SCHOOL_WORKERS, REQUEST_TIMEOUT, DETAIL_TTL_DAYS, DETAIL_FRESH_DAYS,
+    DETAIL_CACHE, TLS_INSECURE_HOSTS,
 )
 from jobkit.campus import run_province  # noqa: E402
 
@@ -38,6 +39,11 @@ def main() -> int:
         request_delay=REQUEST_DELAY,
         detail_workers=DETAIL_WORKERS,
         detail_delay=DETAIL_DELAY,
+        school_workers=SCHOOL_WORKERS,
+        request_timeout=REQUEST_TIMEOUT,
+        detail_ttl_days=DETAIL_TTL_DAYS,
+        detail_fresh_days=DETAIL_FRESH_DAYS,
+        detail_cache=DETAIL_CACHE,
         insecure_hosts=TLS_INSECURE_HOSTS,
     )
 

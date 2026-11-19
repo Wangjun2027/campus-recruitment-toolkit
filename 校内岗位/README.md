@@ -14,11 +14,12 @@
 
 | 文件 | 用途 |
 | --- | --- |
-| `config.py` | 省份参数（翻页上限、窗口天数、详情并发、TLS 白名单）；学校清单在 `<仓库根目录>\jobkit\schools.py` |
+| `config.py` | 省份参数（翻页上限、窗口天数、详情并发、校际并发、超时、详情缓存、TLS 白名单）；学校清单在 `<仓库根目录>\jobkit\schools.py` |
 | `crawler.py` | 入口，只把省份配置传给 `jobkit/campus.py` |
 | `jobs.json` | 原始岗位数据（一条投放一行），`schema_version=2`，`kind=校内岗位` |
 | `companies.json` | **公司 → 岗位** 两级索引（已去重、已补公司字段），`schema_version=3` |
 | `index.html` | 按公司浏览的页面，可直接双击打开 |
+| `detail_cache.json` | 中南详情缓存（运行产物，不入库）；1 天内列表字段未变时复用 |
 | `template.html` | 旧版平铺模板，当前共享实现不再调用（保留备查） |
 | `一键刷新.bat` | Windows 双击刷新入口 |
 
@@ -59,6 +60,9 @@ python -m jobkit.build --province 湖南
 python crawler.py --school 长沙理工 --pages 2      # 只跑一所，快速验证
 python crawler.py --days 30                        # 只收最近 30 天发布的岗位
 python crawler.py --detail-workers 1               # 详情改为串行（默认 2/域名）
+python crawler.py --school-workers 1               # 校际改为串行（默认 5 所并行）
+python crawler.py --timeout 30                     # 单请求超时（默认 15s）
+python crawler.py --detail-ttl-days 0              # 不使用详情缓存，全量重抓
 ```
 
 退出码（`一键刷新.bat` 不判断，调度/定时任务可用）：
@@ -76,6 +80,13 @@ python crawler.py --detail-workers 1               # 详情改为串行（默认
 404 等 4xx 和 JSON 解析错误直接失败，日志会写“不可重试”。
 TLS 默认验证证书；只有确认证书异常且必须抓取的域名才写进
 `config.py` 的 `TLS_INSECURE_HOSTS`，降级时日志会留一行。
+
+校际并发：湖南默认 2 所学校同时抓（10 所云就业各是独立域名，中南单独一个域名且优先启动），
+单校内部翻页仍串行并保留 `REQUEST_DELAY`；`--school-workers 1` 可回逐校串行。
+详情缓存：`detail_cache.json` 只存中南详情；1 天内且标题/公司/城市/发布日期未变才复用，
+新岗位或列表字段变化会重抓；`--detail-ttl-days 0` 强制全量。
+被限流返回的“访问过于频繁”不会写入缓存，也不会覆盖旧的有效详情；
+中南详情解析会去掉导航和页脚，只保留“职位说明”之后的内容。
 
 ## 数据字段
 

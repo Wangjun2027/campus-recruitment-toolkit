@@ -24,6 +24,15 @@ REQUEST_DELAY = 0.35
 DETAIL_WORKERS = 2
 DETAIL_DELAY = 0.2
 
+# 校际并发：10 所云就业学校各是独立域名；2 所并行，优先稳住平台响应
+SCHOOL_WORKERS = 2
+# 单请求超时：中南正常 0.3–0.6s，15s 足够；站点抽风时最多等 2×15s 就放弃
+REQUEST_TIMEOUT = 15
+# 详情复用：1 天内、且列表字段（标题/公司/城市/发布日期）未变才复用
+DETAIL_TTL_DAYS = 1
+DETAIL_FRESH_DAYS = 0
+DETAIL_CACHE = "detail_cache.json"
+
 # 默认验证 TLS 证书；只有确认证书异常且必须抓取的域名才加到这里（批次二 2.5）
 TLS_INSECURE_HOSTS = ()
 
