@@ -172,6 +172,24 @@ function paintMode() {
   refreshTailorButton();
 }
 
+/* ---------------- 侧栏选中态 ---------------- */
+// 简历库 / 投递看板 / 岗位发现都是弹层：打开时把对应侧栏项切成选中态，
+// 关闭后回到“简历编辑”。只改视觉，不影响任何数据或业务流程。
+const NAV_MODAL_MAP = [
+  ['modalLibrary', 'btnLibrary'],
+  ['modalApplications', 'btnApplications'],
+  ['modalJobs', 'btnJobs'],
+];
+
+function syncNavActive() {
+  let target = 'navEditor';
+  for (const [modalId, navId] of NAV_MODAL_MAP) {
+    const modal = $('#' + modalId);
+    if (modal && !modal.hidden) { target = navId; break; }
+  }
+  $$('.nav-item').forEach((el) => el.classList.toggle('is-active', el.id === target));
+}
+
 /* ---------------- 模型 API 设置 ---------------- */
 
 let apiTesting = false;
@@ -872,6 +890,12 @@ function bindEvents() {
   $$('.modal').forEach((m) => m.addEventListener('click', (e) => {
     if (e.target === m) m.hidden = true;
   }));
+  const navModalObserver = new MutationObserver(syncNavActive);
+  NAV_MODAL_MAP.forEach(([modalId]) => {
+    const modal = $('#' + modalId);
+    if (modal) navModalObserver.observe(modal, { attributes: true, attributeFilter: ['hidden'] });
+  });
+  syncNavActive();
 
   document.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
@@ -1126,6 +1150,7 @@ async function refreshApplications() {
 
 async function openApplications() {
   $('#modalApplications').hidden = false;
+  syncNavActive();
   await refreshApplications();
 }
 
@@ -2597,6 +2622,7 @@ async function showLibrary() {
         <button class="icon-btn x danger" data-del="${r.id}" title="删除">×</button>
       </div>`).join('') : '<div class="hint">还没有简历。上传一份或空白新建。</div>';
     $('#modalLibrary').hidden = false;
+    syncNavActive();
   } catch (e) { toast('读取失败：' + e.message, true); }
 }
 
@@ -2666,6 +2692,7 @@ function jobSchoolCount(s) {
 
 async function openJobs() {
   $('#modalJobs').hidden = false;
+  syncNavActive();
   syncJobsToolbar();
   await refreshApplications();
   await refreshJobsMeta();
