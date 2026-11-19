@@ -72,6 +72,7 @@ if JOBKIT_ROOT not in sys.path:
 from jobkit.cohort import (  # noqa: E402
     cohort_of, cohort_window, recruit_cohort_of_record,
 )
+from jobkit.expiry import drop_expired  # noqa: E402
 from jobkit.fsutil import (  # noqa: E402
     FileLock, atomic_write_json, atomic_write_text, backup_json,
 )
@@ -1904,6 +1905,9 @@ def crawl_province(name, cutoff, max_pages, only=None, cohort="", window_start="
 
     # 旧记录全部保留：本次抓到的重复项由下面的 dedupe 合并，没抓到的旧岗位继续留在文件里
     data = merge_previous(path, data, old_payload=old_payload)
+    data, expired = drop_expired(data)
+    if expired:
+        print(f"  剔除已过截止日期 {expired} 条（未标截止日期的不动）")
     before = len(data)
     data = [row for row in data if not is_fair_notice(row)]
     if len(data) != before:
@@ -2000,6 +2004,15 @@ def build_index(cohort_info=None):
     if not provinces:
         print("没有省份数据，跳过 index 生成")
         return ""
+
+    # 截止日期过滤：写明了且早于今天的记录不进 index；没写/写错日期的保留。
+    for name, v in provinces.items():
+        rows, dropped = drop_expired(v.get("data", []))
+        v["data"] = rows
+        v["announcements"] = len(rows)
+        v["count"] = sum(len(r.get("jobs") or []) for r in rows)
+        if dropped:
+            print(f"  {name}：剔除已过截止日期 {dropped} 条")
 
     # 届别信息：优先用本次运行传入的，其次取任意省份文件里的 cohort
     if not cohort_info:

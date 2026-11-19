@@ -46,6 +46,7 @@ if JOBKIT_ROOT not in sys.path:
     sys.path.insert(0, JOBKIT_ROOT)
 
 from jobkit.cohort import cohort_of, cohort_window, recruit_cohort_of_record  # noqa: E402
+from jobkit.expiry import drop_expired  # noqa: E402
 from jobkit.fsutil import FileLock, atomic_write_json, backup_json  # noqa: E402
 from crawl import (  # noqa: E402
     CrawlError, _same_content, dedupe_jobs, fetch, merge_previous,
@@ -301,6 +302,9 @@ def main():
         # 同一岗位会被多个子站各挂一次（id 相同），按企业+岗位+薪资+城市再合一次；
         # 旧在线职位先并入，再由 dedupe_jobs 合并
         deduped = dedupe_jobs(merge_previous(OUT_PATH, deduped, old_payload=old_payload if isinstance(old_payload, dict) else {}))
+        deduped, expired = drop_expired(deduped)
+        if expired:
+            print(f"  剔除已过截止日期 {expired} 条（未标截止日期的不动）")
 
         warnings = {}
         deduped = _apply_cohort(deduped, cohort, warnings)

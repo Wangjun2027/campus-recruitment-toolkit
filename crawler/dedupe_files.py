@@ -28,7 +28,7 @@ import sys
 from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from crawl import atomic_write_json, backup_json, build_index, dedupe_jobs  # noqa: E402
+from crawl import atomic_write_json, backup_json, build_index, dedupe_jobs, drop_expired  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FILES = [
@@ -47,6 +47,9 @@ def dedupe_file(path, dry_run=False):
     old_data = payload.get("data") or []
     old_count = payload.get("count")
     data = dedupe_jobs(payload.get("data") or [])
+    data, expired = drop_expired(data)
+    if expired:
+        print(f"  剔除已过截止日期 {expired} 条（未标截止日期的不动）")
     new_jobs = sum(len(ev.get("jobs") or []) for ev in data)
     payload["data"] = data
     payload["count"] = new_jobs
