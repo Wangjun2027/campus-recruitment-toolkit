@@ -98,3 +98,76 @@ def in_cohort(value, today=None) -> bool:
         return False
     start, end, _ = cohort_window(today)
     return start <= day < end
+
+
+# ------------------------------------------------------------------ 招聘届别（与发布日期届别分开）
+#
+# `cohort_of()` 只回答“这条信息是哪天发布的”，不能回答“它招哪一届”。
+# 招聘页面混着 2026 届补录、2027 届校招、社招和完全没写届别的岗位；
+# 下面这组函数优先从标题/正文/岗位字段找**明确写法**，找不到就按发布日期所属届别兜底，
+# 不把“未标注”丢掉，也不拿当前届别硬套。
+
+_YEAR_DEGREE_RE = re.compile(r"(?<!\d)(20\d\d)\s*届")
+_YEAR_CAMPUS_RE = re.compile(
+    r"(?<!\d)(20\d\d)\s*年\s*(?:应届|校园招聘|校园|校招|毕业生|秋招|春招)")
+_SHORT_DEGREE_RE = re.compile(r"(?<!\d)(2[3-9])\s*届")
+_SOCIAL_RE = re.compile(
+    r"社会招聘|社招|往届生|往届|应往届不限|不限届|不限应届|有相关工作经验")
+
+
+def _scan_recruit_text(text: str) -> tuple[set[int], bool]:
+    """从一段文字里找招聘年份和社招标记；只认明确写法。"""
+    text = str(text or "")
+    years = {int(m.group(1)) for m in _YEAR_DEGREE_RE.finditer(text)}
+    years |= {int(m.group(1)) for m in _YEAR_CAMPUS_RE.finditer(text)}
+    years |= {2000 + int(m.group(1)) for m in _SHORT_DEGREE_RE.finditer(text)}
+    return years, bool(_SOCIAL_RE.search(text))
+
+
+def recruit_cohort_of(title: str = "", body: str = "", extra: str = "",
+                      current: str = "", published: str = "") -> dict:
+    """判断一条招聘信息招哪一届，返回 `recruit_cohort/cohort_basis/cohort_conflict`。
+
+    优先级：标题 > 正文 > 岗位字段；只认 `2027届`、`2027年校园招聘`、
+    `面向2027届`、`27届` 这类明确写法。
+    标题/正文/岗位都没有明确届别时，按**发布日期**所属届别兜底（`basis=发布日期`），
+    而不是留空或拿当前届别硬套。同一段里同时出现当前届和其它届时记
+    `cohort_conflict=True`，但仍按当前届返回，供排查数据质量。
+    """
+    current = current or cohort_window(date.today())[2]
+    current_year = int(current.rstrip("届")) if current.endswith("届") else 0
+
+    scanned = []
+    for basis, text in (("标题", title), ("正文", body), ("岗位", extra)):
+        years, social = _scan_recruit_text(text)
+        scanned.append((basis, years, social))
+    all_years = set().union(*(years for _, years, _ in scanned))
+
+    for basis, years, social in scanned:
+        if years:
+            if current_year and current_year in years:
+                return {"recruit_cohort": current, "cohort_basis": basis,
+                        "cohort_conflict": bool(all_years - {current_year})}
+            return {"recruit_cohort": f"{max(years)}届", "cohort_basis": basis,
+                    "cohort_conflict": len(all_years) > 1}
+        if social:
+            return {"recruit_cohort": "社招/不限", "cohort_basis": basis,
+                    "cohort_conflict": False}
+
+    fallback = cohort_of(published) or current
+    return {"recruit_cohort": fallback,
+            "cohort_basis": "发布日期" if cohort_of(published) else "当前届别",
+            "cohort_conflict": False}
+
+
+def recruit_cohort_of_record(record: dict, current: str = "") -> dict:
+    """对 crawler 的一条公告记录做招聘届别判断，岗位字段也参与扫描。"""
+    jobs = record.get("jobs") or []
+    extra = " ".join(
+        str(part or "")
+        for job in jobs
+        for part in (job.get("title"), job.get("descript"), job.get("require"))
+    )
+    return recruit_cohort_of(
+        record.get("title") or "", record.get("body") or "", extra,
+        current=current, published=record.get("date") or record.get("publish_date") or "")
