@@ -217,7 +217,10 @@ function render() {
 }
 
 function photoSrc(b) {
-  return b && b.photo && state.rid ? `/api/resumes/${state.rid}/photo?v=${encodeURIComponent(b.photo)}` : '';
+  if (!b || !b.photo || !state.rid) return '';
+  // 文件名没有变（换同格式照片还是 rid.jpg），加更新时间做缓存指纹，不然浏览器给旧图
+  const stamp = (state.resume && state.resume.updated_at) || '';
+  return `/api/resumes/${state.rid}/photo?v=${encodeURIComponent(b.photo + '@' + stamp)}`;
 }
 
 function basicsCard(b = {}) {
@@ -576,13 +579,25 @@ function bindEvents() {
     const fd = new FormData();
     fd.append('file', f);
     try {
+      // 先把编辑器里的改动落盘，再传照片：后端只改 basics.photo，
+      // 但 revision 必须是最新的，否则会拿到 409 / 覆盖未保存内容
+      await saveNow();
+      const rev = state.resume && state.resume.revision;
+      if (rev != null) fd.append('revision', String(rev));
       const resp = await fetch(`/api/resumes/${state.rid}/photo`, { method: 'POST', body: fd });
       if (!resp.ok) {
         let msg = `上传失败 (${resp.status})`;
         try { msg = (await resp.json()).detail || msg; } catch (err) { /* ignore */ }
         throw new Error(msg);
       }
-      state.resume = await api(`/api/resumes/${state.rid}`);
+      const updated = await resp.json();
+      // 只把照片和版本号合并回本地，不整份重取：整份重取会把刚编辑还没保存的内容冲掉
+      if (state.resume) {
+        if (updated.revision != null) state.resume.revision = updated.revision;
+        state.resume.updated_at = updated.updated_at;
+        const basics = state.resume.data.basics || (state.resume.data.basics = {});
+        basics.photo = ((updated.data || {}).basics || {}).photo || basics.photo;
+      }
       render();
       toast('照片已更新');
     } catch (err) { toast(err.message, true); }
@@ -692,7 +707,16 @@ async function onCardClick(e) {
   if (act === 'photo-del') {
     if (!confirm('移除这张照片？')) return;
     try {
-      state.resume = await api(`/api/resumes/${state.rid}/photo`, { method: 'DELETE' });
+      await saveNow();
+      const rev = state.resume && state.resume.revision;
+      const q = rev != null ? `?revision=${encodeURIComponent(rev)}` : '';
+      const updated = await api(`/api/resumes/${state.rid}/photo${q}`, { method: 'DELETE' });
+      if (state.resume) {
+        if (updated.revision != null) state.resume.revision = updated.revision;
+        state.resume.updated_at = updated.updated_at;
+        const basics = state.resume.data.basics || (state.resume.data.basics = {});
+        delete basics.photo;
+      }
       render();
       toast('照片已移除');
     } catch (err) { toast('移除失败：' + err.message, true); }
@@ -776,7 +800,19 @@ async function blankResume() {
 const APP_STATUSES = ['意向', '已投递', '笔试', '一面', '二面', '终面', 'Offer', '已结束'];
 
 function applicationOf(jobId) {
-  return appState.items.find((item) => Number(item.job_id) === Number(jobId)) || null;
+  if (jobId === null || jobId === undefined) return null;
+  return appState.items.find((item) => item.job_id !== null && Number(item.job_id) === Number(jobId)) || null;
+}
+
+// 岗位 id 每次同步都会重排，优先用稳定键匹配；老记录没有 job_key 才退回 job_id
+function applicationOfJob(job) {
+  if (!job) return null;
+  const key = job.job_key;
+  if (key) {
+    const hit = appState.items.find((item) => item.job_key === key);
+    if (hit) return hit;
+  }
+  return applicationOf(job.id);
 }
 
 function applicationItemHTML(item) {
@@ -789,12 +825,14 @@ function applicationItemHTML(item) {
     : `<span class="app-company no-link" title="${isCampus ? '这条岗位没有原页链接' : isOff ? '这条岗位没有原文链接' : '这条岗位没有宣讲会链接'}">${company}</span>`;
   const when = (isCampus || isOff) ? (item.date ? `发布 ${item.date}` : '') : [item.date, item.time].filter(Boolean).join(' ');
   const meta = [item.school, when, isCampus ? '校内岗位' : isOff ? '非校内' : '宣讲会'].filter(Boolean).join(' · ');
+  // job_id 为 null 说明这条岗位已经从岗位池里下线，但投递记录本身要保留
+  const offline = item.job_id === null || item.job_id === undefined;
   const status = item.status || '已投递';
   const options = APP_STATUSES.includes(status) ? APP_STATUSES : [status].concat(APP_STATUSES);
   return `
     <li class="app-item${status === '意向' ? ' is-intent' : ''}" data-app="${item.id}">
       ${head}
-      <span class="app-title">${esc(item.title || '未标注岗位')}${status === '意向' ? '<span class="app-tag">意向</span>' : ''}</span>
+      <span class="app-title">${esc(item.title || '未标注岗位')}${status === '意向' ? '<span class="app-tag">意向</span>' : ''}${offline ? '<span class="app-tag">岗位已下线</span>' : ''}</span>
       ${meta ? `<span class="app-meta">${esc(meta)}</span>` : ''}
       <div class="app-row">
         <select class="app-status" data-app-status="${item.id}" title="更新投递状态">
@@ -927,7 +965,7 @@ function renderJdSource() {
   }
   $('#jdSourceTitle').textContent = job.title || '';
   const btn = $('#btnSaveApplication');
-  const rec = applicationOf(job.id);
+  const rec = applicationOfJob(job);
   const saved = !!rec;
   const status = rec ? (rec.status || '已投递') : '';
   btn.disabled = saved;
@@ -2601,7 +2639,7 @@ function jobCard(j) {
       ? [j.school, j.date ? `发布 ${j.date}` : '', j.city]
       : [j.school, [j.date, j.time].filter(Boolean).join(' '), j.loc]
   ).filter(Boolean).map(esc).join(' · ');
-  const rec = applicationOf(j.id);
+  const rec = applicationOfJob(j);
   const recStatus = rec ? (rec.status || '已投递') : '';
   const isIntent = recStatus === '意向';
   const addBtn = rec
