@@ -19,7 +19,7 @@ import argparse
 import json
 import os
 
-from .company_index import build
+from .company_index import build, build_lite
 from .render import write_page
 from .sources import PROVINCES, load_all
 
@@ -70,6 +70,10 @@ def main() -> int:
     merged = build(records)
     size = _write_json(os.path.join(STORE_DIR, "companies.json"), merged)
     print(f"[合并] {_summary(merged)}  → 岗位库/companies.json ({size/1048576:.1f} MB)")
+    lite = build_lite(merged)
+    lite_size = _write_json(os.path.join(STORE_DIR, "companies-lite.json"), lite)
+    print(f"[合并] 轻量投影（公司画像 + publish_id） → 岗位库/companies-lite.json "
+          f"({lite_size/1048576:.1f} MB，供简历工作台读取)")
 
     if args.merged_page and not args.no_page:
         html_size = write_page(

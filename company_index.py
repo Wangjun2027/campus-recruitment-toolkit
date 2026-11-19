@@ -96,6 +96,47 @@ def _ordered_unique(values) -> list[str]:
     return list(OrderedDict.fromkeys(v for v in values if v))
 
 
+def build_lite(index: dict) -> dict:
+    """轻量投影：只留公司画像 + publish_id 映射，给简历工作台读。
+
+    全量 companies.json 把每条岗位的职责/要求正文都塞进去了（当前 40MB）；
+    工作台只用公司元数据和 publish_id → company 的映射，读 40MB 只为建两张表太浪费。
+    页面仍读全量文件，这里只做一份瘦身副本，字段与全量保持一致。
+    """
+    companies: list[dict] = []
+    for c in index.get("companies") or []:
+        companies.append({
+            "id": c.get("id"),
+            "company_id": c.get("company_id", ""),
+            "name": c.get("name", ""),
+            "short": c.get("short", ""),
+            "property": c.get("property", ""),
+            "industry": c.get("industry", ""),
+            "industries": c.get("industries", []),
+            "scale": c.get("scale", ""),
+            "logo": c.get("logo", ""),
+            "cities": c.get("cities", []),
+            "schools": c.get("schools", []),
+            "provinces": c.get("provinces", []),
+            "kinds": c.get("kinds", []),
+            "job_count": c.get("job_count", 0),
+            "job_titles": c.get("job_titles", []),
+            "first_publish": c.get("first_publish", ""),
+            "last_publish": c.get("last_publish", ""),
+            "salary_min": c.get("salary_min"),
+            "salary_max": c.get("salary_max"),
+            "search": c.get("search", ""),
+            "publish_ids": [j.get("publish_id") for j in c.get("jobs") or [] if j.get("publish_id")],
+        })
+    return {
+        "schema_version": index.get("schema_version", SCHEMA_VERSION),
+        "generated_at": index.get("generated_at", ""),
+        "lite": True,
+        "stats": index.get("stats", {}),
+        "companies": companies,
+    }
+
+
 def build(records: list[dict], *, generated_at: str = "") -> dict:
     """记录列表 → 公司—岗位两级索引。"""
     raw_total = len(records)
