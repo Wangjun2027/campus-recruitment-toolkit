@@ -468,6 +468,7 @@ def _csu_description(text: str) -> str:
         pos = body.find(stop)
         if pos > 0:
             body = body[:pos]
+    body = re.sub(r"^(?:\s*(?:单位简介|联系方式)\s*)+", "", body.strip())
     return body.strip()[:2500]
 
 

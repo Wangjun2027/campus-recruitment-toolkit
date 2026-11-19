@@ -157,11 +157,12 @@ class TestDetailQuality(unittest.TestCase):
 
     def test_csu_description_strips_nav_and_footer(self):
         html = ("<div>中南大学就业信息网 登录 注册</div>"
-                "<div>职位说明：</div><div>岗位职责：负责产品设计</div>"
-                "<div>中南大学官方微信</div>")
+                "<div>职位说明：</div><div>单位简介</div><div>联系方式</div>"
+                "<div>岗位职责：负责产品设计</div><div>中南大学官方微信</div>")
         detail = campus._parse_csu_detail(html)
         self.assertIn("岗位职责：负责产品设计", detail["descript"])
         self.assertNotIn("登录", detail["descript"])
+        self.assertNotIn("单位简介", detail["descript"])
         self.assertNotIn("官方微信", detail["descript"])
 
     def test_merge_keeps_old_detail_when_new_is_rate_limited(self):
