@@ -88,7 +88,7 @@ def _short(url: str, limit: int = 90) -> str:
 
 
 def _context_for(host: str, insecure_hosts: tuple[str, ...]):
-    if insecure_hosts and host in insecure_hosts:
+    if insecure_hosts and host.lower() in {h.lower() for h in insecure_hosts}:
         with _TLS_LOCK:
             if host not in _TLS_WARNED:
                 _TLS_WARNED.add(host)
