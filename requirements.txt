@@ -1,0 +1,2 @@
+# 江西版 crawler.py 只用 Python 标准库（urllib / json / ssl），不需要安装任何第三方包。
+# 保留这个文件是为了和湖北版 / 湖南版的目录结构一致：pip install -r requirements.txt 不会装任何东西。
