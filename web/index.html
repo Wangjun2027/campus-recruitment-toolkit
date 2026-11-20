@@ -173,7 +173,26 @@
         </div>
         <span class="tb-sep"></span>
         <button class="btn btn-ghost" id="btnPreview" disabled><svg class="ic"><use href="#i-eye"/></svg>预览</button>
-        <button class="btn btn-primary" id="btnExport" disabled><svg class="ic"><use href="#i-download"/></svg>导出 DOCX</button>
+        <div class="menu-wrap export-wrap" id="exportWrap">
+          <button class="btn btn-export" id="btnExport" aria-haspopup="menu" aria-expanded="false" disabled>
+            <svg class="ic"><use href="#i-download"/></svg>
+            导出
+            <svg class="ic export-caret"><use href="#i-chevron"/></svg>
+          </button>
+          <div class="more-menu export-menu" id="exportMenu" role="menu" hidden>
+            <div class="more-menu-label">导出格式</div>
+            <button class="export-option" id="exportDocxBtn" role="menuitem" disabled>
+              <span class="eo-icon"><svg class="ic"><use href="#i-doc"/></svg></span>
+              <span class="eo-text"><b>Word 文档</b><em>.docx · 可继续编辑</em></span>
+              <span class="eo-ext">DOCX</span>
+            </button>
+            <button class="export-option" id="exportPdfBtn" role="menuitem" disabled>
+              <span class="eo-icon"><svg class="ic"><use href="#i-download"/></svg></span>
+              <span class="eo-text"><b>PDF 文件</b><em>.pdf · 固定版式，适合投递</em></span>
+              <span class="eo-ext">PDF</span>
+            </button>
+          </div>
+        </div>
       </div>
     </header>
 

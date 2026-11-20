@@ -420,6 +420,8 @@ function render() {
   $('#btnOnline').disabled = !has;
   $('#btnTata').disabled = !has;
   $('#btnExport').disabled = !has;
+  $('#exportDocxBtn').disabled = !has;
+  $('#exportPdfBtn').disabled = !has;
   $('#btnAnalyze').disabled = !has;
   $('#btnSnapshot').disabled = !has;
   $('#btnRewrite').disabled = !has || !state.sel;
@@ -824,7 +826,24 @@ function bindEvents() {
     }
     $('#apiBase').focus();
   });
-  $('#btnExport').addEventListener('click', exportDocx);
+  const closeExportMenu = () => {
+    $('#exportMenu').hidden = true;
+    $('#btnExport').setAttribute('aria-expanded', 'false');
+  };
+  $('#btnExport').addEventListener('click', (e) => {
+    e.stopPropagation();
+    if ($('#btnExport').disabled) return;
+    $('#moreMenu').hidden = true;
+    $('#btnMore').setAttribute('aria-expanded', 'false');
+    const open = $('#exportMenu').hidden;
+    $('#exportMenu').hidden = !open;
+    $('#btnExport').setAttribute('aria-expanded', open ? 'true' : 'false');
+  });
+  $('#exportMenu').addEventListener('click', (e) => {
+    if (e.target.closest('.export-option')) closeExportMenu();
+  });
+  $('#exportDocxBtn').addEventListener('click', exportDocx);
+  $('#exportPdfBtn').addEventListener('click', exportPdf);
   $('#previewPdf').addEventListener('click', exportPdf);
   $('#previewDocx').addEventListener('click', exportDocx);
   $('#btnTata').addEventListener('click', openTata);
@@ -908,6 +927,8 @@ function bindEvents() {
   });
   $('#btnMore').addEventListener('click', (e) => {
     e.stopPropagation();
+    $('#exportMenu').hidden = true;
+    $('#btnExport').setAttribute('aria-expanded', 'false');
     const menu = $('#moreMenu');
     menu.hidden = !menu.hidden;
     $('#btnMore').setAttribute('aria-expanded', menu.hidden ? 'false' : 'true');
@@ -920,6 +941,10 @@ function bindEvents() {
     if (!$('#moreWrap').contains(e.target)) {
       $('#moreMenu').hidden = true;
       $('#btnMore').setAttribute('aria-expanded', 'false');
+    }
+    if (!$('#exportWrap').contains(e.target)) {
+      $('#exportMenu').hidden = true;
+      $('#btnExport').setAttribute('aria-expanded', 'false');
     }
   });
   $('#btnLibrary').addEventListener('click', showLibrary);
@@ -981,6 +1006,8 @@ function bindEvents() {
       $$('.modal').forEach((m) => { m.hidden = true; });
       $('#moreMenu').hidden = true;
       $('#btnMore').setAttribute('aria-expanded', 'false');
+      $('#exportMenu').hidden = true;
+      $('#btnExport').setAttribute('aria-expanded', 'false');
     }
   });
 
@@ -1907,8 +1934,8 @@ function filenameFrom(resp, fallback) {
 }
 
 async function exportDocx(ev) {
-  const btn = (ev && ev.currentTarget) || $('#btnExport');
-  const label = btn.textContent;
+  const btn = (ev && ev.currentTarget) || $('#exportDocxBtn') || $('#btnExport');
+  const label = btn.innerHTML;
   btn.disabled = true;
   btn.textContent = '导出中…';
   try {
@@ -1929,14 +1956,14 @@ async function exportDocx(ev) {
     toast(e.message, true);
   } finally {
     btn.disabled = false;
-    btn.textContent = label;
+    btn.innerHTML = label;
   }
 }
 
-async function exportPdf() {
+async function exportPdf(ev) {
   if (!state.rid) return;
-  const btn = $('#previewPdf');
-  const label = btn.textContent;
+  const btn = (ev && ev.currentTarget) || $('#exportPdfBtn') || $('#previewPdf');
+  const label = btn.innerHTML;
   btn.disabled = true;
   btn.textContent = '排版中…';
   try {
@@ -1954,7 +1981,7 @@ async function exportPdf() {
     toast(e.message, true);
   } finally {
     btn.disabled = false;
-    btn.textContent = label;
+    btn.innerHTML = label;
   }
 }
 
@@ -3548,7 +3575,7 @@ boot();
       case 'design': if (!needsResume('#btnDesign')) $('#btnDesign').click(); break;
       case 'online': if (!needsResume('#btnOnline')) $('#btnOnline').click(); break;
       case 'preview': if (!needsResume('#btnPreview')) $('#btnPreview').click(); break;
-      case 'export': if (!needsResume('#btnExport')) $('#btnExport').click(); break;
+      case 'export': if (!needsResume('#btnExport')) exportDocx(); break;
       case 'snapshot': {
         const tab = $('.rail-tab[data-rail-tab="versions"]');
         if (tab) tab.click();

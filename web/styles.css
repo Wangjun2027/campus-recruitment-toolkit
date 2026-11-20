@@ -2323,6 +2323,44 @@ body.rail-collapsed .nav-group-rail { display: none; }
 .menu-item:hover { background: var(--surface-muted); color: var(--ink); }
 .menu-item:disabled { opacity: .45; cursor: not-allowed; }
 
+/* 顶栏导出：入口更克制，DOCX / PDF 放在同一个菜单里 */
+.btn-export {
+  border-color: rgba(79, 123, 247, .2);
+  background: var(--brand-soft);
+  color: var(--brand-ink);
+  font-weight: 600;
+  box-shadow: none;
+}
+.btn-export:hover {
+  border-color: rgba(79, 123, 247, .34);
+  background: rgba(79, 123, 247, .14);
+  color: var(--brand-ink);
+  box-shadow: none;
+}
+.btn-export .export-caret { width: 13px; height: 13px; margin-left: 1px; opacity: .72; }
+.export-menu { min-width: 286px; padding: 7px; }
+.export-option {
+  width: 100%;
+  display: flex; align-items: center; gap: 10px;
+  padding: 9px 9px;
+  border-radius: 9px;
+  text-align: left;
+}
+.export-option:hover { background: var(--surface-muted); }
+.export-option:disabled { opacity: .45; cursor: not-allowed; }
+.eo-icon {
+  width: 32px; height: 32px; flex: none;
+  display: grid; place-items: center;
+  border-radius: 9px;
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+.eo-icon .ic { width: 16px; height: 16px; }
+.eo-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.eo-text b { font-size: 12.5px; font-weight: 600; color: var(--ink); }
+.eo-text em { font-style: normal; font-size: 10.5px; color: var(--muted); }
+.eo-ext { flex: none; font-family: var(--font-mono); font-size: 9px; letter-spacing: .08em; color: var(--faint); }
+
 .save-chip .dot {
   width: 5px; height: 5px; border-radius: 50%;
   background: currentColor;
