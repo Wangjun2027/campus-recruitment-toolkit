@@ -323,6 +323,13 @@ body.rail-collapsed .shell { margin-left: 84px; }
   transition: border-color .18s, box-shadow .18s;
 }
 .search-trigger:hover { border-color: #c3d3ef; box-shadow: 0 2px 10px -4px rgba(19, 50, 120, .18); }
+.search-trigger:focus,
+.search-trigger:focus-visible {
+  outline: none;
+  border-color: #b7cbf2;
+  box-shadow: 0 0 0 3px rgba(59, 110, 246, .08);
+  transition: none;
+}
 .search-trigger span { flex: 1; min-width: 0; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 kbd {
   font-family: var(--font-mono); font-size: 10px; line-height: 1;
@@ -335,14 +342,18 @@ kbd {
 .save-chip {
   display: flex; align-items: center; gap: 7px;
   height: 28px; padding: 0 10px;
+  border: 1px solid var(--line-2);
   border-radius: 99px;
-  background: var(--ok-soft);
-  color: var(--ok);
+  background: var(--surface-muted);
+  color: var(--muted);
   font-size: 11.5px; white-space: nowrap;
 }
 .save-chip i { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
-.save-chip.is-busy { background: var(--warn-soft); color: var(--warn); }
+.save-chip .dot { background: var(--ok); }
+.save-chip.is-busy { background: var(--warn-soft); border-color: transparent; color: var(--warn); }
 .save-chip.is-busy i { animation: blink .8s infinite; }
+.save-chip.is-err { background: var(--danger-soft); border-color: transparent; color: var(--danger); }
+.save-chip.is-err .dot { background: var(--danger); }
 @keyframes blink { 50% { opacity: .2; } }
 
 /* ===================== 按钮 / 表单 ===================== */
@@ -2324,18 +2335,29 @@ body.rail-collapsed .nav-group-rail { display: none; }
 .menu-item:disabled { opacity: .45; cursor: not-allowed; }
 
 /* 顶栏导出：入口更克制，DOCX / PDF 放在同一个菜单里 */
-.btn-export {
-  border-color: rgba(79, 123, 247, .2);
-  background: var(--brand-soft);
+.btn.btn-export {
+  border-color: #d8e4fb;
+  background: #eaf1ff;
   color: var(--brand-ink);
   font-weight: 600;
-  box-shadow: none;
+  box-shadow: 0 4px 12px -10px rgba(59, 110, 246, .55);
+  transition: none;
 }
-.btn-export:hover {
-  border-color: rgba(79, 123, 247, .34);
-  background: rgba(79, 123, 247, .14);
+.btn.btn-export:hover {
+  border-color: #c5d8f8;
+  background: #dfeaff;
   color: var(--brand-ink);
-  box-shadow: none;
+  box-shadow: 0 6px 16px -10px rgba(59, 110, 246, .65);
+}
+[data-theme="dark"] .btn.btn-export {
+  border-color: rgba(124, 150, 255, .26);
+  background: rgba(79, 123, 247, .18);
+  color: #d6e2ff;
+}
+[data-theme="dark"] .btn.btn-export:hover {
+  border-color: rgba(124, 150, 255, .4);
+  background: rgba(79, 123, 247, .26);
+  color: #fff;
 }
 .btn-export .export-caret { width: 13px; height: 13px; margin-left: 1px; opacity: .72; }
 .export-menu { min-width: 286px; padding: 7px; }
@@ -2363,7 +2385,7 @@ body.rail-collapsed .nav-group-rail { display: none; }
 
 .save-chip .dot {
   width: 5px; height: 5px; border-radius: 50%;
-  background: currentColor;
+  background: var(--ok);
   flex: none;
 }
 .save-chip .dot.busy { animation: blink .8s infinite; }

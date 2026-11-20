@@ -842,8 +842,20 @@ function bindEvents() {
   $('#exportMenu').addEventListener('click', (e) => {
     if (e.target.closest('.export-option')) closeExportMenu();
   });
-  $('#exportDocxBtn').addEventListener('click', exportDocx);
-  $('#exportPdfBtn').addEventListener('click', exportPdf);
+  const runExport = (kind, ev) => {
+    closeExportMenu();
+    const top = $('#btnExport');
+    const label = top.innerHTML;
+    top.disabled = true;
+    top.textContent = kind === 'pdf' ? '生成 PDF…' : '导出中…';
+    const task = kind === 'pdf' ? exportPdf(ev) : exportDocx(ev);
+    Promise.resolve(task).finally(() => {
+      top.disabled = false;
+      top.innerHTML = label;
+    });
+  };
+  $('#exportDocxBtn').addEventListener('click', (e) => runExport('docx', e));
+  $('#exportPdfBtn').addEventListener('click', (e) => runExport('pdf', e));
   $('#previewPdf').addEventListener('click', exportPdf);
   $('#previewDocx').addEventListener('click', exportDocx);
   $('#btnTata').addEventListener('click', openTata);
