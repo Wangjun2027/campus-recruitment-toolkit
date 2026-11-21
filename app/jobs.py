@@ -22,6 +22,7 @@ import threading
 import time
 from contextlib import contextmanager
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 
 from . import companies as company_index, db, llm
@@ -710,8 +711,12 @@ def stats() -> dict:
 
 def rows(school: str = "", keyword: str = "", kind: str = "",
          limit: int = 120, offset: int = 0, status: str = "",
-         columns: str = "*") -> tuple[list[dict], int]:
-    """按条件取岗位。columns 可收窄投影：带简历排序时不读职责正文，省一半内存。"""
+         columns: str = "*", with_past: bool = True) -> tuple[list[dict], int]:
+    """按条件取岗位。columns 可收窄投影：带简历排序时不读职责正文，省一半内存。
+
+    with_past=False 供排序/预热这种全池路径用：它们只拿分数，不看「是否已开场」，
+    而 is_past 要对每条岗位跑一次 strptime（实测 3.7 万条约 0.36s）。
+    """
     if kind == "校内岗位":
         kind = KIND_CAMPUS
     sql = f"SELECT {columns} FROM jobs"
@@ -756,7 +761,8 @@ def rows(school: str = "", keyword: str = "", kind: str = "",
     out = []
     for r in rows:
         item = dict(r)
-        item["past"] = 1 if is_past(item.get("date", ""), item.get("time", "")) else 0
+        if with_past:
+            item["past"] = 1 if is_past(item.get("date", ""), item.get("time", "")) else 0
         out.append(item)
     return out, total
 
@@ -839,21 +845,30 @@ _BROAD_MAJOR_WORDS = {"理工", "工科", "理科", "文科", "经管", "管理"
 _UNLIMITED_MAJORS = {"不限", "不限专业", "专业不限"}
 
 
+_MAJOR_PAREN_RE = re.compile(r"[（(][^）)]*[）)]")
+_MAJOR_SUFFIX_RE = re.compile(r"(大类|类|专业)$")
+_MAJOR_SPLIT_RE = re.compile("、")
+_BROAD_TAIL_RE = re.compile(r"(?:类|门类)$")
+
+
+@lru_cache(maxsize=8192)
 def _norm_major(name: str) -> str:
-    name = re.sub(r"[（(][^）)]*[）)]", "", name or "")
-    name = re.sub(r"(大类|类|专业)$", "", name.strip())
+    """专业名归一。全池打分时调用 43 万次，去掉括号/后缀的结果高度重复，
+    缓存后省掉约 1.4s 的 re.sub 开销（实测 profile：436944 次、1.46s）。"""
+    name = _MAJOR_PAREN_RE.sub("", name or "")
+    name = _MAJOR_SUFFIX_RE.sub("", name.strip())
     return name.strip()
 
 
 def job_major_items(raw: str) -> list[str]:
     """岗位需求专业 → 列表。「不限专业」归一成空列表，交给「专业不限」分支。"""
-    items = [m.strip() for m in re.split(r"、", raw or "") if m.strip()]
+    items = [m.strip() for m in _MAJOR_SPLIT_RE.split(raw or "") if m.strip()]
     return [m for m in items if _norm_major(m) and _norm_major(m) not in _UNLIMITED_MAJORS]
 
 
 def _is_broad_major(item: str) -> bool:
     text = (item or "").strip()
-    return bool(re.search(r"(?:类|门类)$", text)) or _norm_major(text) in _BROAD_MAJOR_WORDS
+    return bool(_BROAD_TAIL_RE.search(text)) or _norm_major(text) in _BROAD_MAJOR_WORDS
 
 
 def major_match_items(resume: str, job_majors: list[str]) -> tuple[list[str], list[str]]:
@@ -895,6 +910,7 @@ def _degree_need(text: str) -> int:
 _UNLIMITED_RE = re.compile(r"(?:不限|无要求|无此要求|均可)")
 
 
+@lru_cache(maxsize=8192)
 def _degree_state(raw: str) -> tuple[str, int]:
     """岗位学历要求 → (状态, 门槛等级)。状态：missing / unlimited / required / unparsed。"""
     text = (raw or "").strip()
@@ -908,8 +924,13 @@ def _degree_state(raw: str) -> tuple[str, int]:
     return "unparsed", 0
 
 
+@lru_cache(maxsize=8192)
 def job_major_state(raw: str) -> tuple[list[str], str]:
-    """岗位专业要求 → (专业列表, 状态 specified / unlimited / missing / unparsed)。"""
+    """岗位专业要求 → (专业列表, 状态 specified / unlimited / missing / unparsed)。
+
+    岗位侧字段在库里高度重复（同一个专业要求挂几十条岗位），按原文缓存；
+    返回值只读，调用方不要原地修改列表。
+    """
     text = (raw or "").strip()
     if not text:
         return [], "missing"
@@ -925,28 +946,31 @@ def job_major_state(raw: str) -> tuple[list[str], str]:
 # 不做归一化时，简历写「长沙市」、岗位写「长沙」互为子串不成立，工作地会被判 unknown。
 _CITY_SPLIT_RE = re.compile(r"[、,，/／|｜;；]+")
 _CITY_TAIL_RE = re.compile(r"(?:特别行政区|自治区|自治州|地区|省|市|区|县)$")
+_CITY_DASH_SPLIT_RE = re.compile(r"[-—–·]")
+_CITY_WS_RE = re.compile(r"\s+")
 _NATIONWIDE_WORDS = {"全国", "全国各地", "全国范围", "多地", "不限", "不限城市", "不限地点"}
 
 
-def normalize_city(text: str) -> dict:
-    """城市文本 → {"cities": [...], "nationwide": bool}。
+@lru_cache(maxsize=8192)
+def _normalize_city(text: str) -> tuple[tuple[str, ...], bool]:
+    """城市归一的缓存实现：返回 (城市元组, 是否全国)。
 
-    去「市/省/区/县」后缀、拆多城市、识别「全国/不限」。只做归一，不做省份补全，
-    避免把「长沙」和「湖南」当成同一个词。
+    整池打分时同一批城市字符串会被查上万次，逐次跑三段正则不划算；
+    缓存值不可变，公开的 normalize_city 再转成独立 dict，调用方随便改。
     """
     raw = (text or "").strip()
     if not raw:
-        return {"cities": [], "nationwide": False}
+        return (), False
     cities: list[str] = []
     nationwide = False
     for token in (t.strip() for t in _CITY_SPLIT_RE.split(raw)):
         if not token:
             continue
-        token = re.sub(r"\s+", "", token)
+        token = _CITY_WS_RE.sub("", token)
         if token in _NATIONWIDE_WORDS:
             nationwide = True
             continue
-        for part in re.split(r"[-—–·]", token):
+        for part in _CITY_DASH_SPLIT_RE.split(token):
             part = part.strip()
             while part:
                 trimmed = _CITY_TAIL_RE.sub("", part)
@@ -955,7 +979,17 @@ def normalize_city(text: str) -> dict:
                 part = trimmed
             if part and part not in cities:
                 cities.append(part)
-    return {"cities": cities, "nationwide": nationwide}
+    return tuple(cities), nationwide
+
+
+def normalize_city(text: str) -> dict:
+    """城市文本 → {"cities": [...], "nationwide": bool}。
+
+    去「市/省/区/县」后缀、拆多城市、识别「全国/不限」。只做归一，不做省份补全，
+    避免把「长沙」和「湖南」当成同一个词。
+    """
+    cities, nationwide = _normalize_city((text or "").strip())
+    return {"cities": list(cities), "nationwide": nationwide}
 
 
 def city_match(resume_city: str, job_city: str) -> tuple[str, str]:
@@ -979,6 +1013,10 @@ _EN_SIX = re.compile(r"cet[-_ ]?6|cet6|大学英语六级|英语六级|六级|�
 _EN_FOUR = re.compile(r"cet[-_ ]?4|cet4|大学英语四级|英语四级|四级", re.I)
 
 
+_EN_LEVEL_ANY = re.compile(r"cet|四级|六级|专[业八]|tem[-_ ]?[468]", re.I)
+_EN_SPLIT_RE = re.compile(r"[。；;\n，,、/|]")
+
+
 def english_level(text: str) -> int:
     """文本里的英语等级：0 未写 / 4 四级 / 6 六级（专八按六级计）。
 
@@ -986,11 +1024,17 @@ def english_level(text: str) -> int:
     当成硬条件。招聘公告里的「优先」由调用方另行排除。
     """
     raw = str(text or "")
+    # 先粗筛一次：没有具体等级词（只有「英语良好」之类）就直接返回，省掉两次正则
+    if not _EN_LEVEL_ANY.search(raw):
+        return 0
     if _EN_SIX.search(raw):
         return 6
     if _EN_FOUR.search(raw):
         return 4
     return 0
+
+
+_EN_SPLIT_RE = re.compile(r"[。；;\n，,、/|]")
 
 
 def job_english_need(job: dict) -> tuple[int, str]:
@@ -1000,8 +1044,11 @@ def job_english_need(job: dict) -> tuple[int, str]:
     同一段里出现多个等级取最高。只看任职要求/职位描述/关键词/标题，不看福利。
     """
     text = " ".join(str(job.get(k) or "") for k in ("require", "descript", "keywords", "title"))
+    # 绝大多数岗位根本没提四六级；先整段粗筛一次，避免逐段跑几百次正则
+    if not _EN_LEVEL_ANY.search(text):
+        return 0, ""
     best, evidence = 0, ""
-    for segment in re.split(r"[。；;\n，,、/|]", text):
+    for segment in _EN_SPLIT_RE.split(text):
         level = english_level(segment)
         if not level:
             continue
@@ -1028,7 +1075,25 @@ def resume_context(data: dict) -> dict:
         "level_word": level_word,
         "city": (basics.get("intent_city") or basics.get("city") or "").strip(),
         "english": english_level(text),
+        # 术语是否出现在简历里：整池打分时同一批术语会被查几万次，缓存一次结果
+        "hits": {},
     }
+
+
+def _term_hit(ctx: dict, term: str) -> bool:
+    """术语是否命中简历，按 ctx 缓存结果。
+
+    实测全池 3.7 万条要跑 8.7 万次 _contains，其中大量术语重复；缓存后每个术语
+    只对全文搜一次，省掉约 1.2s。
+    """
+    hits = ctx.get("hits")
+    if hits is None:
+        hits = ctx["hits"] = {}
+    found = hits.get(term)
+    if found is None:
+        found = _contains(ctx["text"], term)
+        hits[term] = found
+    return found
 
 
 # ---- 打分开销的缓存层 ----
@@ -1045,6 +1110,9 @@ _RANK_COLUMNS = "id,degree,majors,city,title,require,descript,keywords,terms,dat
 _PREWARM_LOCK = threading.Lock()
 _PREWARMING: set[str] = set()
 _PREWARMED: set[str] = set()
+# 预热分片：每片约 0.1s 计算量，片间 sleep 让出 GIL 给请求处理线程
+_WARM_CHUNK = 1000
+_WARM_YIELD = 0.01
 
 
 def _pool_key(conn=None) -> str:
@@ -1067,15 +1135,20 @@ def _cache_for(ctx: dict) -> dict:
     """取当前 (岗位池, 简历) 的缓存。
 
     术语只取决于岗位本身，换简历时保留；分数与排序结果随简历失效。
-    状态只在锁内改动，避免并发冷查询把字典改坏。
+    换简历/换池时整块替换 dict 而不是原地 update：后台预热线程可能还拿着旧
+    dict 在写，原地改会让它把 A 简历的分数写进 B 简历的缓存；换对象后旧线程
+    写的是没人读的孤儿，最多浪费一点 CPU。
     """
+    global _CACHE_STATE
     pool, resume = _pool_key(), _resume_key(ctx)
     with _CACHE_LOCK:
         if _CACHE_STATE["pool"] != pool:
-            _CACHE_STATE.update(pool=pool, resume=resume, scores={}, terms={}, queries={})
+            _CACHE_STATE = {"pool": pool, "resume": resume,
+                            "scores": {}, "terms": {}, "queries": {}}
         elif _CACHE_STATE["resume"] != resume:
-            _CACHE_STATE.update(resume=resume, scores={}, queries={})
-    return _CACHE_STATE
+            _CACHE_STATE = {"pool": pool, "resume": resume,
+                            "scores": {}, "terms": _CACHE_STATE["terms"], "queries": {}}
+        return _CACHE_STATE
 
 
 def _job_terms(job: dict) -> list[str]:
@@ -1110,11 +1183,16 @@ def _cached_terms(job: dict, state: dict) -> list[str]:
 
 
 def _cached_score(data: dict, job: dict, ctx: dict, state: dict) -> dict:
+    """缓存排序用的紧凑打分结果（score/verdict/coverage）。
+
+    整池 3.7 万条只需要分数来排序，门槛文案只给当前页 40 条看；
+    旧版把带 gates 的完整结果全缓存，内存和构造成本都浪费在没人看的数据上。
+    """
     jid = job.get("id")
     with _CACHE_LOCK:
         hit = state["scores"].get(jid)
     if hit is None:
-        hit = match_one(data, job, ctx, terms=_cached_terms(job, state))
+        hit = rank_one(job, ctx, terms=_cached_terms(job, state))
         with _CACHE_LOCK:
             state["scores"][jid] = hit
     return hit
@@ -1128,11 +1206,27 @@ def warm_resume(data: dict, limit: int = 0) -> dict:
     t0 = time.perf_counter()
     ctx = resume_context(data)
     state = _cache_for(ctx)
-    items, total = rows(limit=limit or 100000, columns=_RANK_COLUMNS)
+    items, total = rows(limit=limit or 100000, columns=_RANK_COLUMNS, with_past=False)
+    with _CACHE_LOCK:
+        done = len(state["scores"])
+    if total and done >= total:
+        # 用户先点了「岗位发现」，查询已经把全池分数算完，这里不用再跑一遍
+        return {"resume": _resume_key(ctx), "pool": state["pool"],
+                "scored": 0, "total": total, "skipped": True,
+                "seconds": round(time.perf_counter() - t0, 3)}
     scored = 0
-    for job in items:
+    for idx, job in enumerate(items, 1):
         _cached_score(data, job, ctx, state)
         scored += 1
+        if idx % _WARM_CHUNK == 0:
+            if _CACHE_STATE is not state:
+                # 预热期间用户换了简历：旧 state 已经没人读，继续算纯属浪费 CPU
+                return {"resume": _resume_key(ctx), "pool": state["pool"],
+                        "scored": scored, "total": total, "aborted": True,
+                        "seconds": round(time.perf_counter() - t0, 3)}
+            # 每算 1000 条约 0.1s，主动让出 GIL：否则首屏 /api/* 要排在预热后面，
+            # 实测旧版一次全池预热会把 /api/health 拖到 3.6s 才返回。
+            time.sleep(_WARM_YIELD)
     return {"resume": _resume_key(ctx), "pool": state["pool"],
             "scored": scored, "total": total,
             "seconds": round(time.perf_counter() - t0, 3)}
@@ -1152,7 +1246,8 @@ def warm_async(data: dict) -> bool:
     def _run():
         try:
             result = warm_resume(data)
-            print(f"[jobs] 预热完成：{result['scored']} 条 / {result['seconds']}s")
+            note = "，已有缓存跳过" if result.get("skipped") else ""
+            print(f"[jobs] 预热完成：{result['scored']} 条 / {result['seconds']}s{note}")
             with _PREWARM_LOCK:
                 _PREWARMED.add(key)
         except Exception as exc:  # noqa: BLE001 预热失败只影响速度，不影响结果
@@ -1180,101 +1275,47 @@ def _jobs_by_ids(ids: list[int]) -> dict[int, dict]:
     return {row["id"]: dict(row) for row in rows}
 
 
-def match_one(data: dict, job: dict, ctx: dict | None = None, terms: list[str] | None = None) -> dict:
-    """岗位 → 简历打分。门槛先行，再算维度。ctx 由 resume_context() 预计算。
+def _score_core(job: dict, ctx: dict, terms: list[str] | None = None) -> dict:
+    """打分的共同内核：只算状态与分数，不构造给用户看的门槛文案。
 
-    缺失值语义见 _degree_state / job_major_state：岗位没提供数据时不再当「不限」
-    给正分，也不按零分惩罚，统一记 50 分中性值并标 unknown；返回 coverage 说明
-    四个维度里有几个真有数据，前端据此提示「分数仅供参考」。
+    整池排序要跑 3.7 万次，match_one 里那一堆 dict/中文说明只在当前页 40 条
+    真正展示时才需要；ranking 走这里，卡片再用 match_one 组装。
     """
-    ctx = ctx or resume_context(data)
-    text = ctx["text"]
     major = ctx["major"]
-    level, level_word = ctx["level"], ctx["level_word"]
-    resume_city = ctx["city"]
+    level = ctx["level"]
     resume_en = ctx.get("english", 0)
 
-    gates: list[dict] = []
     degree_state, need = _degree_state(job.get("degree", ""))
-    if degree_state == "missing":
-        gates.append({"name": "学历", "requirement": "未提供", "status": "unknown",
-                      "note": "岗位数据没有学历要求（不等于不限），该维度按中性计"})
-    elif degree_state == "unlimited":
-        gates.append({"name": "学历", "requirement": job["degree"], "status": "pass",
-                      "note": "岗位不限学历"})
-    elif degree_state == "unparsed":
-        gates.append({"name": "学历", "requirement": job["degree"], "status": "unknown",
-                      "note": "学历要求写法无法解析，该维度按中性计"})
-    elif level >= need:
-        gates.append({"name": "学历", "requirement": job["degree"], "status": "pass",
-                      "note": f"简历为{level_word or '未标明学历'}"})
-    elif level == 0:
-        gates.append({"name": "学历", "requirement": job["degree"], "status": "unknown",
-                      "note": "简历没写学历，补上后才能判断"})
-    else:
-        gates.append({"name": "学历", "requirement": job["degree"], "status": "fail",
-                      "note": f"简历为{level_word}，低于岗位要求"})
-
     job_majors, major_job_state = job_major_state(job.get("majors") or "")
+
     major_status = "unknown"
+    major_hits: list[str] = []
+    major_broad: list[str] = []
     if major_job_state == "missing":
-        gates.append({"name": "专业", "requirement": "未提供", "status": "unknown",
-                      "note": "岗位数据没有专业要求（不等于不限），该维度按中性计"})
         major_status = "missing"
     elif major_job_state == "unlimited":
-        gates.append({"name": "专业", "requirement": "不限", "status": "pass",
-                      "note": "岗位不限专业"})
         major_status = "unlimited"
     elif major_job_state == "unparsed":
-        gates.append({"name": "专业", "requirement": "未提供", "status": "unknown",
-                      "note": "专业要求写法无法解析，该维度按中性计"})
         major_status = "missing"
     elif not major:
-        gates.append({"name": "专业", "requirement": "、".join(job_majors[:3]),
-                      "status": "unknown", "note": "简历没识别到专业，在教育经历里补一句"})
         major_status = "no_resume"
     else:
-        hits, broad = major_match_items(major, job_majors)
-        if hits:
-            # 只列命中的条目：原来固定写前 3 条，会把真正命中的那条藏起来，看着像误判
-            gates.append({"name": "专业", "requirement": "、".join(hits[:3]), "status": "pass",
-                          "note": f"简历专业：{major}，命中「{'、'.join(hits[:3])}」"})
+        major_hits, major_broad = major_match_items(major, job_majors)
+        if major_hits:
             major_status = "pass"
-        elif broad:
-            gates.append({"name": "专业", "requirement": "、".join(broad[:2]), "status": "unknown",
-                          "note": f"简历专业是{major}，岗位只写了大类「{'、'.join(broad[:2])}」，"
-                                  "是否覆盖需自行确认"})
+        elif major_broad:
             major_status = "broad"
         else:
             # 专业是硬门槛：明确限了专业而简历不在其中，按不通过处理。
-            # 「大类对得上」的情况已经走上面的 broad 分支，只标待确认，不误杀。
-            gates.append({"name": "专业", "requirement": "、".join(job_majors[:3]), "status": "fail",
-                          "note": f"简历专业是{major}，不在需求专业内；跨专业投递需自行确认"})
+            # 「大类对得上」的情况已经走 broad 分支，只标待确认，不误杀。
             major_status = "mismatch"
 
-    # 英语四六级：排在学历/专业之后、工作地之前，是第三道硬门槛
     en_need, en_evidence = job_english_need(job)
-    if en_need:
-        label = "英语六级" if en_need == 6 else "英语四级"
-        if not resume_en:
-            gates.append({"name": "英语", "requirement": label, "status": "unknown",
-                          "note": f"简历未写四六级成绩；岗位明确要求{label}，补上后才能判断"})
-        elif resume_en >= en_need:
-            gates.append({"name": "英语", "requirement": label, "status": "pass",
-                          "note": f"简历为{'英语六级' if resume_en == 6 else '英语四级'}"})
-        else:
-            gates.append({"name": "英语", "requirement": label, "status": "fail",
-                          "note": f"简历为英语四级，低于岗位要求的{label}（依据：{en_evidence}）"})
-
     job_city = (job.get("city") or "").strip()
-    city_state, city_note = city_match(resume_city, job_city)
-    gates.append({"name": "工作地", "requirement": job_city or "未提供",
-                  "status": "pass" if city_state in ("pass", "nationwide") else "unknown",
-                  "note": city_note})
+    city_state, city_note = city_match(ctx["city"], job_city)
 
-    # 岗位全文的术语，和简历文本比对；terms 由缓存层预计算，避免每条岗位重跑正则
     terms = _job_terms(job) if terms is None else terms
-    hit = [t for t in terms if _contains(text, t)]
+    hit = [t for t in terms if _term_hit(ctx, t)]
     if terms:
         cover = round(len(hit) / len(terms) * 100)
         # 术语太少时命中率不可信（土木、材料这类岗位现有的词表本来就抽不出几个词），
@@ -1303,7 +1344,10 @@ def match_one(data: dict, job: dict, ctx: dict | None = None, terms: list[str] |
                   "no_resume": 50, "missing": 50}[city_state]
 
     score = round(keyword_score * 0.20 + major_score * 0.45 + degree_score * 0.20 + city_score * 0.15)
-    gate_failed = any(g["status"] == "fail" for g in gates)
+    # 与原 gates 里的三处 fail 完全等价：学历低一档、专业不符、英语不够
+    degree_fail = degree_state == "required" and level > 0 and level < need
+    english_fail = bool(en_need) and bool(resume_en) and resume_en < en_need
+    gate_failed = degree_fail or major_status == "mismatch" or english_fail
 
     # 四个维度里真拿到岗位数据的有几个；缺数据的维度权重不计入「有据可依」的部分
     known_dims = (
@@ -1315,14 +1359,135 @@ def match_one(data: dict, job: dict, ctx: dict | None = None, terms: list[str] |
     known_weight = sum(w for w, ok in zip((20, 45, 15, 20), known_dims) if ok)
 
     return {
+        "raw_score": score,
         "score": 0 if gate_failed else score,
-        "verdict": _verdict(score, gate_failed),
+        "gate_failed": gate_failed,
+        "degree_state": degree_state,
+        "need": need,
+        "job_majors": job_majors,
+        "major_job_state": major_job_state,
+        "major_status": major_status,
+        "major_hits": major_hits,
+        "major_broad": major_broad,
+        "en_need": en_need,
+        "en_evidence": en_evidence,
+        "job_city": job_city,
+        "city_state": city_state,
+        "city_note": city_note,
+        "terms": terms,
+        "hit": hit,
+        "keyword_score": keyword_score,
+        "coverage": {"known": sum(known_dims), "total": 4, "percent": known_weight},
+    }
+
+
+def rank_one(job: dict, ctx: dict, terms: list[str] | None = None) -> dict:
+    """排序用紧凑打分结果：只有分数/判定/覆盖度，不含门槛文案。"""
+    core = _score_core(job, ctx, terms)
+    return {
+        "score": core["score"],
+        "verdict": _verdict(core["raw_score"], core["gate_failed"]),
+        "keyword_score": core["keyword_score"],
+        "terms": len(core["terms"]),
+        "coverage": core["coverage"],
+    }
+
+
+def match_one(data: dict, job: dict, ctx: dict | None = None, terms: list[str] | None = None) -> dict:
+    """岗位 → 简历打分（含门槛明细）。ctx 由 resume_context() 预计算。
+
+    缺失值语义见 _degree_state / job_major_state：岗位没提供数据时不再当「不限」
+    给正分，也不按零分惩罚，统一记 50 分中性值并标 unknown；返回 coverage 说明
+    四个维度里有几个真有数据，前端据此提示「分数仅供参考」。
+    """
+    ctx = ctx or resume_context(data)
+    core = _score_core(job, ctx, terms)
+    job_majors = core["job_majors"]
+    major_status = core["major_status"]
+    hits, broad = core["major_hits"], core["major_broad"]
+    major = ctx["major"]
+    level = ctx["level"]
+    resume_en = ctx.get("english", 0)
+    job_degree = job.get("degree", "")
+    job_city = core["job_city"]
+    city_state, city_note = core["city_state"], core["city_note"]
+    en_need, en_evidence = core["en_need"], core["en_evidence"]
+
+    gates: list[dict] = []
+    degree_state, need = core["degree_state"], core["need"]
+    level_word = ctx["level_word"]
+    if degree_state == "missing":
+        gates.append({"name": "学历", "requirement": "未提供", "status": "unknown",
+                      "note": "岗位数据没有学历要求（不等于不限），该维度按中性计"})
+    elif degree_state == "unlimited":
+        gates.append({"name": "学历", "requirement": job_degree, "status": "pass",
+                      "note": "岗位不限学历"})
+    elif degree_state == "unparsed":
+        gates.append({"name": "学历", "requirement": job_degree, "status": "unknown",
+                      "note": "学历要求写法无法解析，该维度按中性计"})
+    elif level >= need:
+        gates.append({"name": "学历", "requirement": job_degree, "status": "pass",
+                      "note": f"简历为{level_word or '未标明学历'}"})
+    elif level == 0:
+        gates.append({"name": "学历", "requirement": job_degree, "status": "unknown",
+                      "note": "简历没写学历，补上后才能判断"})
+    else:
+        gates.append({"name": "学历", "requirement": job_degree, "status": "fail",
+                      "note": f"简历为{level_word}，低于岗位要求"})
+
+    major_job_state = core["major_job_state"]
+    if major_job_state == "missing":
+        gates.append({"name": "专业", "requirement": "未提供", "status": "unknown",
+                      "note": "岗位数据没有专业要求（不等于不限），该维度按中性计"})
+    elif major_job_state == "unlimited":
+        gates.append({"name": "专业", "requirement": "不限", "status": "pass",
+                      "note": "岗位不限专业"})
+    elif major_job_state == "unparsed":
+        gates.append({"name": "专业", "requirement": "未提供", "status": "unknown",
+                      "note": "专业要求写法无法解析，该维度按中性计"})
+    elif major_status == "no_resume":
+        gates.append({"name": "专业", "requirement": "、".join(job_majors[:3]),
+                      "status": "unknown", "note": "简历没识别到专业，在教育经历里补一句"})
+    elif hits:
+        # 只列命中的条目：原来固定写前 3 条，会把真正命中的那条藏起来，看着像误判
+        gates.append({"name": "专业", "requirement": "、".join(hits[:3]), "status": "pass",
+                      "note": f"简历专业：{major}，命中「{'、'.join(hits[:3])}」"})
+    elif broad:
+        gates.append({"name": "专业", "requirement": "、".join(broad[:2]), "status": "unknown",
+                      "note": f"简历专业是{major}，岗位只写了大类「{'、'.join(broad[:2])}」，"
+                              "是否覆盖需自行确认"})
+    else:
+        gates.append({"name": "专业", "requirement": "、".join(job_majors[:3]), "status": "fail",
+                      "note": f"简历专业是{major}，不在需求专业内；跨专业投递需自行确认"})
+
+    # 英语四六级：排在学历/专业之后、工作地之前，是第三道硬门槛
+    if en_need:
+        label = "英语六级" if en_need == 6 else "英语四级"
+        if not resume_en:
+            gates.append({"name": "英语", "requirement": label, "status": "unknown",
+                          "note": f"简历未写四六级成绩；岗位明确要求{label}，补上后才能判断"})
+        elif resume_en >= en_need:
+            gates.append({"name": "英语", "requirement": label, "status": "pass",
+                          "note": f"简历为{'英语六级' if resume_en == 6 else '英语四级'}"})
+        else:
+            gates.append({"name": "英语", "requirement": label, "status": "fail",
+                          "note": f"简历为英语四级，低于岗位要求的{label}（依据：{en_evidence}）"})
+
+    gates.append({"name": "工作地", "requirement": job_city or "未提供",
+                  "status": "pass" if city_state in ("pass", "nationwide") else "unknown",
+                  "note": city_note})
+
+    terms = core["terms"]
+    hit = core["hit"]
+    return {
+        "score": core["score"],
+        "verdict": _verdict(core["raw_score"], core["gate_failed"]),
         "gates": gates,
         "hit": hit[:12],
         "missing": [t for t in terms if t not in hit][:12],
         "terms": len(terms),
-        "keyword_score": keyword_score,
-        "coverage": {"known": sum(known_dims), "total": 4, "percent": known_weight},
+        "keyword_score": core["keyword_score"],
+        "coverage": core["coverage"],
     }
 
 
@@ -1487,7 +1652,8 @@ def company_jobs(key: str, kind: str = "", limit: int = 60, offset: int = 0,
         # 卡片用它区分「有职责原文 / 仅摘要」，与 /api/jobs 保持同一口径
         job["has_detail"] = bool(job.get("require") or job.get("descript"))
         if ctx:
-            job["match"] = _cached_score(data, job, ctx, state)
+            # 卡片上要看门槛明细，这里条数少（≤60），单独走完整打分
+            job["match"] = match_one(data, job, ctx, terms=_cached_terms(job, state))
         items.append(job)
     return {"items": items, "total": total}
 
@@ -1570,7 +1736,7 @@ def query(school: str = "", keyword: str = "", limit: int = 120, offset: int = 0
         # 全池最高分 73 会被截到 66）。分数与术语都缓存，第二次查询不再重算。
         # 只读打分行需要的那几列：全池 SELECT * 要 400ms，收窄到打分列约 170ms。
         items, total = rows(school, keyword, kind, limit=100000, offset=0, status=status,
-                            columns=_RANK_COLUMNS)
+                            columns=_RANK_COLUMNS, with_past=False)
         ranked = []
         for job in items:
             match = _cached_score(data, job, ctx, state)
@@ -1592,10 +1758,5 @@ def query(school: str = "", keyword: str = "", limit: int = 120, offset: int = 0
         job = by_id.get(jid)
         if job is None:
             continue
-        out.append(_job_item(job, _score_of(state, jid)))
+        out.append(_job_item(job, match_one(data, job, ctx, terms=_cached_terms(job, state))))
     return {"items": out, "total": total, "kind": kind}
-
-
-def _score_of(state: dict, jid: int) -> dict | None:
-    with _CACHE_LOCK:
-        return state["scores"].get(jid)

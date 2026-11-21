@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from . import analysis, db, export_docx, jobs, llm, online_sheet, parsing, pdf_export, portals, report, tata, tailor
+from . import analysis, db, jobs, llm, parsing, pdf_export, portals, tata, tailor
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 WEB_DIR = BASE_DIR / "web"
@@ -34,31 +34,25 @@ if sys.stdout and hasattr(sys.stdout, "reconfigure"):
         pass
 
 
-def _warm_latest_resume() -> None:
-    """启动后台任务：同步岗位数据 + 预热最近一份简历的打分缓存。
+def _startup_sync_jobs() -> None:
+    """启动后台任务：爬虫重跑过就同步岗位池。
 
-    以前这两件事都在 import 阶段同步跑，进程起来要等好几种；现在 health 先可访问，
-    数据在后台慢慢跟上。
+    这里只同步、不再预热打分。旧版会预热「列表里最近更新的那份简历」，实测预热的是
+    7ac9b6962f20（张涛），用户实际打开的是另一份，白跑一遍全池 3.7 万条；预热线程
+    还会和首屏请求抢 GIL，/api/health 被拖到 3.6s 才响应。预热改为打开简历时按需触发
+    （见 get_resume），并且分片让出 CPU（jobs.warm_resume）。
     """
     try:
         jobs.sync_if_stale()  # 爬虫重跑过就自动换池，不让用户记着手动同步
     except Exception as exc:  # 数据坏了也不能挡住启动
         print(f"[jobs] 自动同步失败：{exc}")
-    try:
-        items = db.list_resumes()
-        if items:
-            data = db.get_resume(items[0]["id"])
-            if data:
-                jobs.warm_async(data["data"])
-    except Exception as exc:  # noqa: BLE001
-        print(f"[jobs] 预热失败：{exc}")
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     # 建表很快（毫秒级），保留在 import 阶段，测试里直接 import app.main 也能用；
-    # 真正耗时的「同步岗位 + 预热打分」放后台，health 先可用。
-    threading.Thread(target=_warm_latest_resume, name="startup-warm", daemon=True).start()
+    # 真正耗时的岗位同步放后台，health 先可用。
+    threading.Thread(target=_startup_sync_jobs, name="startup-sync", daemon=True).start()
     yield
 
 
@@ -789,6 +783,9 @@ def applications_export() -> StreamingResponse:
     items = db.list_applications()
     if not items:
         raise HTTPException(status_code=400, detail="投递库还是空的，先加一条再导出")
+    # openpyxl 导入实测 0.8s，只在导出时才需要，别让启动为它等
+    from . import report
+
     raw = report.applications_workbook(items)
     name = f"投递库-{datetime.now():%Y%m%d-%H%M}.xlsx"
     return StreamingResponse(
@@ -840,6 +837,8 @@ def export(payload: dict = Body(...)) -> FileResponse:
     if not item["data"].get("sections"):
         raise HTTPException(status_code=400, detail="简历还是空的，先上传或填内容")
     photo_name = (item["data"].get("basics") or {}).get("photo") or ""
+    # python-docx 只在导出时用到（0.25s），按需导入
+    from . import export_docx
     # 同上：basics.photo 可被改成任意路径，只认 photos 目录里的纯文件名
     photo_path = db.photo_file(photo_name)
     raw, filename = export_docx.build_docx(item["data"], photo_path)
@@ -889,6 +888,8 @@ def online_export(rid: str) -> StreamingResponse:
         raise HTTPException(status_code=404, detail="简历不存在")
     schema = tata.schema_summary()
     online = (item.get("data") or {}).get("online") or {}
+    # openpyxl 体积大，导出网申模板时才加载
+    from . import online_sheet
     name = ((item.get("data") or {}).get("basics") or {}).get("name") or item.get("name") or "简历"
     name = "".join(ch for ch in str(name) if ch not in '\\/:*?"<>|').strip() or "简历"
     raw = online_sheet.build_workbook(schema, online, {"name": name, "resume_id": rid})
@@ -915,6 +916,7 @@ async def online_import(
     raw = await file.read()
     if not raw:
         raise HTTPException(status_code=400, detail="文件是空的")
+    from . import online_sheet
     if len(raw) > online_sheet.MAX_BYTES:
         raise HTTPException(status_code=400, detail="文件超过 4 MB，可能选错了文件")
 
