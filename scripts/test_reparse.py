@@ -14,7 +14,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from app import main, parsing  # noqa: E402
+from app import parsing  # noqa: E402
+from app.routers import resumes as resume_routes  # noqa: E402
 
 
 def entries(header: str, bullets: list[str]) -> dict:
@@ -59,14 +60,14 @@ def main_test() -> int:
         {"id": "x2", "title": "工作/实习经历", "type": "entries",
          "entries": [entries("某公司 | 实习生", ["新要点"])]},
     ]
-    merged, kept = main._merge_sections(old_sections, new_sections)
+    merged, kept = resume_routes._merge_sections(old_sections, new_sections)
     check("匹配到的章节沿用旧 ID", merged[0]["id"], "edu1")
     check("隐藏状态保留", merged[1].get("hidden"), True)
     check("用户章节保留数量", kept, 1)
     check("用户章节接在末尾", merged[-1]["title"], "我的补充")
 
     # 3. 差异：教育要点 1→2 是变化；工作条目数相同是「不变」；用户章节保留
-    diff = main._section_diff(old_sections, new_sections)
+    diff = resume_routes._section_diff(old_sections, new_sections)
     actions = sorted(row["action"] for row in diff)
     check("逐章节差异", actions, ["不变", "保留", "变化"])
 
@@ -74,7 +75,7 @@ def main_test() -> int:
     dup_old = old_sections + [
         {"id": "dup", "title": "教育经历", "type": "entries", "entries": [entries("旧", [])]},
     ]
-    diff = main._section_diff(dup_old, new_sections)
+    diff = resume_routes._section_diff(dup_old, new_sections)
     check("重复章节判删除", [r["action"] for r in diff if r["title"] == "教育经历"], ["变化", "删除"])
 
     # 5. 别名章节算同一章节：旧库「实习经历」不该和新解析「工作/实习经历」重复保留
@@ -82,7 +83,7 @@ def main_test() -> int:
                   "entries": [entries("某公司 | 实习生", ["旧要点"])]}]
     alias_new = [{"id": "new1", "title": "工作/实习经历", "type": "entries",
                   "entries": [entries("某公司 | 实习生", ["新要点"])]}]
-    merged, kept = main._merge_sections(alias_old, alias_new)
+    merged, kept = resume_routes._merge_sections(alias_old, alias_new)
     check("别名章节不重复保留", len(merged), 1)
     check("别名章节沿用旧 ID", merged[0]["id"], "old1")
     check("别名章节不算用户新增", kept, 0)
@@ -94,11 +95,11 @@ def main_test() -> int:
          "entries": [{"header": "", "meta": "", "bullets": [""]}]},
         {"id": "blank2", "title": "空白文本节", "type": "text", "text": "   "},
     ]
-    merged, kept = main._merge_sections(blank_old, new_sections)
+    merged, kept = resume_routes._merge_sections(blank_old, new_sections)
     check("空壳章节不算保留", kept, 1)
     check("空壳章节不进合并结果", [s["title"] for s in merged],
           ["教育经历", "工作/实习经历", "我的补充"])
-    blank_rows = [r for r in main._section_diff(blank_old, new_sections) if r["title"] == "奖惩情况"]
+    blank_rows = [r for r in resume_routes._section_diff(blank_old, new_sections) if r["title"] == "奖惩情况"]
     check("空壳章节判删除", blank_rows[0]["action"], "删除")
     check("空壳章节删除原因", blank_rows[0].get("reason"), "blank")
 
