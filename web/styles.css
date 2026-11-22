@@ -3604,9 +3604,159 @@ body.rail-collapsed .nav-group-rail { display: none; }
   font-size: 10px;
   color: var(--faint);
 }
+
+/* ---------------- 简历修改专家 ---------------- */
+#btnExpert { margin-top: 10px; }
+#expertConfigBtn { margin-top: 10px; }
+.expert-hero {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  gap: 11px;
+  align-items: stretch;
+  margin-top: 12px;
+}
+.expert-score {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--surface-muted);
+  color: var(--brand);
+}
+.expert-score.high { border-color: var(--ok); color: var(--ok); }
+.expert-score.mid { border-color: var(--warn); color: var(--warn); }
+.expert-score.low { border-color: var(--danger); color: var(--danger); }
+.expert-score b {
+  font-family: var(--font-mono);
+  font-size: 27px;
+  line-height: 1.05;
+  letter-spacing: -.03em;
+}
+.expert-score span { margin-top: 2px; font-size: 9px; color: var(--faint); }
+.expert-score em {
+  margin-top: 6px;
+  font-style: normal;
+  font-size: 9px;
+  letter-spacing: .06em;
+  color: var(--muted);
+}
+.expert-hero-copy { min-width: 0; }
+.expert-verdict {
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.55;
+  color: var(--ink);
+}
+.expert-hero-copy .tailor-summary { margin-top: 7px; }
+.expert-dims { display: grid; gap: 9px; margin-top: 8px; }
+.ex-dim {
+  padding: 8px 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface-solid);
+}
+.ex-dim-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.ex-dim-head b { font-family: var(--font-mono); font-size: 11px; color: var(--ink); }
+.ex-dim-bar {
+  height: 4px;
+  margin-top: 6px;
+  border-radius: 4px;
+  background: var(--line);
+  overflow: hidden;
+}
+.ex-dim-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  background: var(--brand);
+}
+.ex-dim p {
+  margin: 5px 0 0;
+  font-size: 10px;
+  line-height: 1.55;
+  color: var(--faint);
+  overflow-wrap: anywhere;
+}
+.expert-issues {
+  display: grid;
+  gap: 7px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.expert-issue {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 8px 9px;
+  border: 1px solid var(--line);
+  border-left-width: 3px;
+  border-radius: 6px;
+  background: var(--surface-solid);
+}
+.expert-issue.sev-high { border-left-color: var(--danger); }
+.expert-issue.sev-medium { border-left-color: var(--warn); }
+.expert-issue.sev-low { border-left-color: var(--faint); }
+.ex-sev {
+  flex: none;
+  min-width: 20px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--surface-muted);
+  font-size: 9px;
+  text-align: center;
+  color: var(--muted);
+}
+.sev-high .ex-sev { color: var(--danger); }
+.sev-medium .ex-sev { color: var(--warn); }
+.expert-issue div { min-width: 0; }
+.expert-issue b { display: block; font-size: 11px; line-height: 1.5; color: var(--ink); }
+.expert-issue em {
+  display: block;
+  margin-top: 2px;
+  font-style: normal;
+  font-size: 9.5px;
+  color: var(--faint);
+  overflow-wrap: anywhere;
+}
+.expert-issue p {
+  margin: 3px 0 0;
+  font-size: 10px;
+  line-height: 1.6;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.tailor-card .tc-kicker {
+  display: block;
+  margin-bottom: 3px;
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  letter-spacing: .08em;
+  text-decoration: none;
+  color: var(--faint);
+}
 @media (max-width: 640px) {
   .api-grid { grid-template-columns: 1fr; }
   .api-actions .btn-primary { margin-left: 0; }
+  .expert-hero { grid-template-columns: 66px minmax(0, 1fr); gap: 8px; }
+  .expert-score b { font-size: 23px; }
+  .expert-dims { gap: 7px; }
+}
+@media (max-width: 360px) {
+  .tabbar { gap: 2px; padding: 3px; }
+  .tabbar .tab { font-size: 10.5px; white-space: nowrap; padding: 0 2px; }
+  .expert-hero { grid-template-columns: 58px minmax(0, 1fr); gap: 6px; }
+  .expert-score b { font-size: 20px; }
 }
 
 /* ---------- 侧栏页面：点击后占满右侧工作区，不在页面中间弹窗 ---------- */

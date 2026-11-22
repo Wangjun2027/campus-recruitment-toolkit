@@ -79,6 +79,13 @@ const state = {
   tailorSelected: new Set(),
   tailorAfter: null,
   tailorError: '',
+  expert: null,
+  expertSeq: 0,
+  expertLoading: false,
+  applyingExpert: false,
+  expertSelected: new Set(),
+  expertAfter: null,
+  expertError: '',
   tataJob: null,
   tataTimer: null,
   tataKick: null,
@@ -169,6 +176,7 @@ async function boot() {
   refreshLibBadge();
   refreshApplications();
   renderTailor();
+  renderExpert();
 }
 
 function paintMode() {
@@ -183,7 +191,14 @@ function paintMode() {
       ? '先在“职位对齐”里粘贴 JD，再生成方案。只会改写简历里已有的事实，应用前自动存一份版本快照。'
       : '先在“API 设置”里填写接口地址、Key 和模型，再回来生成方案。也可以用下方按钮直接配置。';
   }
+  const expertHint = $('#expertHint');
+  if (expertHint && !state.expert) {
+    expertHint.textContent = llm
+      ? '按招聘经理视角看整份简历：结构、成果、岗位相关度、表达和事实风险。JD 可选，没有也能诊断；给出的是能直接替换的句子。'
+      : '还没有配置模型 API。先在“API 设置”里填写接口地址、Key 和模型，再回来做诊断；Key 只存在本机。';
+  }
   refreshTailorButton();
+  refreshExpertButton();
 }
 
 /* ---------------- 侧栏页面与选中态 ---------------- */
@@ -406,7 +421,15 @@ async function openResume(rid) {
   state.tailorSelected = new Set();
   state.tailorAfter = null;
   state.tailorError = '';
+  state.expert = null;
+  state.expertSeq += 1;
+  state.expertLoading = false;
+  state.expertSelected = new Set();
+  state.expertAfter = null;
+  state.expertError = '';
+  state.applyingExpert = false;
   renderTailor();
+  renderExpert();
   $('#modalOnline').hidden = true;
   onlineActive = 'basic';
   localStorage.setItem('rw.lastResume', rid);
@@ -440,6 +463,7 @@ function render() {
   $('#btnSnapshot').disabled = !has;
   $('#btnRewrite').disabled = !has || !state.sel;
   refreshTailorButton();
+  refreshExpertButton();
   if (!has) {
     updateDocTitle();
     $('#sectionList').innerHTML = '<li class="rail-empty">尚未载入简历</li>';
@@ -828,6 +852,9 @@ function bindEvents() {
   $('#btnTailor').addEventListener('click', startTailor);
   $('#tailorBox').addEventListener('change', onTailorCheck);
   $('#tailorBox').addEventListener('click', onTailorClick);
+  $('#btnExpert').addEventListener('click', startExpert);
+  $('#expertBox').addEventListener('change', onExpertCheck);
+  $('#expertBox').addEventListener('click', onExpertClick);
   $('#btnApiTest').addEventListener('click', testApiSettings);
   $('#btnApiSave').addEventListener('click', saveApiSettings);
   $('#btnApiClear').addEventListener('click', clearApiKey);
@@ -1745,6 +1772,271 @@ async function applyTailor() {
   } finally {
     state.applyingTailor = false;
     updateTailorBar();
+  }
+}
+
+/* ---------------- 简历修改专家 ---------------- */
+
+const EXPERT_SEVERITY = { high: '高', medium: '中', low: '低' };
+
+function refreshExpertButton() {
+  const btn = $('#btnExpert');
+  if (!btn) return;
+  btn.disabled = !state.rid || state.expertLoading;
+  btn.textContent = state.expertLoading ? '诊断中…' : '开始专家诊断';
+}
+
+async function startExpert() {
+  if (!state.rid) { toast('先打开一份简历', true); return; }
+  if (state.expertLoading) return;
+  if (state.mode !== 'llm') {
+    toast('先配置模型 API，再做专家诊断', true);
+    await openApiSettings();
+    return;
+  }
+  const rid = state.rid;
+  const jd = $('#jdInput') ? $('#jdInput').value.trim() : '';
+  const seq = ++state.expertSeq;
+  state.expertLoading = true;
+  state.expertAfter = null;
+  state.expertError = '';
+  $('#expertPill').textContent = '诊断中';
+  $('#expertBox').innerHTML = '<div class="tailor-empty">专家正在通读整份简历。深度思考模型可能要几十秒，请不要关闭页面。</div>';
+  refreshExpertButton();
+  try {
+    await saveNow();
+    if (state.dirty) throw new Error('简历还没保存成功，先处理保存冲突再诊断');
+    const res = await api('/api/expert', {
+      method: 'POST',
+      body: { resume_id: rid, jd, max_edits: 12 },
+    });
+    if (seq !== state.expertSeq || rid !== state.rid) return;
+    state.expert = res;
+    state.expertSelected = new Set((res.edits || []).filter(tailorApplicable).map((x) => x.id));
+    renderExpert();
+    if (!res.edits || !res.edits.length) toast('没有可直接替换的句子，先看下面的问题清单');
+  } catch (e) {
+    if (seq === state.expertSeq && rid === state.rid) {
+      state.expert = null;
+      state.expertSelected = new Set();
+      state.expertError = apiErrorText(e);
+      renderExpert();
+      toast('专家诊断失败：' + apiErrorText(e), true);
+    }
+  } finally {
+    if (seq === state.expertSeq) {
+      state.expertLoading = false;
+      refreshExpertButton();
+      renderExpert();
+    }
+  }
+}
+
+function renderExpert() {
+  const box = $('#expertBox');
+  const pill = $('#expertPill');
+  if (!box || !pill) return;
+  if (state.expertLoading) {
+    pill.textContent = '诊断中';
+    box.innerHTML = '<div class="tailor-empty">专家正在通读整份简历。深度思考模型可能要几十秒，请不要关闭页面。</div>';
+    return;
+  }
+  if (!state.expert) {
+    if (state.expertAfter) {
+      pill.textContent = '已应用';
+      box.innerHTML = `<div class="tailor-summary">已应用 ${state.expertAfter.count} 处专家修改，并生成版本快照「${esc(state.expertAfter.label)}」。<br>
+        如果改坏了，打开左侧“版本”列表恢复这一份；也可以重新诊断。</div>`;
+      return;
+    }
+    pill.textContent = state.expertError ? '诊断失败' : '待诊断';
+    const error = state.expertError
+      ? `<div class="tailor-empty">诊断失败：${esc(state.expertError)}</div>` : '';
+    const empty = state.mode === 'llm'
+      ? '点上方按钮，专家会先给整份简历打分，再列出问题和可直接替换的句子。'
+      : '还没有配置模型 API。点下方按钮填写接口地址、Key 和模型；Key 只存在本机。';
+    box.innerHTML = `${error}<div class="tailor-empty">${empty}</div>`
+      + (state.mode === 'llm' ? '' : '<button class="btn btn-soft btn-block" id="expertConfigBtn" type="button">配置模型 API</button>');
+    return;
+  }
+
+  const t = state.expert;
+  const edits = t.edits || [];
+  const applicable = edits.filter(tailorApplicable);
+  const score = t.score == null ? '—' : t.score;
+  const band = t.score == null ? 'mid' : (t.score >= 80 ? 'high' : (t.score >= 60 ? 'mid' : 'low'));
+  pill.textContent = edits.length ? `${edits.length} 条替换` : '诊断完成';
+
+  const dims = (t.dimensions || []).length
+    ? `<div class="kv-label">五维评分</div>
+      <div class="expert-dims">${t.dimensions.map((d) => `
+        <div class="ex-dim">
+          <div class="ex-dim-head"><span>${esc(d.name)}</span><b>${d.score == null ? '—' : d.score}</b></div>
+          <div class="ex-dim-bar"><i style="width:${Math.max(0, Math.min(100, d.score || 0))}%"></i></div>
+          ${d.comment ? `<p>${esc(d.comment)}</p>` : ''}
+        </div>`).join('')}</div>`
+    : '';
+
+  const issues = (t.issues || []).length
+    ? `<div class="kv-label">优先修这些问题</div>
+      <ul class="expert-issues">${t.issues.map((x) => `
+        <li class="expert-issue sev-${esc(x.severity || 'medium')}">
+          <span class="ex-sev">${esc(EXPERT_SEVERITY[x.severity] || '中')}</span>
+          <div><b>${esc(x.title)}</b>${x.where ? `<em>${esc(x.where)}</em>` : ''}<p>${esc(x.detail)}</p></div>
+        </li>`).join('')}</ul>`
+    : '';
+
+  const gaps = (t.gaps || []).length
+    ? `<div class="kv-label">缺证据、不要硬编</div><ul class="tailor-gaps">${t.gaps.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>`
+    : '';
+
+  const cards = edits.length ? edits.map((e) => {
+    const on = state.expertSelected.has(e.id);
+    const applicableEdit = tailorApplicable(e);
+    const fieldLabel = TAILOR_FIELD_LABEL[e.field] || e.field;
+    return `
+    <div class="tailor-card ${on ? 'is-on' : ''} ${e.needs_proof ? 'is-proof' : ''}" data-expert-card="${esc(e.id)}">
+      <div class="tc-head">
+        <input class="tc-check" type="checkbox" data-expert-pick="${esc(e.id)}" ${on ? 'checked' : ''} ${applicableEdit ? '' : 'disabled'} aria-label="选择这条替换">
+        <div class="tc-title"><b>${esc(e.section_title || '未命名章节')}</b>${e.entry_header ? ` · ${esc(e.entry_header)}` : ''}</div>
+        <span class="tc-field">${esc(fieldLabel)}</span>
+      </div>
+      ${e.original ? `<div class="tc-orig" title="${esc(e.original)}"><span class="tc-kicker">原文</span>${esc(tailorClip(e.original))}</div>` : ''}
+      ${e.needs_proof
+        ? `<div class="tc-proof">需补材料：${esc(e.reason || '这条需要你先补事实，系统不替你编')}</div>`
+        : `<div class="tc-new"><span class="tc-kicker">替换为</span>${esc(tailorClip(e.proposed, 360))}</div>`}
+      ${e.reason && !e.needs_proof ? `<div class="tc-why">${esc(e.reason)}</div>` : ''}
+      ${e.evidence ? `<div class="tc-evidence">依据：${esc(tailorClip(e.evidence, 220))}</div>` : ''}
+      ${e.risk ? `<div class="tc-risk">风险：${esc(e.risk)}</div>` : ''}
+    </div>`;
+  }).join('') : `<div class="tailor-empty">这次没有可直接替换的句子。先按上面的问题清单补事实，再诊断一次。</div>`;
+
+  box.innerHTML = `
+    <div class="expert-hero">
+      <div class="expert-score ${band}"><b>${score}</b><span>/100</span><em>初筛评分</em></div>
+      <div class="expert-hero-copy">
+        <div class="expert-verdict">${esc(t.verdict || '')}</div>
+        <div class="tailor-summary">${esc(t.summary || '')}</div>
+      </div>
+    </div>
+    ${dims}
+    ${issues}
+    ${gaps}
+    ${edits.length ? `<div class="tailor-bar">
+      <label class="tailor-select"><input type="checkbox" id="expertAll"> 全选可替换条目</label>
+      <span class="tailor-count" id="expertCount"></span>
+    </div>` : ''}
+    ${cards}
+    ${edits.length ? `<div class="tailor-actions">
+      <button class="btn btn-primary" id="btnExpertApply" type="button">应用选中替换</button>
+    </div>
+    <p class="fineprint">应用前会自动存一份“简历专家修改前”版本快照；应用后可在左侧“版本”里恢复。</p>` : ''}
+    ${t.rejected ? `<div class="tailor-rejected">有 ${t.rejected} 条专家建议因原文对不上或字段不合法被丢弃，没有写入。</div>` : ''}
+  `;
+  updateExpertBar();
+}
+
+function updateExpertBar() {
+  const t = state.expert;
+  const all = $('#expertAll');
+  const count = $('#expertCount');
+  const apply = $('#btnExpertApply');
+  if (!t) {
+    if (all) all.checked = false;
+    if (count) count.textContent = '';
+    if (apply) apply.disabled = true;
+    return;
+  }
+  const applicable = (t.edits || []).filter(tailorApplicable);
+  const selected = applicable.filter((e) => state.expertSelected.has(e.id)).length;
+  if (all) {
+    all.checked = applicable.length > 0 && selected === applicable.length;
+    all.indeterminate = selected > 0 && selected < applicable.length;
+    all.disabled = applicable.length === 0;
+  }
+  if (count) count.textContent = `已选 ${selected}/${applicable.length} 条`;
+  if (apply) {
+    apply.disabled = selected === 0 || state.applyingExpert;
+    apply.textContent = state.applyingExpert ? '应用中…' : `应用选中替换${selected ? `（${selected}）` : ''}`;
+  }
+}
+
+function onExpertCheck(e) {
+  const pick = e.target.closest('[data-expert-pick]');
+  if (pick) {
+    const id = pick.dataset.expertPick;
+    if (pick.checked) state.expertSelected.add(id); else state.expertSelected.delete(id);
+    const card = pick.closest('.tailor-card');
+    if (card) card.classList.toggle('is-on', pick.checked);
+    updateExpertBar();
+    return;
+  }
+  if (e.target.id === 'expertAll' && state.expert) {
+    const applicable = (state.expert.edits || []).filter(tailorApplicable);
+    state.expertSelected = e.target.checked ? new Set(applicable.map((x) => x.id)) : new Set();
+    renderExpert();
+  }
+}
+
+function onExpertClick(e) {
+  if (e.target.closest('#btnExpertApply')) applyExpert();
+  if (e.target.closest('#expertConfigBtn')) openApiSettings();
+}
+
+async function applyExpert() {
+  if (!state.expert || !state.rid || state.applyingExpert) return;
+  const edits = (state.expert.edits || []).filter((e) => state.expertSelected.has(e.id) && tailorApplicable(e));
+  if (!edits.length) { toast('先勾选要应用的替换', true); return; }
+  if (!confirm(`应用 ${edits.length} 处专家替换？\n\n会先自动保存当前简历，并生成一份“简历专家修改前”版本快照，应用后可在版本列表恢复。`)) return;
+  const rid = state.rid;
+  const seq = state.expertSeq;
+  state.applyingExpert = true;
+  updateExpertBar();
+  try {
+    await saveNow();
+    if (state.dirty) throw new Error('简历还有未保存的修改，先处理保存冲突再应用');
+    const res = await api('/api/expert/apply', {
+      method: 'POST',
+      body: {
+        resume_id: rid,
+        revision: state.resume.revision,
+        edits: edits.map((e) => ({
+          section_id: e.section_id,
+          entry_index: e.entry_index,
+          field: e.field,
+          bullet_index: e.bullet_index,
+          original: e.original,
+          proposed: e.proposed,
+        })),
+      },
+    });
+    if (seq !== state.expertSeq || rid !== state.rid) return;
+    state.resume = res.resume;
+    state.dirty = false;
+    state.expertSeq += 1;
+    state.expert = null;
+    state.expertSelected = new Set();
+    state.expertAfter = { count: res.applied, label: res.snapshot_label };
+    state.expertError = '';
+    render();
+    renderExpert();
+    refreshVersions();
+    saveStatus('已保存', 'ok');
+    toast(`已应用 ${res.applied} 处专家修改，并生成版本快照`);
+  } catch (e) {
+    if (seq !== state.expertSeq || rid !== state.rid) return;
+    const msg = apiErrorText(e);
+    if (e.status === 409) {
+      state.expert = null;
+      state.expertSelected = new Set();
+      state.expertError = msg;
+      renderExpert();
+    }
+    toast('应用失败：' + msg, true);
+  } finally {
+    if (seq === state.expertSeq && rid === state.rid) {
+      state.applyingExpert = false;
+      updateExpertBar();
+    }
   }
 }
 

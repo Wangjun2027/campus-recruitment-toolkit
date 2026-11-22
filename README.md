@@ -21,6 +21,7 @@
 | 找岗位 | 顶栏「找岗位」：从爬虫的 `jobs.json` 导入岗位库，按学校筛选或「随机选一所」，按当前简历给整池岗位（宣讲会 + 已结束宣讲会 + 校内岗位 + 非校内招聘公告）打分排序；**「按公司」视图**以公司为一级入口，点开才展开该公司全部岗位，同一岗位跨校重复投放的已合并、学校显示为投放范围；**「国有企业」视图**只列企业、不列学校岗位，打开简历后按「该企业最高分岗位」排序，配了招聘链接的点条目直开官网、没配的落到校园招聘；点「用这份 JD 去分析」把岗位职责与要求原文填进右侧分析框，走同一套分析 |
 | 投递库 | 顶栏「投递」按钮和侧栏「投递」页都能打开同一份记录：岗位卡片「＋ 投递库」存一条、「☆ 意向」先收藏没投的岗位；右侧 JD 来源栏的加号也保存到投递库。弹窗里可按来源（宣讲会 / 校内 / 非校内）和状态（意向 / 已投递 / 笔试 / 一面 / 二面 / 终面 / Offer / 已结束）筛选，状态可直接改、记录可删；右上「导出 Excel」把全部记录导成 `.xlsx`。窄窗口下左栏会隐藏，但顶栏入口仍然可用 |
 | 改写建议 | 选中某一条要点，针对弱动词、缺量化、关键词缺口、句子过长给候选改法；需要你先补材料的不代写 |
+| 简历专家 | 右侧「专家诊断」：按招聘经理视角给整份简历打 0-100 初筛分，拆成结构、成果、岗位相关、表达、事实风险五维评分，列出按优先级排序的问题；每条改写同时给“原文 → 替换为”，可逐条勾选、批量应用。JD 可选，没有也能诊断；应用前自动存「简历专家修改前」快照，缺证据的只列缺口、不代写 |
 | 预览 / 导出 | A4 实时预览（标出分页线并给出页数）；四套模板可选（默认网申版）；**导出 PDF**（浏览器排版，和预览逐像素一致）与**单列 DOCX**（正文无表格无文本框，招聘系统能直接读到正文） |
 | 证件照 | 上传 JPG / PNG（≤5MB），存在 `data/photos/`；编辑区显示缩略图，预览与 DOCX 右上角带照片；可更换、可移除，删除简历时一并清掉 |
 | 四套模板 | 网申版（默认）/ 经典 / 现代 / 紧凑，全部由 `app/templates.json` 的令牌驱动（字号 pt、间距 mm、字距 em、颜色 hex）；样式弹窗里的缩略图是真实渲染结果，不是画的示意条 |
@@ -30,7 +31,7 @@
 
 冒烟实测（`scripts/smoke_test.py`）：样例简历解析出 4 个章节（城市行归入 basics 后「概要」为空，不再单独成章），JD 分析能正常返回匹配分与缺失项、命中 2 条弱动词风险；导出 37,723 字节 / 16 段（段落数比旧版少 2，是因为头部预建段落池已按实际行数回收，不再留空白行）；版本 V1 创建成功。
 
-回归脚本：`test_matching.py`（专业抽取 / 缺失语义 / 城市归一）、`test_reparse.py`（章节 ID / 合并 / 保留用户章节）、`test_parsing.py`（姓名 / 城市 / 重复章节）、`test_analysis.py`（JD 招聘版头过滤）、`test_cache.py`（二次查询结果一致，且二次查询、翻页、换筛选 <300ms、公司聚合 <500ms）、`test_portals.py`（国企集团归并 / 不误挂非本集团单位 / 缺链接语义 / 链接写入与 http(s) 校验，用临时配置不改真文件）。
+回归脚本：`test_matching.py`（专业抽取 / 缺失语义 / 城市归一）、`test_reparse.py`（章节 ID / 合并 / 保留用户章节）、`test_parsing.py`（姓名 / 城市 / 重复章节）、`test_analysis.py`（JD 招聘版头过滤）、`test_cache.py`（二次查询结果一致，且二次查询、翻页、换筛选 <300ms、公司聚合 <500ms）、`test_portals.py`（国企集团归并 / 不误挂非本集团单位 / 缺链接语义 / 链接写入与 http(s) 校验，用临时配置不改真文件）、`test_expert.py`（专家评分/问题清单归一化、mock 模型输出、原文核对与拒绝逻辑）。
 
 另外用一份带硬门槛的 JD（硕士 / 3 年经验 / 英语六级 / 工作地北京）复测：学历与经验年限判 `fail`、语言 `pass`、工作地 `unknown`，结论直接落到「门槛不通过」，分数位显示 `—`。
 
@@ -82,6 +83,8 @@ Stop-Process -Id $c.OwningProcess
 │  ├─ templates.json 模板令牌（唯一来源：前端渲染 / PDF / DOCX 都读它）
 │  ├─ parsing.py     docx/pdf → 文本 → 章节/条目
 │  ├─ analysis.py    JD 词表匹配 + 规则改写 + 模型分支
+│  ├─ tailor.py      按 JD 生成逐条 diff；原文核对与应用
+│  ├─ expert.py      整份简历诊断：评分 / 问题清单 / 可替换句
 │  ├─ jobs.py        岗位库：导入 jobs.json、按学校检索、岗位→简历打分
 │  ├─ portals.py     国企招聘入口：国企识别、集团归并、链接配置读写
 │  ├─ export_docx.py ATS 友好单列 DOCX（令牌驱动）
@@ -101,6 +104,7 @@ Stop-Process -Id $c.OwningProcess
 │  ├─ smoke_test.py
 │  ├─ test_matching.py / test_reparse.py / test_parsing.py / test_analysis.py / test_cache.py
 │  ├─ test_portals.py    国企归并 / 缺链接语义 / 链接写入与校验
+│  ├─ test_expert.py     专家诊断归一化、mock 模型输出与原文核对
 │  ├─ test_online_sheet.py  网申填写 Excel 往返（离线）
 │  ├─ test_online_api.py    网申填写导入导出接口（需服务在跑）
 │  ├─ check_bullets.py   要点体检（只读，不写库）
@@ -427,6 +431,8 @@ data ─┬─ web/render.js ─┬─ 应用内预览（.sheet，按窗口缩�
 
 **AI 定制**：在「职位对齐」粘贴 JD 后，切到「AI 定制」生成逐条 diff；可勾选要应用的条目，应用前自动存一份「AI定制前」版本快照。只允许替换简历里已有的要点、条目标题、条目时间和整段文本，不新增/删除/重排章节，避免 AI 改动结构。JD 要求但简历没有证据的内容会列为缺口，不会硬写。生成失败或接口返回 401/404 时，页面会显示具体状态码和错误信息。
 
+**简历专家**：切到「专家诊断」，不要求 JD。模型先给整份简历评分和问题清单，再给逐条 `original → proposed`；服务端沿用 AI 定制的原文核对——字段不存在、原文对不上或改写超长的建议直接丢弃并计入 `rejected`，不会写进简历。勾选后点「应用选中替换」，写库前自动存「简历专家修改前」快照；旧版本号返回 409，`needs_proof` 条目不能应用。专家提示词要求“只用已有事实、缺证据写进 gaps”，但模型仍可能给出需要本人确认的数字，应用前请逐条核对 `risk`。
+
 ## API
 
 | 方法 | 路径 | 用途 |
@@ -447,6 +453,8 @@ data ─┬─ web/render.js ─┬─ 应用内预览（.sheet，按窗口缩�
 | POST | `/api/settings/llm/test` | 用当前表单值发一条最小请求，返回 `ok / model / latency_ms / reply / error` |
 | POST | `/api/tailor` | `{resume_id, jd, max_edits?}` → `summary / keyword_coverage / gaps / edits / rejected / resume_revision`；只返回能落到真实字段且原文对得上的建议，越界建议计入 `rejected`，不写库 |
 | POST | `/api/tailor/apply` | `{resume_id, revision, edits[]}` → 逐条校验后应用，写前自动 `add_version` 存「AI定制前」快照；旧版本号返回 409，原文不匹配 / 空内容 / `needs_proof` 返回 400 |
+| POST | `/api/expert` | `{resume_id, jd?, max_edits?}` → `score / verdict / summary / dimensions / issues / gaps / edits / rejected / resume_revision`；JD 可空，原文核对与 AI 定制同一套，不写库 |
+| POST | `/api/expert/apply` | `{resume_id, revision, edits[]}` → 校验后应用，写前自动存「简历专家修改前」快照；旧版本号 409，原文不匹配 / `needs_proof` 返回 400 |
 | POST | `/api/export` | `{resume_id}` → 下载 DOCX（ATS 版） |
 | GET | `/api/resumes/{id}/pdf` | `design` 可选 → 用本机 Chrome/Edge 把 `/print.html` 打成 A4 PDF（和预览一致） |
 | POST | `/api/resumes/{id}/reparse` | `dry=1`（默认）只返回前后差异与逐章节 diff（新增/变化/删除/保留）；`dry=0` 用原始上传文件重新解析并写库，保留章节 id/hidden 与用户自己加的章节，写前备份到 `data/backup/` |

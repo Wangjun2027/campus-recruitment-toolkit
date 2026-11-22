@@ -57,7 +57,60 @@ if real:
     after = c.get(f"/api/resumes/{real['id']}").json()["data"]["sections"]
     check("dry=1 未写库", before == after)
 
-print("[5] 清理")
+print("[5] 专家诊断与替换快照")
+data = {"basics": {"name": "专家测试"}, "sections": [{
+    "id": "exp", "title": "实习经历", "type": "entries",
+    "entries": [{"header": "某公司 | 实习生", "meta": "2025.07 - 2025.09",
+                 "bullets": ["负责校园招聘渠道维护。"]}],
+}]}
+r4 = c.put(f"/api/resumes/{rid}", json={"data": data, "revision": r3.json()["revision"]})
+check("专家测试数据已保存", r4.status_code == 200, f"status={r4.status_code}")
+rev4 = r4.json().get("revision")
+result = {
+    "score": 71, "verdict": "可投，先修 1 处。", "summary": "职责清楚，但缺结果。",
+    "dimensions": [{"name": "成果与量化", "score": 60, "comment": "没有转化结果。"}],
+    "issues": [{"severity": "high", "title": "缺结果", "detail": "只写渠道维护。", "where": "实习经历"}],
+    "gaps": ["候选人转化率"],
+    "edits": [{
+        "section_id": "exp", "entry_index": 0, "field": "bullet", "bullet_index": 0,
+        "original": "负责校园招聘渠道维护。",
+        "proposed": "维护 3 所高校校园招聘渠道，跟进宣讲会执行与候选人到场。",
+        "reason": "补范围与结果。", "evidence": "原文含渠道维护。", "risk": "3 所高校需确认。",
+    }],
+}
+from app import expert as expert_mod
+import app.routers.analysis as analysis_router
+original_expert_generate = analysis_router.expert.generate
+async def fake_expert(data, jd, max_edits=10):
+    return expert_mod.normalize_result(data, result, max_edits)
+analysis_router.expert.generate = fake_expert
+try:
+    e = c.post("/api/expert", json={"resume_id": rid, "jd": "", "max_edits": 3})
+    check("专家诊断 200", e.status_code == 200, f"status={e.status_code} {e.text[:80]}")
+    body = e.json()
+    check("专家评分返回", body.get("score") == 71, f"score={body.get('score')}")
+    check("专家问题返回", len(body.get("issues") or []) == 1)
+    check("专家替换返回", len(body.get("edits") or []) == 1)
+    a = c.post("/api/expert/apply", json={
+        "resume_id": rid, "revision": body.get("resume_revision"),
+        "edits": body.get("edits"),
+    })
+    check("专家替换应用 200", a.status_code == 200, f"status={a.status_code} {a.text[:80]}")
+    check("专家替换条数", a.json().get("applied") == 1)
+    check("专家快照标记", str(a.json().get("snapshot_label", "")).startswith("简历专家修改前"))
+    after = c.get(f"/api/resumes/{rid}").json()
+    check("专家替换已写入", after["data"]["sections"][0]["entries"][0]["bullets"][0]
+          == "维护 3 所高校校园招聘渠道，跟进宣讲会执行与候选人到场。")
+    vs = c.get(f"/api/resumes/{rid}/versions").json()["items"]
+    check("专家快照可恢复", vs[0]["label"].startswith("简历专家修改前"))
+    old = c.post("/api/expert/apply", json={
+        "resume_id": rid, "revision": rev4, "edits": body.get("edits"),
+    })
+    check("旧 revision 被 409 挡住", old.status_code == 409, f"status={old.status_code}")
+finally:
+    analysis_router.expert.generate = original_expert_generate
+
+print("[6] 清理")
 c.delete(f"/api/resumes/{rid}")
 check("临时简历已删除", c.get(f"/api/resumes/{rid}").status_code == 404)
 print("\n" + ("全部通过" if not bad else "失败项：" + "；".join(bad)))

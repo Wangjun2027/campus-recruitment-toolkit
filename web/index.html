@@ -293,6 +293,7 @@
                 <button class="tab panel-tab active" data-panel-tab="jd" role="tab" aria-selected="true">职位对齐</button>
                 <button class="tab panel-tab" data-panel-tab="rewrite" role="tab" aria-selected="false">改写建议</button>
                 <button class="tab panel-tab" data-panel-tab="tailor" role="tab" aria-selected="false">AI 定制</button>
+                <button class="tab panel-tab" data-panel-tab="expert" role="tab" aria-selected="false">专家诊断</button>
               </div>
 
               <div class="tabpane panel-pane" data-panel-pane="jd">
@@ -345,6 +346,20 @@
                 <div class="tip-box tailor-tip">
                   <svg class="ic"><use href="#i-target"/></svg>
                   <p>模型只给候选，不会直接写库。需要你补数字、技能或经历的条目会标为“需补材料”，不能直接应用。</p>
+                </div>
+              </div>
+
+              <div class="tabpane panel-pane" data-panel-pane="expert" hidden>
+                <div class="panel-head compact">
+                  <div><h2>简历修改专家</h2><p>先判断能不能过初筛，再给替换句</p></div>
+                  <span class="pill" id="expertPill">待诊断</span>
+                </div>
+                <div class="hint" id="expertHint">按招聘经理视角看整份简历：结构、成果、岗位相关度、表达和事实风险。JD 可选，没有也能诊断；给出的是能直接替换的句子，应用前自动存版本快照。</div>
+                <button class="btn btn-primary btn-block" id="btnExpert" disabled>开始专家诊断</button>
+                <div id="expertBox"></div>
+                <div class="tip-box tailor-tip">
+                  <svg class="ic"><use href="#i-target"/></svg>
+                  <p>专家只会改写简历里已有的事实。缺证据的地方会标成“需补材料”，不会替你编数字或经历；替换后可在左侧“版本”里恢复。</p>
                 </div>
               </div>
             </div>
