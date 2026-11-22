@@ -666,16 +666,29 @@ def hust_jobs(school: dict, pages: int, cutoff: str, opts: CrawlOptions) -> list
 
 
 # ------------------------------------------------------------------ 武汉大学
+WHU_TOKEN_FALLBACK = "111"   # 武大旧接口的公开默认 token；失效后列表返回 state != 1
+
+
 def _whu_token(base: str, insecure_hosts: tuple[str, ...], timeout: int = TIMEOUT) -> str:
+    """取武大列表接口 token。
+
+    取不到时仍回退 :data:`WHU_TOKEN_FALLBACK`（保持历史行为，避免整校直接抛错），
+    但必须留日志：兜底值只对旧版接口有效，一旦失效，列表接口返回 ``state != 1``，
+    表现为该校 0 条且无异常——这是原先最难定位的一处静默降级。
+    """
+    host = _netloc_of(base)
     try:
         body = fetch_json(base + "/f/ajaxHome/getToken?ts=" + str(int(time.time())),
                           timeout=timeout, insecure_hosts=insecure_hosts)
         token = (body or {}).get("data")
         if token:
             return str(token)
-    except Exception:  # noqa: BLE001
-        pass
-    return "111"
+        print(f"  [warn] {host} token 接口未返回 data，回退 {WHU_TOKEN_FALLBACK}"
+              f"（若列表 state!=1，该校本次为 0 条）")
+    except Exception as exc:  # noqa: BLE001 - 仍用兜底值，但不能静默
+        print(f"  [warn] {host} token 获取失败（{type(exc).__name__}: {exc}），"
+              f"回退 {WHU_TOKEN_FALLBACK}（若列表 state!=1，该校本次为 0 条）")
+    return WHU_TOKEN_FALLBACK
 
 
 def _whu_detail(base: str, rid: str, token: str,
@@ -738,6 +751,9 @@ def whu_jobs(school: dict, pages: int, cutoff: str, opts: CrawlOptions) -> list[
             insecure_hosts=opts.insecure_hosts,
         )
         if body.get("state") != 1:
+            # 不再静默 break：token 失效/接口改版时这里就是唯一现场证据
+            print(f"  [warn] {school['name']} 列表第 {page} 页 state={body.get('state')!r}，"
+                  f"停止翻页（token 或接口变更；本次已取 {len(items_all)} 条）")
             break
         items = (body.get("object") or {}).get("list") or []
         if not items:
@@ -906,6 +922,18 @@ def build_index(payload: dict, *, base_dir: str, province: str, title: str,
 
 
 # ------------------------------------------------------------------ 入口流程
+def zero_regression_note(school_name: str, count: int, prev: int) -> str:
+    """本次 0 条而上次有数据时返回告警文案，否则空串。
+
+    单校 0 条本身不算失败（有的学校确实没岗位），但「上次有、这次 0」几乎都是
+    登录墙、接口改版或解析失效——旧实现只打印「0 条」，不留任何异常线索。
+    """
+    if count or not prev:
+        return ""
+    return (f"  [warn] {school_name} 本次 0 条，上次 {prev} 条："
+            f"优先排查登录墙/接口改版（对照 failed.json 与 run.log）")
+
+
 def run_province(*, base_dir: str, province: str, title: str, subtitle: str,
                  schools: list[dict], max_pages: int, csu_pages: int = 0,
                  whu_pages: int = 0, page_size: int = 100, days: int = 365,
@@ -971,6 +999,15 @@ def run_province(*, base_dir: str, province: str, title: str, subtitle: str,
         all_jobs: list[dict] = []
         failed: list[str] = []
 
+        # 上次按校条数：只用于「本次 0 条」的回归告警，天然无岗位的学校不会每次刷警告
+        prev_by_school: dict[str, int] = {}
+        for old_job in (old or {}).get("data") or []:
+            if not isinstance(old_job, dict):
+                continue
+            old_school = old_job.get("school") or ""
+            if old_school:
+                prev_by_school[old_school] = prev_by_school.get(old_school, 0) + 1
+
         def crawl_one(school: dict) -> tuple[dict, list[dict] | None, str, float]:
             started = time.perf_counter()
             try:
@@ -999,6 +1036,11 @@ def run_province(*, base_dir: str, province: str, title: str, subtitle: str,
             else:
                 all_jobs.extend(jobs or [])
                 print(f"  {school['name']}: {len(jobs or [])} 条（{elapsed:.1f}s）")
+                note = zero_regression_note(
+                    school["name"], len(jobs or []),
+                    prev_by_school.get(school["name"], 0))
+                if note:
+                    print(note)
 
         merged = merge_previous(data_path, all_jobs, old_payload=old)
         payload = {

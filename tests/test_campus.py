@@ -2,6 +2,8 @@
 """校内岗位共享实现（批次二）的纯逻辑回归测试：不联网、不读生产数据。"""
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import ssl
@@ -11,6 +13,7 @@ import time
 import unittest
 import urllib.error
 from datetime import datetime, timedelta
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
@@ -194,6 +197,52 @@ class TestSchoolsSingleSource(unittest.TestCase):
     def test_unknown_province(self):
         with self.assertRaises(KeyError):
             schools_for("广东")
+
+
+class TestWhuTokenFallback(unittest.TestCase):
+    """武大 token 兜底不得静默：取不到时必须留日志，且仍返回历史兜底值。"""
+
+    BASE = "https://gs.whu.edu.cn"
+
+    def test_returns_token_when_present(self):
+        with mock.patch.object(campus, "fetch_json", return_value={"data": "tk-1"}):
+            self.assertEqual(campus._whu_token(self.BASE, ()), "tk-1")
+
+    def test_empty_data_logs_warning(self):
+        buf = io.StringIO()
+        with mock.patch.object(campus, "fetch_json", return_value={}), \
+                contextlib.redirect_stdout(buf):
+            token = campus._whu_token(self.BASE, ())
+        out = buf.getvalue()
+        self.assertEqual(token, campus.WHU_TOKEN_FALLBACK)
+        self.assertIn("[warn]", out)
+        self.assertIn("gs.whu.edu.cn", out)
+
+    def test_exception_logs_warning(self):
+        buf = io.StringIO()
+        with mock.patch.object(campus, "fetch_json", side_effect=TimeoutError("t")), \
+                contextlib.redirect_stdout(buf):
+            token = campus._whu_token(self.BASE, ())
+        out = buf.getvalue()
+        self.assertEqual(token, campus.WHU_TOKEN_FALLBACK)
+        self.assertIn("[warn]", out)
+        self.assertIn("TimeoutError", out)
+
+
+class TestZeroRegressionNote(unittest.TestCase):
+    """单校「上次有、这次 0」必须给出可检索的告警，其余情况不打扰。"""
+
+    def test_zero_after_previous_logs(self):
+        note = campus.zero_regression_note("武汉大学", 0, 195)
+        self.assertIn("[warn]", note)
+        self.assertIn("武汉大学", note)
+        self.assertIn("195", note)
+
+    def test_normal_count_silent(self):
+        self.assertEqual(campus.zero_regression_note("武汉大学", 12, 195), "")
+
+    def test_zero_without_history_silent(self):
+        self.assertEqual(campus.zero_regression_note("东华理工大学", 0, 0), "")
 
 
 if __name__ == "__main__":
