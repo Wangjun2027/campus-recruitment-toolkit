@@ -931,7 +931,7 @@ def zero_regression_note(school_name: str, count: int, prev: int) -> str:
     if count or not prev:
         return ""
     return (f"  [warn] {school_name} 本次 0 条，上次 {prev} 条："
-            f"优先排查登录墙/接口改版（对照 failed.json 与 run.log）")
+            f"优先排查登录墙/接口改版（可加 --school {school_name} 单跑复核）")
 
 
 def run_province(*, base_dir: str, province: str, title: str, subtitle: str,
