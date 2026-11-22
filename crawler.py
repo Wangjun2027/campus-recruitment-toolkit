@@ -20,7 +20,10 @@ from datetime import datetime
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from multiprocessing import cpu_count
 
-from playwright.sync_api import sync_playwright
+try:
+    from playwright.sync_api import sync_playwright
+except ImportError:  # 纯逻辑回归测试不需要浏览器内核，缺依赖时不要让 import 就失败
+    sync_playwright = None
 
 from config import (SCHOOLS, MAX_PAGES, MAX_DAYS_FUTURE, RETRY_ON_ERROR,
                     CONCURRENCY, REQUEST_DELAY, DEBUG_DUMP, HEADLESS,
@@ -164,6 +167,8 @@ def _ensure_browser():
     """复用同一进程里的 Playwright 与浏览器，避免每所学校都冷启动一次。"""
     if _WORKER_STATE["launch_error"]:
         raise RuntimeError(_WORKER_STATE["launch_error"])
+    if sync_playwright is None:
+        raise RuntimeError("未安装 playwright，无法抓取：pip install playwright && playwright install chromium")
     browser = _WORKER_STATE["browser"]
     if browser and browser.is_connected():
         return browser

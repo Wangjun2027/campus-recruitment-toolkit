@@ -10,7 +10,7 @@ python -m playwright install chromium   # 或 playwright install chromium
 python crawler.py
 ```
 
-Windows 可双击 `一键刷新.bat`。
+Windows 可双击 `一键刷新.bat`（只抓宣讲会 / 双选会时间、地点、场次，不抽取岗位）。
 
 - 全量抓取：`python crawler.py`
 - 只重试上次真失败的学校：`python crawler.py --retry-failed`
@@ -31,6 +31,10 @@ Windows 可双击 `一键刷新.bat`。
 新增平台时在 `crawler_engines/` 下按平台新建模块，实现 `extract(page)` / `next(page)`，再在 `crawler_engines/__init__.py` 的 `ENGINES` 注册；`engines.py` 只保留兼容入口。
 
 `SITE_URL` 留空时只生成不带 sitemap 的 `dist/robots.txt`，不会写 `example.com` 占位；填写真实域名后才会生成 `dist/sitemap.xml`。
+
+## 岗位数据边界
+
+本目录只负责宣讲会 / 双选会的**时间、地点、场次**，不再生成岗位文件，也不包含岗位抽取脚本。原宣讲会岗位脚本和历史数据已迁到 `<仓库根目录>\宣讲会岗位归档\湖北`，作为冻结快照供简历工作台只读，不参与本目录刷新。
 
 ## 数据源约定
 
