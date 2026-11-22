@@ -1,0 +1,5 @@
+# 精确锁定版本（运行时依赖）
+# 生成环境：Python 3.13.14，playwright 1.65.2（2026-11-22 实测已装且省份爬虫可用）
+# 用途：换机时先 pip install -r requirements.lock.txt，再执行 python -m playwright install chromium
+# 说明：ruff 只在开发期用（requirements-dev.txt），本机未安装，未锁定版本。
+playwright==1.65.2
