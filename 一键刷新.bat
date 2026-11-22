@@ -1,35 +1,46 @@
 @echo off
 cd /d "%~dp0"
-title Campus Talk Crawler
+title Campus Talk Crawler - Hunan
+chcp 65001 >nul
+
+set "PY="
+where python >nul 2>nul
+if not errorlevel 1 set "PY=python"
+if not defined PY (
+    where py >nul 2>nul
+    if not errorlevel 1 set "PY=py"
+)
+if not defined PY (
+    echo [ERROR] Python was not found in PATH.
+    pause
+    exit /b 1
+)
+
 echo ==========================================
-echo   Campus Talk Crawler - Running...
+echo   Campus Talk / Job Fair Events Crawler
 echo ==========================================
 echo.
 
-where python >nul 2>nul
-if %errorlevel%==0 (
-    python crawler.py
-) else (
-    where py >nul 2>nul
-    if %errorlevel%==0 (
-        py crawler.py
-    ) else (
-        echo [ERROR] Python was not found in PATH.
-        echo Please install Python and tick "Add Python to PATH", then run this file again.
+"%PY%" -c "import playwright" >nul 2>nul
+if errorlevel 1 (
+    echo Installing playwright ...
+    "%PY%" -m pip install playwright
+    if errorlevel 1 (
+        echo [ERROR] playwright install failed. Run: pip install playwright
         pause
         exit /b 1
     )
 )
 
+"%PY%" crawler.py
 if errorlevel 1 (
     echo.
-    echo [ERROR] The crawler exited with an error. Check the messages above and run.log.
+    echo [ERROR] The crawler exited with an error. Check run.log.
     pause
     exit /b 1
 )
 
 echo.
-echo ==========================================
-echo   Done! Opening index.html ...
-echo ==========================================
-start "" "index.html"
+echo Done. Opening index.html ...
+if exist "index.html" start "" "index.html"
+timeout /t 3 >nul

@@ -8,7 +8,6 @@ venv/
 # 运行产物（只忽略项目根目录，templates/index.html 必须保留）
 /index.html
 /data.json
-/jobs.json
 /dist/
 /run.log
 /run.log.1
