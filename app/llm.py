@@ -190,8 +190,9 @@ def clear_api_key() -> dict:
             saved = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
             if isinstance(saved, dict):
                 data.update({k: saved[k] for k in ("base_url", "model", "timeout", "extra") if k in saved})
-        except Exception:  # noqa: BLE001 - 损坏文件仍允许清 key
-            pass
+        except Exception as exc:  # noqa: BLE001 - 损坏文件仍允许清 key
+            print(f"[warn] LLM 设置文件不可读（{type(exc).__name__}: {exc}），"
+                  f"本次按默认地址/模型清除 key，原配置已被覆盖")
     data["api_key"] = ""
     _write_settings(data)
     _apply_settings(data)
