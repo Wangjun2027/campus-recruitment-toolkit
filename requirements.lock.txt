@@ -2,8 +2,7 @@
 # 生成环境：Python 3.13.18（简历工作台/.venv，2026-11-22 实测可跑：scripts/run_tests.py 10/10）
 # 用途：换机/重建环境时用 pip install -r requirements.lock.txt 复现同一套版本；
 #       requirements.txt 保留范围约束，用于主动升级评估。
-# 已知偏差：requirements.txt 声明 opencv-python-headless>=4.8，当前环境装的是
-#       opencv-python==5.0.0.93（同一个 cv2 模块，wheel 不同）；改前先确认 OCR 表线恢复仍可用。
+# opencv 使用 headless wheel（无 GUI 依赖），与 requirements.txt 一致。
 annotated-doc==0.0.6
 annotated-types==0.8.0
 anyio==4.16.0
@@ -20,7 +19,7 @@ lxml==6.1.3
 networkx==3.7
 numpy==2.5.4
 onnxruntime==1.32.0
-opencv-python==5.0.0.93
+opencv-python-headless==5.0.0.93
 openpyxl==3.1.5
 opentelemetry-api==1.45.2
 packaging==26.3
