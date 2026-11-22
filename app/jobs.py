@@ -908,6 +908,7 @@ def _degree_need(text: str) -> int:
 # 以前把「缺失」和「不限」混在一起，24.5% 没填专业的岗位会被无条件加 65 分，
 # 跨专业岗位因此排到前面；这里把两者拆开，缺失按中性处理，不给正分。
 _UNLIMITED_RE = re.compile(r"(?:不限|无要求|无此要求|均可)")
+_MASTER_RE = re.compile(r"硕士|研究生")
 
 
 @lru_cache(maxsize=8192)
@@ -922,6 +923,48 @@ def _degree_state(raw: str) -> tuple[str, int]:
     if _UNLIMITED_RE.search(text):
         return "unlimited", 0
     return "unparsed", 0
+
+
+# 硕士及以上岗位优先：学历门槛与简历一致时给排序加分，避免硕士投本科岗和
+# 投硕士岗拿到完全相同的学历分，被大量「本科及以上」岗位挤到后面。
+# 只对硕士/博士简历生效，本科简历维持原口径；门槛判定（能不能投）不受加分影响。
+_DEGREE_FIT_BONUS = {"exact": 10, "preferred": 4}
+
+
+@lru_cache(maxsize=8192)
+def _degree_fit(raw: str, state: str, need: int, level: int) -> tuple[str, int]:
+    """岗位学历与简历的层次关系 → (fit, 排序加分)。
+
+    exact：岗位门槛正好是简历学历（硕士岗对硕士），+10；
+    preferred：岗位明确接受硕士但门槛低于硕士（本科,硕士 / 硕士优先），+4；
+    over：岗位门槛低于简历且没提硕士（本科及以上），0；
+    ineligible：简历低于岗位门槛，0（同时 gate_failed）。
+    本科简历不参与这套加分，避免把「专业大类待确认」的岗位抬成强匹配。
+    """
+    bonus = _DEGREE_FIT_BONUS if level >= 3 else {}
+    if level <= 0:
+        return "unknown", 0
+    if state == "required":
+        if need > level:
+            return "ineligible", 0
+        if need == level:
+            return "exact", bonus.get("exact", 0)
+        if _MASTER_RE.search(raw or ""):
+            return "preferred", bonus.get("preferred", 0)
+        return "over", 0
+    if state == "unlimited":
+        return "unlimited", 0
+    if state == "unparsed" and _MASTER_RE.search(raw or ""):
+        return "preferred", bonus.get("preferred", 0)
+    return "unknown", 0
+
+
+def _degree_fit_label(fit: str, bonus: int) -> str:
+    if bonus <= 0:
+        return ""
+    if fit == "exact":
+        return f"学历门槛匹配 +{bonus}"
+    return f"接受硕士 +{bonus}"
 
 
 @lru_cache(maxsize=8192)
@@ -1340,10 +1383,13 @@ def _score_core(job: dict, ctx: dict, terms: list[str] | None = None) -> dict:
     else:
         degree_score = 50
 
+    degree_fit, degree_bonus = _degree_fit(job.get("degree", ""), degree_state, need, level)
+
     city_score = {"pass": 100, "nationwide": 100, "mismatch": 40,
                   "no_resume": 50, "missing": 50}[city_state]
 
-    score = round(keyword_score * 0.20 + major_score * 0.45 + degree_score * 0.20 + city_score * 0.15)
+    base_score = round(keyword_score * 0.20 + major_score * 0.45 + degree_score * 0.20 + city_score * 0.15)
+    raw_score = min(100, base_score + degree_bonus)
     # 与原 gates 里的三处 fail 完全等价：学历低一档、专业不符、英语不够
     degree_fail = degree_state == "required" and level > 0 and level < need
     english_fail = bool(en_need) and bool(resume_en) and resume_en < en_need
@@ -1359,11 +1405,14 @@ def _score_core(job: dict, ctx: dict, terms: list[str] | None = None) -> dict:
     known_weight = sum(w for w, ok in zip((20, 45, 15, 20), known_dims) if ok)
 
     return {
-        "raw_score": score,
-        "score": 0 if gate_failed else score,
+        "raw_score": raw_score,
+        "score": 0 if gate_failed else raw_score,
         "gate_failed": gate_failed,
         "degree_state": degree_state,
         "need": need,
+        "degree_fit": degree_fit,
+        "degree_bonus": degree_bonus,
+        "degree_label": _degree_fit_label(degree_fit, degree_bonus),
         "job_majors": job_majors,
         "major_job_state": major_job_state,
         "major_status": major_status,
@@ -1390,6 +1439,10 @@ def rank_one(job: dict, ctx: dict, terms: list[str] | None = None) -> dict:
         "keyword_score": core["keyword_score"],
         "terms": len(core["terms"]),
         "coverage": core["coverage"],
+        "degree_fit": core["degree_fit"],
+        "degree_bonus": core["degree_bonus"],
+        "degree_priority": 2 if core["degree_fit"] == "exact" and core["degree_bonus"] else
+                           (1 if core["degree_fit"] == "preferred" and core["degree_bonus"] else 0),
     }
 
 
@@ -1482,6 +1535,9 @@ def match_one(data: dict, job: dict, ctx: dict | None = None, terms: list[str] |
     return {
         "score": core["score"],
         "verdict": _verdict(core["raw_score"], core["gate_failed"]),
+        "degree_fit": core["degree_fit"],
+        "degree_bonus": core["degree_bonus"],
+        "degree_label": core["degree_label"],
         "gates": gates,
         "hit": hit[:12],
         "missing": [t for t in terms if t not in hit][:12],
@@ -1740,8 +1796,10 @@ def query(school: str = "", keyword: str = "", limit: int = 120, offset: int = 0
         ranked = []
         for job in items:
             match = _cached_score(data, job, ctx, state)
-            ranked.append((job["id"], match["score"], job.get("date") or ""))
-        ranked.sort(key=lambda row: (-row[1], row[2]))
+            ranked.append((job["id"], match["score"], match.get("degree_priority", 0),
+                           job.get("date") or ""))
+        # 同分时先看学历层次：硕士门槛岗位排在「本科及以上」前面，再按发布时间
+        ranked.sort(key=lambda row: (-row[1], -row[2], row[3]))
         cached = ([row[0] for row in ranked], total)
         with _CACHE_LOCK:
             state["queries"][cache_key] = cached

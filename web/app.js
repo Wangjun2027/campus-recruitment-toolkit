@@ -3538,9 +3538,13 @@ function jobCard(j) {
   const score = m
     ? `<div class="job-score ${jobScoreClass(m.score)}">${blocked ? '—' : m.score}<small>${esc((m.verdict && m.verdict.label) || '')}</small></div>`
     : '<div class="job-score"><small>未评分</small></div>';
+  const degreeBoost = m && m.degree_bonus && !blocked
+    ? `<span class="job-tag hot" title="岗位学历门槛与简历层次匹配，排序时加分；不代表录用概率">${esc(m.degree_label)}</span>`
+    : '';
   const tags = [
     `<span class="job-tag ${isCampus ? 'kind-c' : isOff ? 'kind-o' : isPast ? 'kind-p' : 'kind-x'}">${isCampus ? '校内岗位' : isOff ? '非校内' : isPast ? '已结束宣讲会' : '宣讲会'}</span>`,
     j.degree ? `<span class="job-tag">${esc(j.degree)}</span>` : '',
+    degreeBoost,
     j.salary ? `<span class="job-tag">${esc(j.salary)}</span>` : '',
     j.city ? `<span class="job-tag">${esc(j.city)}</span>` : '',
     j.headcount ? `<span class="job-tag">招 ${esc(j.headcount)} 人</span>` : '',

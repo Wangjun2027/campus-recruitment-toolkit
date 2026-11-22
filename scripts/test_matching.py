@@ -62,6 +62,39 @@ def main() -> int:
           ([], ["理工类"]))
     check("不限专业归一成空列表", jobs.job_major_items("不限专业"), [])
 
+    # ---- 硕士岗优先：学历门槛与简历一致时加分排序，本科岗不再和硕士岗同分 ----
+    master = resume("长沙理工大学 | 土木工程硕士", [], city="长沙")
+    check("简历识别硕士", jobs.resume_degree(master)[1], "硕士")
+    base_master_job = {
+        "title": "结构工程师", "company": "测试公司", "majors": "土木工程",
+        "city": "长沙", "require": "", "descript": "", "keywords": "",
+    }
+    exact = jobs.match_one(master, {**base_master_job, "degree": "硕士及以上"})
+    preferred = jobs.match_one(master, {**base_master_job, "degree": "本科,硕士"})
+    over = jobs.match_one(master, {**base_master_job, "degree": "本科及以上"})
+    check("硕士岗 fit", exact["degree_fit"], "exact")
+    check("硕士岗加分", exact["degree_bonus"], 10)
+    check("本科可投岗 fit", over["degree_fit"], "over")
+    check("本科可投岗不加分", over["degree_bonus"], 0)
+    check("本科/硕士岗 fit", preferred["degree_fit"], "preferred")
+    check("本科/硕士岗加分", preferred["degree_bonus"], 4)
+    if not (exact["score"] > preferred["score"] > over["score"]):
+        wrong.append(f"硕士岗排序不对：exact={exact['score']} preferred={preferred['score']} over={over['score']}")
+    check("同分时硕士岗优先",
+          jobs.rank_one({**base_master_job, "degree": "硕士及以上"}, jobs.resume_context(master))["degree_priority"], 2)
+
+    soft = jobs.match_one(master, {**base_master_job, "degree": "硕士优先"})
+    check("硕士优先不抬门槛", next(g for g in soft["gates"] if g["name"] == "学历")["status"], "unknown")
+    check("硕士优先仍加排序分", soft["degree_bonus"], 4)
+    check("硕士优先不算门槛不通过", soft["verdict"]["key"], "strong")
+
+    too_high = jobs.match_one(master, {**base_master_job, "degree": "博士"})
+    check("博士岗硕士不能投", too_high["verdict"]["key"], "blocked")
+    check("博士岗不加分", too_high["degree_bonus"], 0)
+
+    check("本科简历不触发硕士加分",
+          jobs._degree_fit("本科,硕士", "required", 2, 2), ("exact", 0))
+
     data = resume("长沙理工大学 / 本科", ["交通学院 / 交通运输", "GPA：3.28/4"])
     result = jobs.match_one(data, SOFTWARE_JOB)
     gate = next(g for g in result["gates"] if g["name"] == "专业")
@@ -149,7 +182,7 @@ def main() -> int:
         for item in wrong:
             print("  -", item)
         return 1
-    print("匹配回归测试通过：专业抽取、学校名隔离、大类待确认、不限语义、缺失语义、城市归一、门槛顺序（学历→专业→四六级）")
+    print("匹配回归测试通过：专业抽取、学校名隔离、大类待确认、不限语义、缺失语义、城市归一、门槛顺序（学历→专业→四六级）、硕士岗优先")
     return 0
 
 
