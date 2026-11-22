@@ -30,6 +30,19 @@ class TestTemplate(unittest.TestCase):
         self.assertIn("__UPDATED_AT__", C.HTML_TEMPLATE)
         self.assertIn("__PER_PAGE__", C.HTML_TEMPLATE)
 
+    def test_quick_date_filters_and_reset_are_reachable(self):
+        for needed in ('id="quickRow"', 'data-quick="today"', 'data-quick="tomorrow"',
+                       'data-quick="week"', 'data-quick="week7"', 'id="resetFilters"',
+                       'function resetFilters()', 'id="emptyReset"'):
+            self.assertIn(needed, C.HTML_TEMPLATE)
+
+    def test_quick_state_survives_shared_hash(self):
+        self.assertIn("QUICK_KEYS.includes(p.get('q'))", C.HTML_TEMPLATE)
+
+    def test_calendar_only_makes_days_with_events_clickable(self):
+        self.assertIn("const clickable = !isPast && n > 0;", C.HTML_TEMPLATE)
+        self.assertIn('tabindex="0"', C.HTML_TEMPLATE)
+
 
 class TestCleanName(unittest.TestCase):
     def test_keep_content_words(self):

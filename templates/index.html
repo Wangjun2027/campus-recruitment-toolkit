@@ -115,6 +115,22 @@ button { font: inherit; color: inherit; }
 .search::placeholder { color: var(--ink-3); }
 .search:focus { background: var(--surface); border-color: var(--navy); }
 
+/* 快捷日期：把“今天/明天/本周/近7天”从隐藏逻辑变成可点入口 */
+.quickrow {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px; margin-top: 8px;
+}
+.qbtn {
+  padding: 6px 0 7px; border: 1px solid var(--line); border-radius: 7px;
+  background: #f7f9f9; color: var(--ink-2); font-size: 12px; cursor: pointer;
+  white-space: nowrap;
+}
+.qbtn:hover { border-color: #cfd8df; color: var(--ink); }
+.qbtn.active {
+  background: var(--navy); border-color: var(--navy); color: #fff; font-weight: 600;
+}
+.qbtn:active { transform: scale(.97); }
+
 .schoolselect {
   width: 100%; padding: 8px 10px;
   border: 1px solid var(--line); border-radius: 8px;
@@ -148,8 +164,8 @@ button { font: inherit; color: inherit; }
   font-variant-numeric: tabular-nums;
 }
 .cal-day:hover { background: #f0f3f3; }
-.cal-day.other, .cal-day.past { color: #c4cacd; cursor: default; }
-.cal-day.other:hover, .cal-day.past:hover { background: transparent; }
+.cal-day.other, .cal-day.past, .cal-day.zero { color: #c4cacd; cursor: default; }
+.cal-day.other:hover, .cal-day.past:hover, .cal-day.zero:hover { background: transparent; }
 .cal-day.today { color: var(--seal); font-weight: 700; background: var(--seal-soft); }
 .cal-day.active { background: var(--navy); color: #fff; font-weight: 600; }
 .cal-day .n {
@@ -184,6 +200,12 @@ button { font: inherit; color: inherit; }
   padding: 0 2px 12px;
 }
 .result-bar .hint { font-size: 13px; color: var(--ink-2); }
+.result-right { display: flex; align-items: center; gap: 10px; flex: none; }
+.reset-btn {
+  border: 1px solid var(--line); background: var(--surface); color: var(--ink-2);
+  border-radius: 7px; padding: 4px 9px; font-size: 12px; cursor: pointer;
+}
+.reset-btn:hover { border-color: var(--navy); color: var(--navy); }
 .result-bar .count { font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .result-bar .count b { color: var(--ink); font-size: 15px; font-weight: 700; }
 
@@ -255,6 +277,12 @@ button { font: inherit; color: inherit; }
 }
 .empty .big { display: none; }
 .empty .tip { font-size: 12.5px; margin-top: 6px; color: var(--ink-3); }
+.empty .reset-empty {
+  margin-top: 16px; padding: 8px 16px; border: 1px solid var(--line);
+  border-radius: 8px; background: var(--surface); color: var(--ink-2);
+  font-size: 12.5px; cursor: pointer;
+}
+.empty .reset-empty:hover { border-color: var(--navy); color: var(--navy); }
 .skeleton-card {
   display: grid; grid-template-columns: 50px minmax(0, 1fr); column-gap: 14px;
   padding: 15px 16px; background: var(--surface); border-radius: 10px;
@@ -353,6 +381,7 @@ footer {
 .cal-day.active { animation: pop .3s cubic-bezier(.22, .61, .36, 1); }
 
 .kbtn, .cal-day, .loadmore, .more-toggle, .service-entry,
+.qbtn, .reset-btn,
 .schoolselect, .search, .cal-nav, .xianyu-link, .modal-close {
   transition-property: color, background-color, border-color, transform, box-shadow;
   transition-duration: .16s;
@@ -434,6 +463,12 @@ footer {
 
     <div class="fgroup">
       <input class="search" id="search" type="search" placeholder="搜公司、地点、学校" aria-label="关键词搜索">
+      <div class="quickrow" id="quickRow" role="group" aria-label="快捷日期筛选">
+        <button class="qbtn" data-quick="today" aria-pressed="false">今天</button>
+        <button class="qbtn" data-quick="tomorrow" aria-pressed="false">明天</button>
+        <button class="qbtn" data-quick="week" aria-pressed="false">本周</button>
+        <button class="qbtn" data-quick="week7" aria-pressed="false">近7天</button>
+      </div>
     </div>
 
 
@@ -455,7 +490,10 @@ footer {
   <main class="main">
     <div class="result-bar">
       <div class="hint" id="hintText">全部场次</div>
-      <div class="count"><b id="count" aria-live="polite">0</b> 场</div>
+      <div class="result-right">
+        <button class="reset-btn" id="resetFilters" hidden>清除筛选</button>
+        <div class="count"><b id="count" aria-live="polite">0</b> 场</div>
+      </div>
     </div>
     <div id="cards"></div>
     <div class="loadmore-wrap" id="loadMoreWrap" hidden>
@@ -501,8 +539,10 @@ const schoolSel = document.getElementById('schoolSelect');
 const loadMoreWrap = document.getElementById('loadMoreWrap');
 const loadMoreBtn = document.getElementById('loadMore');
 const calEl = document.getElementById('calendar');
+const resetEl = document.getElementById('resetFilters');
 
 const state = { kind: '', school: '', date: '', quick: '', q: '', page: 1 };
+const QUICK_KEYS = ['today', 'tomorrow', 'week', 'week7'];
 // ---------- 统计（只统计未来场次） ----------
 // 数字从 0 滚到目标值，只播一次；小数值直接落位，避免闪烁
 function countTo(el, target) {
@@ -560,7 +600,7 @@ function readHash() {
   state.kind = p.get('kind') || '';
   state.school = p.get('school') || '';
   state.date = p.get('date') || '';
-  state.quick = '';
+  state.quick = QUICK_KEYS.includes(p.get('q')) ? p.get('q') : '';
   state.q = p.get('kw') || '';
   searchEl.value = state.q;
 }
@@ -621,8 +661,16 @@ function rebuildSchoolOptions() {
 
 // ---------- 类型 / 快捷按钮 ----------
 function syncPressed() {
-  document.querySelectorAll('.kbtn').forEach(b => b.classList.toggle('active', b.dataset.kind === state.kind));
-  document.querySelectorAll('.kbtn').forEach(b => b.setAttribute('aria-pressed', b.dataset.kind === state.kind));
+  document.querySelectorAll('.kbtn').forEach(b => {
+    const on = b.dataset.kind === state.kind;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', String(on));
+  });
+  document.querySelectorAll('.qbtn').forEach(b => {
+    const on = b.dataset.quick === state.quick;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', String(on));
+  });
 }
 
 function setKind(k) {
@@ -631,11 +679,20 @@ function setKind(k) {
   syncPressed(); render(true, true);
 }
 function setQuick(q) {
-  state.quick = q; state.date = ''; state.page = 1;
+  state.quick = state.quick === q ? '' : q;
+  state.date = ''; state.page = 1;
+  rebuildSchoolOptions();
+  syncPressed(); render(true, true);
+}
+function resetFilters() {
+  state.kind = ''; state.school = ''; state.date = ''; state.quick = ''; state.q = ''; state.page = 1;
+  searchEl.value = '';
   rebuildSchoolOptions();
   syncPressed(); render(true, true);
 }
 document.querySelectorAll('.kbtn').forEach(btn => btn.onclick = () => setKind(btn.dataset.kind));
+document.querySelectorAll('.qbtn').forEach(btn => btn.onclick = () => setQuick(btn.dataset.quick));
+document.getElementById('resetFilters').onclick = resetFilters;
 
 // ---------- 日历 ----------
 function computeEventCount() {
@@ -686,11 +743,13 @@ function renderCalendar() {
     const isToday = ds === TODAY_STR;
     const isPast = ds < TODAY_STR;
     const isActive = ds === state.date;
+    const clickable = !isPast && n > 0;
     let cls = 'cal-day';
     if (isToday) cls += ' today';
     if (isPast) cls += ' past';
+    if (!clickable) cls += ' zero';
     if (isActive) cls += ' active';
-    html += `<div class="${cls}" data-date="${ds}" role="${isPast ? 'presentation' : 'button'}"${isPast ? ' aria-disabled="true"' : ` aria-label="${ds} 共 ${n} 场"`}>${d}${n ? `<span class="n${n >= 5 ? ' hot' : ''}">${n}</span>` : ''}</div>`;
+    html += `<div class="${cls}" data-date="${ds}" role="${clickable ? 'button' : 'presentation'}"${clickable ? ` tabindex="0" aria-label="${ds} 共 ${n} 场" aria-pressed="${isActive}"` : ' aria-disabled="true"'}>${d}${n ? `<span class="n${n >= 5 ? ' hot' : ''}">${n}</span>` : ''}</div>`;
   }
 
   const totalCells = startWeekday + daysInMonth;
@@ -706,8 +765,8 @@ function renderCalendar() {
   document.getElementById('calNext').onclick = () => {
     calMonth++; if (calMonth > 11) { calMonth = 0; calYear++; } renderCalendar();
   };
-  calEl.querySelectorAll('.cal-day:not(.other):not(.past)').forEach(el => {
-    el.onclick = () => {
+  calEl.querySelectorAll('.cal-day[role="button"]').forEach(el => {
+    const pickDate = () => {
       if (el.dataset.date === state.date) {
         state.date = '';
       } else {
@@ -715,6 +774,10 @@ function renderCalendar() {
         state.quick = '';
       }
       syncPressed(); render(true, true);
+    };
+    el.onclick = pickDate;
+    el.onkeydown = e => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pickDate(); }
     };
   });
   const cb = document.getElementById('calClear');
@@ -751,11 +814,16 @@ function render(resetPage, scrollToTop) {
   const list = currentList();
   const visible = list.slice(0, state.page * PER_PAGE);
   const animate = resetPage || firstPaint;
+  const hasFilter = !!(state.kind || state.school || state.date || state.quick || state.q);
   firstPaint = false;
+
+  resetEl.hidden = !hasFilter;
 
   if (list.length === 0) {
     container.classList.remove('animate-in');
-    container.innerHTML = `<div class="empty"><div>${esc(emptyMessage())}</div><div class="tip">换一个关键词，或把日期、学校切回“全部”。</div></div>`;
+    container.innerHTML = `<div class="empty"><div>${esc(emptyMessage())}</div><div class="tip">换一个关键词，或把日期、学校切回“全部”。</div>${hasFilter ? '<button class="reset-empty" id="emptyReset">清除筛选，查看全部</button>' : ''}</div>`;
+    const emptyReset = document.getElementById('emptyReset');
+    if (emptyReset) emptyReset.onclick = resetFilters;
     loadMoreWrap.hidden = true;
   } else {
     let html = '';
@@ -787,7 +855,9 @@ function render(resetPage, scrollToTop) {
         : `<div class="evt" data-kind="${esc(r.kind || '')}" ${tag}>${inner}</div>`;
     });
     container.innerHTML = html;
-    loadMoreWrap.hidden = visible.length >= list.length;
+    const remain = list.length - visible.length;
+    loadMoreWrap.hidden = remain <= 0;
+    if (remain > 0) loadMoreBtn.textContent = `看更多场次（还剩 ${remain} 场）`;
   }
 
   // 重放入场：先摘掉类再强制回流，连续筛选也能再次触发
@@ -799,6 +869,7 @@ function render(resetPage, scrollToTop) {
 
   hintEl.textContent = composeHint();
   countEl.textContent = list.length;
+  syncMoreToggle();
   renderCalendar();
   stateToHash();
   if (scrollToTop) {
@@ -815,13 +886,26 @@ syncScrollState();
 
 const filtersEl = document.getElementById('filters');
 const moreToggle = document.getElementById('moreToggle');
-if (moreToggle) moreToggle.addEventListener('click', () => {
-  const open = filtersEl.classList.toggle('is-open');
+function syncMoreToggle() {
+  if (!moreToggle) return;
+  const open = filtersEl.classList.contains('is-open');
+  const count = (state.school ? 1 : 0) + (state.date ? 1 : 0);
+  moreToggle.textContent = open ? '收起筛选' : (count ? `更多筛选（${count}）` : '更多筛选');
   moreToggle.setAttribute('aria-expanded', String(open));
-  moreToggle.textContent = open ? '收起筛选' : '更多筛选';
+}
+if (moreToggle) moreToggle.addEventListener('click', () => {
+  filtersEl.classList.toggle('is-open');
+  syncMoreToggle();
 });
+syncMoreToggle();
 schoolSel.addEventListener('change', () => { state.school = schoolSel.value; state.page = 1; render(true, true); });
 searchEl.addEventListener('input', () => { state.q = searchEl.value.trim(); state.page = 1; render(false, false); });
+searchEl.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && searchEl.value) {
+    e.preventDefault();
+    searchEl.value = ''; state.q = ''; state.page = 1; render(false, false);
+  }
+});
 
 // ---------- 人工代投弹窗（焦点管理） ----------
 const serviceEntry = document.getElementById('serviceEntry');
