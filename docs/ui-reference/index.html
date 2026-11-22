@@ -1,0 +1,1038 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>简历工作台 · 视觉参考版</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='%234f7bf7'/><stop offset='1' stop-color='%239b5cf6'/></linearGradient></defs><rect width='100' height='100' rx='24' fill='url(%23g)'/><text x='50' y='71' font-size='54' text-anchor='middle' fill='%23fff' font-family='sans-serif'>简</text></svg>">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<!-- ============ 图标库 ============ -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3.2l1.9 5.1 5.1 1.9-5.1 1.9L12 17.2l-1.9-5.1L5 10.2l5.1-1.9z"/><path d="M18.5 16.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/></symbol>
+    <symbol id="i-doc" viewBox="0 0 24 24"><path d="M7 3.5h7L17.5 7v13.5H7z"/><path d="M14 3.5V7h3.5"/><path d="M9.8 11.2h5.4M9.8 14.6h5.4M9.8 18h3.4"/></symbol>
+    <symbol id="i-library" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="4.6" height="15" rx="1.4"/><rect x="9.7" y="4.5" width="4.6" height="15" rx="1.4"/><path d="M16.4 6.2l3.9 12.9"/></symbol>
+    <symbol id="i-kanban" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="4.8" height="15" rx="1.4"/><rect x="9.9" y="4.5" width="4.8" height="9.5" rx="1.4"/><rect x="16.3" y="4.5" width="4.2" height="6.5" rx="1.4"/></symbol>
+    <symbol id="i-compass" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M14.8 9.2l-1.6 4.1-4.1 1.6 1.6-4.1z"/></symbol>
+    <symbol id="i-brush" viewBox="0 0 24 24"><path d="M14.6 4.9l4.5 4.5-8.4 8.4-5.4.9.9-5.4z"/><path d="M12.8 6.7l4.5 4.5"/><path d="M4.5 20.5c2.3.3 3.7-.6 4.2-2.2"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.8 12S6.3 5.8 12 5.8 21.2 12 21.2 12 17.7 18.2 12 18.2 2.8 12 2.8 12z"/><circle cx="12" cy="12" r="2.8"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v10.5"/><path d="M8 11l4 4 4-4"/><path d="M5 19.5h14"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16.5V6"/><path d="M8 9.5l4-4 4 4"/><path d="M5 19.5h14"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M6.5 9.5l5.5 5.5 5.5-5.5"/></symbol>
+    <symbol id="i-grip" viewBox="0 0 24 24"><circle cx="9" cy="7" r="1.1" fill="currentColor" stroke="none"/><circle cx="15" cy="7" r="1.1" fill="currentColor" stroke="none"/><circle cx="9" cy="12" r="1.1" fill="currentColor" stroke="none"/><circle cx="15" cy="12" r="1.1" fill="currentColor" stroke="none"/><circle cx="9" cy="17" r="1.1" fill="currentColor" stroke="none"/><circle cx="15" cy="17" r="1.1" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5.5" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="18.5" cy="12" r="1.2" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.6l4.6 4.6L19 7.4"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.6"/><circle cx="12" cy="12" r="1" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-briefcase" viewBox="0 0 24 24"><rect x="3" y="7.2" width="18" height="12.3" rx="2.4"/><path d="M8.4 7.2V5.6c0-.9.7-1.6 1.6-1.6h4c.9 0 1.6.7 1.6 1.6v1.6"/><path d="M3 12.4h18"/></symbol>
+    <symbol id="i-cap" viewBox="0 0 24 24"><path d="M3 9l9-4 9 4-9 4z"/><path d="M7 11.6V16c0 1.7 2.2 2.9 5 2.9s5-1.2 5-2.9v-4.4"/><path d="M21 9v5.2"/></symbol>
+    <symbol id="i-code" viewBox="0 0 24 24"><path d="M9 8.2l-4.2 3.8L9 15.8"/><path d="M15 8.2l4.2 3.8L15 15.8"/><path d="M13.4 5.5l-2.8 13"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.9"/><path d="M4.8 20.2c.6-3.6 3.6-5.6 7.2-5.6s6.6 2 7.2 5.6"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.4V12l3.2 1.9"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 20.8s6.2-5.3 6.2-10.1A6.2 6.2 0 0 0 5.8 10.7C5.8 15.5 12 20.8 12 20.8z"/><circle cx="12" cy="10.5" r="2.2"/></symbol>
+    <symbol id="i-mail" viewBox="0 0 24 24"><rect x="3" y="5.5" width="18" height="13" rx="2.4"/><path d="M4 7.5l8 5.4 8-5.4"/></symbol>
+    <symbol id="i-phone" viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2.6"/><path d="M10.6 17.8h2.8"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M7 17L17 7"/><path d="M9.4 7H17v7.6"/></symbol>
+    <symbol id="i-history" viewBox="0 0 24 24"><path d="M3.8 12a8.2 8.2 0 1 0 2.5-5.9"/><path d="M3.6 4.6V9h4.4"/><path d="M12 8v4.4l3 1.8"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.8v2.1M12 19.1v2.1M2.8 12h2.1M19.1 12h2.1M5.5 5.5l1.5 1.5M17 17l1.5 1.5M18.5 5.5L17 7M7 17l-1.5 1.5"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.6A8.6 8.6 0 0 1 9.4 4 8.6 8.6 0 1 0 20 14.6z"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24"><path d="M8.6 7.2L4.2 11.6l4.4 4.4"/><path d="M4.2 11.6h9.6a5.4 5.4 0 0 1 0 10.8h-2"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M19.8 11a8 8 0 1 0-2.2 5.9"/><path d="M19.8 4.6V11h-6.4"/></symbol>
+    <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3.4" y="5.2" width="17.2" height="15.4" rx="2.4"/><path d="M3.4 10h17.2M8.2 3.4v3.4M15.8 3.4v3.4"/></symbol>
+    <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3.6l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/></symbol>
+    <symbol id="i-filter" viewBox="0 0 24 24"><path d="M4 5.5h16l-6.2 7.4v5.9l-3.6-1.8v-4.1z"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2.2"/><path d="M15 9V6.5c0-1.2-1-2.2-2.2-2.2H6.5c-1.2 0-2.2 1-2.2 2.2v6.3c0 1.2 1 2.2 2.2 2.2H9"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.5 7h15M9.5 7V5.2c0-.7.6-1.2 1.2-1.2h2.6c.7 0 1.2.5 1.2 1.2V7"/><path d="M6.5 7l.9 12.2c0 .9.8 1.6 1.7 1.6h5.8c.9 0 1.7-.7 1.7-1.6L17.5 7"/><path d="M10.5 11v6M13.5 11v6"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20l3.6-.8L19 7.8a2.1 2.1 0 0 0-3-3L4.8 16.4z"/><path d="M14.6 6.4l3 3"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 14.4a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2 2 2 0 1 1-4 0 1.7 1.7 0 0 0-2.9-1.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0-1.2-2.9 2 2 0 1 1 0-4 1.7 1.7 0 0 0 1.2-2.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3 1.7 1.7 0 0 0 1-1.5 2 2 0 1 1 4 0 1.7 1.7 0 0 0 2.9 1.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0 1.2 2.9 2 2 0 1 1 0 4 1.7 1.7 0 0 0-1.4 1z"/></symbol>
+    <symbol id="i-layout" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.4"/><path d="M9.4 4.5v15"/><path d="M9.4 11.2h11.1"/></symbol>
+  </defs>
+</svg>
+
+<div class="app">
+
+  <!-- ============ 侧边栏 ============ -->
+  <aside class="sidebar" id="sidebar">
+    <div class="side-glow"></div>
+    <div class="brand">
+      <div class="brand-logo"><svg class="ic"><use href="#i-spark"/></svg></div>
+      <div class="brand-text">
+        <strong>简历工作台</strong>
+        <span>RESUME STUDIO</span>
+      </div>
+    </div>
+
+    <nav class="nav">
+      <div class="nav-group">
+        <div class="nav-label">工作区</div>
+        <a class="nav-item is-active" href="#editor" data-nav="editor">
+          <svg class="ic ni"><use href="#i-doc"/></svg><span>简历编辑</span><i class="nav-dot"></i>
+        </a>
+        <a class="nav-item" href="#library" data-nav="library">
+          <svg class="ic ni"><use href="#i-library"/></svg><span>简历库</span><em class="nav-badge">6</em>
+        </a>
+        <a class="nav-item" href="#board" data-nav="board">
+          <svg class="ic ni"><use href="#i-kanban"/></svg><span>投递看板</span><em class="nav-badge">8</em>
+        </a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-label">求职</div>
+        <a class="nav-item" href="#jobs" data-nav="jobs">
+          <svg class="ic ni"><use href="#i-compass"/></svg><span>岗位发现</span><i class="nav-dot is-new"></i>
+        </a>
+        <a class="nav-item" href="#style" data-nav="style">
+          <svg class="ic ni"><use href="#i-brush"/></svg><span>排版与样式</span>
+        </a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-label">快捷操作</div>
+        <button class="nav-item nav-action" data-open="preview">
+          <svg class="ic ni"><use href="#i-eye"/></svg><span>导出预览</span>
+        </button>
+        <button class="nav-item nav-action" data-toast="已打开本地数据目录：data/">
+          <svg class="ic ni"><use href="#i-layout"/></svg><span>本地数据</span>
+        </button>
+      </div>
+    </nav>
+
+    <div class="side-foot">
+      <div class="side-status"><i class="live-dot"></i><span>本地存储 · 已同步</span></div>
+      <div class="side-user">
+        <div class="avatar sm">陈</div>
+        <div class="su-text"><strong>陈屿</strong><span>2027 届 · 产品运营</span></div>
+        <button class="icon-btn on-dark" aria-label="设置" data-toast="设置面板（演示）"><svg class="ic"><use href="#i-settings"/></svg></button>
+      </div>
+      <div class="side-version">v2.0.0 · 视觉参考版</div>
+    </div>
+  </aside>
+
+  <div class="shell">
+
+    <!-- ============ 顶栏 ============ -->
+    <header class="topbar">
+      <div class="tb-left">
+        <button class="icon-btn" id="btnCollapse" aria-label="收起导航"><svg class="ic"><use href="#i-layout"/></svg></button>
+        <div class="crumb" id="crumb"><span>工作区</span><i>/</i><strong>简历编辑</strong></div>
+      </div>
+
+      <button class="search-trigger" id="searchTrigger">
+        <svg class="ic"><use href="#i-search"/></svg>
+        <span>搜索简历、岗位、投递记录…</span>
+        <kbd>Ctrl K</kbd>
+      </button>
+
+      <div class="tb-right">
+        <button class="icon-btn" id="themeToggle" aria-label="切换主题"><svg class="ic"><use href="#i-moon"/></svg></button>
+        <div class="save-chip" id="saveChip"><i></i><span>已保存 · 12:04</span></div>
+        <span class="tb-sep"></span>
+        <button class="btn btn-ghost" data-open="preview"><svg class="ic"><use href="#i-eye"/></svg>预览</button>
+        <button class="btn btn-primary" id="btnExport"><svg class="ic"><use href="#i-download"/></svg>导出 DOCX</button>
+      </div>
+    </header>
+
+    <main class="canvas" id="canvas">
+
+      <!-- ================= 视图：简历编辑 ================= -->
+      <section class="view is-active" data-view="editor">
+
+        <div class="hero glass stagger">
+          <div class="hero-main">
+            <div class="hero-icon"><svg class="ic"><use href="#i-spark"/></svg></div>
+            <div class="hero-text">
+              <div class="eyebrow">秋招工作区 · 2027 届</div>
+              <h1>陈屿 · 产品运营主简历 <span class="pill pill-live">默认</span></h1>
+              <p class="hero-sub">12 分钟前编辑 · 6 个章节 · 1,472 字 · 已导出 3 次</p>
+              <div class="hero-chips">
+                <span class="chip chip-brand">目标：产品运营</span>
+                <span class="chip">杭州 / 上海</span>
+                <span class="chip">期望 20–30K</span>
+                <span class="chip chip-ok"><svg class="ic"><use href="#i-check"/></svg>内容完整度 92%</span>
+              </div>
+            </div>
+          </div>
+          <div class="hero-side">
+            <button class="btn btn-ghost" data-nav-jump="style"><svg class="ic"><use href="#i-brush"/></svg>换版式</button>
+            <button class="btn btn-soft" data-open="preview"><svg class="ic"><use href="#i-eye"/></svg>预览</button>
+          </div>
+        </div>
+
+        <div class="stats stagger">
+          <article class="stat glass lift">
+            <div class="stat-head">
+              <span class="tile tile-blue"><svg class="ic"><use href="#i-target"/></svg></span>
+              <span class="stat-label">岗位匹配度</span>
+              <span class="delta up">+4</span>
+            </div>
+            <div class="stat-value">82<span class="unit">%</span></div>
+            <div class="stat-foot">
+              <svg class="spark" viewBox="0 0 96 26" preserveAspectRatio="none" aria-hidden="true">
+                <defs><linearGradient id="sp1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4f7bf7" stop-opacity=".28"/><stop offset="1" stop-color="#4f7bf7" stop-opacity="0"/></linearGradient></defs>
+                <path d="M0 20 L14 17 L28 19 L42 12 L56 14 L70 8 L84 10 L96 4 L96 26 L0 26 Z" fill="url(#sp1)"/>
+                <path d="M0 20 L14 17 L28 19 L42 12 L56 14 L70 8 L84 10 L96 4" fill="none" stroke="#4f7bf7" stroke-width="1.8" stroke-linecap="round"/>
+              </svg>
+              <span>近 7 天</span>
+            </div>
+          </article>
+
+          <article class="stat glass lift">
+            <div class="stat-head">
+              <span class="tile tile-teal"><svg class="ic"><use href="#i-check"/></svg></span>
+              <span class="stat-label">内容完整度</span>
+              <span class="delta flat">—</span>
+            </div>
+            <div class="stat-value">92<span class="unit">%</span></div>
+            <div class="stat-foot">
+              <div class="mini-track"><i style="width:92%"></i></div>
+              <span>还差 1 项：荣誉奖项</span>
+            </div>
+          </article>
+
+          <article class="stat glass lift">
+            <div class="stat-head">
+              <span class="tile tile-violet"><svg class="ic"><use href="#i-briefcase"/></svg></span>
+              <span class="stat-label">进行中投递</span>
+              <span class="delta up">本周 +3</span>
+            </div>
+            <div class="stat-value">7<span class="unit">家</span></div>
+            <div class="stat-foot">
+              <div class="avatar-stack"><i>字</i><i>网</i><i>美</i><i>+4</i></div>
+              <span>最近更新 10-20</span>
+            </div>
+          </article>
+
+          <article class="stat glass lift">
+            <div class="stat-head">
+              <span class="tile tile-amber"><svg class="ic"><use href="#i-calendar"/></svg></span>
+              <span class="stat-label">面试邀约</span>
+              <span class="delta up">+1</span>
+            </div>
+            <div class="stat-value">3<span class="unit">场</span></div>
+            <div class="stat-foot">
+              <span class="next-dot"></span>
+              <span>下一场：11-21 14:00 · 网易二面</span>
+            </div>
+          </article>
+        </div>
+
+        <div class="work-grid stagger">
+          <!-- 简历正文 -->
+          <div class="panel glass">
+            <div class="panel-head">
+              <div>
+                <h2>简历正文</h2>
+                <p>拖动章节左侧的手柄可以调整顺序，点任意要点可让 AI 改写</p>
+              </div>
+              <div class="panel-tools">
+                <button class="btn btn-ghost btn-sm" id="btnExpandAll">全部展开</button>
+                <button class="btn btn-soft btn-sm" id="btnAddSection"><svg class="ic"><use href="#i-plus"/></svg>添加章节</button>
+              </div>
+            </div>
+
+            <div class="sections" id="sectionList">
+
+              <!-- 基本信息 -->
+              <article class="sec" draggable="true" data-key="basic">
+                <header class="sec-head">
+                  <span class="tile tile-blue"><svg class="ic"><use href="#i-user"/></svg></span>
+                  <div class="sec-title"><h3>基本信息</h3><p>固定顶部 · 导出时作为页眉</p></div>
+                  <div class="sec-tools">
+                    <button class="icon-btn" aria-label="拖动排序" title="拖动排序"><svg class="ic"><use href="#i-grip"/></svg></button>
+                    <button class="icon-btn sec-toggle" aria-label="折叠"><svg class="ic"><use href="#i-chevron"/></svg></button>
+                  </div>
+                </header>
+                <div class="sec-body">
+                  <div class="profile">
+                    <div class="avatar lg">陈</div>
+                    <div class="profile-main">
+                      <div class="profile-name">陈屿 <span class="chip chip-soft">男 · 2003</span><span class="chip chip-soft">中共党员</span></div>
+                      <div class="profile-note">信息管理与信息系统 · 本科在读 · 可实习 4 天 / 周</div>
+                    </div>
+                    <div class="profile-fields">
+                      <div><span>电话</span><strong>138 0013 6721</strong></div>
+                      <div><span>邮箱</span><strong>chenyu@example.com</strong></div>
+                      <div><span>城市</span><strong>杭州 / 可接受上海</strong></div>
+                      <div><span>求职意向</span><strong>产品运营 · 2027 秋招</strong></div>
+                    </div>
+                  </div>
+                </div>
+              </article>
+
+              <!-- 教育经历 -->
+              <article class="sec" draggable="true" data-key="edu">
+                <header class="sec-head">
+                  <span class="tile tile-teal"><svg class="ic"><use href="#i-cap"/></svg></span>
+                  <div class="sec-title"><h3>教育经历</h3><p>1 条记录 · 2 条要点</p></div>
+                  <div class="sec-tools">
+                    <button class="icon-btn" aria-label="新增条目" data-toast="已新增一条教育经历（演示）"><svg class="ic"><use href="#i-plus"/></svg></button>
+                    <button class="icon-btn sec-drag" aria-label="拖动排序" title="拖动排序"><svg class="ic"><use href="#i-grip"/></svg></button>
+                    <button class="icon-btn sec-toggle" aria-label="折叠"><svg class="ic"><use href="#i-chevron"/></svg></button>
+                  </div>
+                </header>
+                <div class="sec-body">
+                  <div class="entry">
+                    <div class="entry-top">
+                      <div><h4>浙江大学</h4><p>信息管理与信息系统 · 本科</p></div>
+                      <span class="entry-time">2023.09 – 2027.06</span>
+                    </div>
+                    <ul class="bullets">
+                      <li class="bullet" data-text="GPA 3.8/4.0，专业排名 6/128（前 5%），连续三年获校一等奖学金"><i></i><span>GPA 3.8/4.0，专业排名 6/128（前 5%），连续三年获校一等奖学金</span><button class="bullet-act" type="button"><svg class="ic"><use href="#i-spark"/></svg>改写</button></li>
+                      <li class="bullet" data-text="主修：数据结构、数据库原理、统计学、用户研究；辅修心理学 12 学分"><i></i><span>主修：数据结构、数据库原理、统计学、用户研究；辅修心理学 12 学分</span><button class="bullet-act" type="button"><svg class="ic"><use href="#i-spark"/></svg>改写</button></li>
+                    </ul>
+                  </div>
+                </div>
+              </article>
+
+              <!-- 实习经历 -->
+              <article class="sec" draggable="true" data-key="work">
+                <header class="sec-head">
+                  <span class="tile tile-violet"><svg class="ic"><use href="#i-briefcase"/></svg></span>
+                  <div class="sec-title"><h3>实习经历</h3><p>2 段 · 7 条要点 · 与目标岗位最相关</p></div>
+                  <div class="sec-tools">
+                    <span class="chip chip-soft">重点章节</span>
+                    <button class="icon-btn" aria-label="新增条目" data-toast="已新增一条实习经历（演示）"><svg class="ic"><use href="#i-plus"/></svg></button>
+                    <button class="icon-btn sec-drag" aria-label="拖动排序" title="拖动排序"><svg class="ic"><use href="#i-grip"/></svg></button>
+                    <button class="icon-btn sec-toggle" aria-label="折叠"><svg class="ic"><use href="#i-chevron"/></svg></button>
+                  </div>
+                </header>
+                <div class="sec-body">
+                  <div class="entry">
+                    <div class="entry-top">
+                      <div><h4>字节跳动 <span class="entry-tag">商业化</span></h4><p>产品运营实习生 · 增长与投放方向</p></div>
+                      <span class="entry-time">2026.06 – 2026.09</span>
+                    </div>
+                    <ul class="bullets">
+                      <li class="bullet" data-text="负责巨量引擎 2 个行业客户的投放复盘，搭建 12 张自动化看板，周均节省 6 小时人工统计"><i></i><span>负责巨量引擎 2 个行业客户的投放复盘，搭建 12 张自动化看板，周均节省 6 小时人工统计</span><button class="bullet-act" type="button"><svg class="ic"><use href="#i-spark"/></svg>改写</button></li>
+                      <li class="bullet" data-text="主导「素材冷启动」A/B 实验，把首日 CTR 从 2.1% 提升到 3.4%，实验结论被 3 个行业组复用"><i></i><span>主导「素材冷启动」A/B 实验，把首日 CTR 从 2.1% 提升到 3.4%，实验结论被 3 个行业组复用</span><button class="bullet-act" type="button"><svg class="ic"><use href="#i-spark"/></svg>改写</button></li>
+                      <li class="bullet" data-text="沉淀 28 页运营 SOP，覆盖开户、审核、跑量 3 个环节，新人上手周期缩短 40%"><i></i><span>沉淀 28 页运营 SOP，覆盖开户、审核、跑量 3 个环节，新人上手周期缩短 40%</span><button class="bullet-act" type="button"><svg class="ic"><use href="#i-spark"/></svg>改写</button></li>
+                      <li class="bullet" data-text="对接 6 家代理商，梳理开户到投放的 9 个卡点，把平均开户时长从 3 天压缩到 1.5 天"><i></i><span>对接 6 家代理商，梳理开户到投放的 9 个卡点，把平均开户时长从 3 天压缩到 1.5 天</span><button class="bullet-act" type="button"><svg class="ic"><use href="#i-spark"/></svg>改写</button></li>
+                    </ul>
+                  </div>
+                  <div class="entry">
+                    <div class="entry-top">
+                      <div><h4>网易 <span class="entry-tag">用户运营</span></h4><p>用户运营实习生 · 社区方向</p></div>
+                      <span class="entry-time">2025.12 – 2026.03</span>
+                    </div>
+                    <ul class="bullets">
+                      <li class="bullet" data-text="维护 5 个 2000+ 人用户社群，设计 4 轮召回活动，月活回升 18%"><i></i><span>维护 5 个 2000+ 人用户社群，设计 4 轮召回活动，月活回升 18%</span><button class="bullet-act" type="button"><svg class="ic"><use href="#i-spark"/></svg>改写</button></li>
+                      <li class="bullet" data-text="用 SQL 拉取 30 万条行为日志，定位流失节点，产出分层运营策略"><i></i><span>用 SQL 拉取 30 万条行为日志，定位流失节点，产出分层运营策略</span><button class="bullet-act" type="button"><svg class="ic"><use href="#i-spark"/></svg>改写</button></li>
+                      <li class="bullet" data-text="搭建社群分层标签体系，高价值用户识别准确率 82%，复购活动转化率提升 12%"><i></i><span>搭建社群分层标签体系，高价值用户识别准确率 82%，复购活动转化率提升 12%</span><button class="bullet-act" type="button"><svg class="ic"><use href="#i-spark"/></svg>改写</button></li>
+                    </ul>
+                  </div>
+                  <button class="add-entry" data-toast="已新增一条实习经历（演示）"><svg class="ic"><use href="#i-plus"/></svg>添加一段实习</button>
+                </div>
+              </article>
+
+              <!-- 项目经历 -->
+              <article class="sec" draggable="true" data-key="project">
+                <header class="sec-head">
+                  <span class="tile tile-amber"><svg class="ic"><use href="#i-code"/></svg></span>
+                  <div class="sec-title"><h3>项目经历</h3><p>1 个项目 · 4 条要点</p></div>
+                  <div class="sec-tools">
+                    <button class="icon-btn" aria-label="新增条目" data-toast="已新增一个项目（演示）"><svg class="ic"><use href="#i-plus"/></svg></button>
+                    <button class="icon-btn sec-drag" aria-label="拖动排序" title="拖动排序"><svg class="ic"><use href="#i-grip"/></svg></button>
+                    <button class="icon-btn sec-toggle" aria-label="折叠"><svg class="ic"><use href="#i-chevron"/></svg></button>
+                  </div>
+                </header>
+                <div class="sec-body">
+                  <div class="entry">
+                    <div class="entry-top">
+                      <div><h4>「校招情报站」小程序 <span class="entry-tag">0 → 1</span></h4><p>负责人 · 产品设计与运营</p></div>
+                      <span class="entry-time">2025.09 – 2026.01</span>
+                    </div>
+                    <ul class="bullets">
+                      <li class="bullet" data-text="从 0 搭建校园宣讲会信息聚合工具，覆盖 12 所高校，累计 4,300 名用户，次周留存 41%"><i></i><span>从 0 搭建校园宣讲会信息聚合工具，覆盖 12 所高校，累计 4,300 名用户，次周留存 41%</span><button class="bullet-act" type="button"><svg class="ic"><use href="#i-spark"/></svg>改写</button></li>
+                      <li class="bullet" data-text="设计「订阅 + 提醒」核心链路，推动 3 次版本迭代，用户日均打开 2.7 次"><i></i><span>设计「订阅 + 提醒」核心链路，推动 3 次版本迭代，用户日均打开 2.7 次</span><button class="bullet-act" type="button"><svg class="ic"><use href="#i-spark"/></svg>改写</button></li>
+                      <li class="bullet" data-text="每周复盘埋点数据，把「宣讲会提醒」点击率从 18% 优化到 29%，无效推送减少 35%"><i></i><span>每周复盘埋点数据，把「宣讲会提醒」点击率从 18% 优化到 29%，无效推送减少 35%</span><button class="bullet-act" type="button"><svg class="ic"><use href="#i-spark"/></svg>改写</button></li>
+                      <li class="bullet" data-text="用微信群 + 问卷完成 12 所高校地推，单校获客成本控制在 0.8 元"><i></i><span>用微信群 + 问卷完成 12 所高校地推，单校获客成本控制在 0.8 元</span><button class="bullet-act" type="button"><svg class="ic"><use href="#i-spark"/></svg>改写</button></li>
+                    </ul>
+                  </div>
+                </div>
+              </article>
+
+              <!-- 校园经历 -->
+              <article class="sec" draggable="true" data-key="campus">
+                <header class="sec-head">
+                  <span class="tile tile-pink"><svg class="ic"><use href="#i-star"/></svg></span>
+                  <div class="sec-title"><h3>校园经历</h3><p>1 段 · 2 条要点</p></div>
+                  <div class="sec-tools">
+                    <button class="icon-btn sec-drag" aria-label="拖动排序" title="拖动排序"><svg class="ic"><use href="#i-grip"/></svg></button>
+                    <button class="icon-btn sec-toggle" aria-label="折叠"><svg class="ic"><use href="#i-chevron"/></svg></button>
+                  </div>
+                </header>
+                <div class="sec-body">
+                  <div class="entry">
+                    <div class="entry-top">
+                      <div><h4>校学生会 · 新媒体中心</h4><p>负责人</p></div>
+                      <span class="entry-time">2024.09 – 2025.06</span>
+                    </div>
+                    <ul class="bullets">
+                      <li class="bullet" data-text="带 8 人小组运营校级公众号，策划 6 场校园活动，单篇最高阅读 1.2 万"><i></i><span>带 8 人小组运营校级公众号，策划 6 场校园活动，单篇最高阅读 1.2 万</span><button class="bullet-act" type="button"><svg class="ic"><use href="#i-spark"/></svg>改写</button></li>
+                      <li class="bullet" data-text="统筹 2 场校级招聘会物料与志愿者排班，服务 60+ 家企业，现场零事故"><i></i><span>统筹 2 场校级招聘会物料与志愿者排班，服务 60+ 家企业，现场零事故</span><button class="bullet-act" type="button"><svg class="ic"><use href="#i-spark"/></svg>改写</button></li>
+                    </ul>
+                  </div>
+                </div>
+              </article>
+
+              <!-- 技能证书 -->
+              <article class="sec" draggable="true" data-key="skill">
+                <header class="sec-head">
+                  <span class="tile tile-slate"><svg class="ic"><use href="#i-target"/></svg></span>
+                  <div class="sec-title"><h3>技能与证书</h3><p>工具 · 语言 · 证书</p></div>
+                  <div class="sec-tools">
+                    <button class="icon-btn sec-drag" aria-label="拖动排序" title="拖动排序"><svg class="ic"><use href="#i-grip"/></svg></button>
+                    <button class="icon-btn sec-toggle" aria-label="折叠"><svg class="ic"><use href="#i-chevron"/></svg></button>
+                  </div>
+                </header>
+                <div class="sec-body">
+                  <div class="skill-groups">
+                    <div class="skill-row"><span>数据工具</span><div><em>SQL</em><em>Python（Pandas）</em><em>Tableau</em><em>Excel 透视</em></div></div>
+                    <div class="skill-row"><span>产品工具</span><div><em>Figma</em><em>Axure</em><em>飞书多维表格</em></div></div>
+                    <div class="skill-row"><span>语言证书</span><div><em>CET-6 585</em><em>普通话二甲</em><em>计算机二级</em></div></div>
+                  </div>
+                </div>
+              </article>
+
+              <button class="add-section" id="addSectionBig"><svg class="ic"><use href="#i-plus"/></svg>添加章节（自定义标题）</button>
+            </div>
+          </div>
+
+          <!-- 右栏洞察 -->
+          <aside class="work-side">
+            <div class="panel glass insights">
+              <div class="tabbar" role="tablist">
+                <button class="tab is-active" data-tab-btn="match" role="tab" aria-selected="true">匹配分析</button>
+                <button class="tab" data-tab-btn="rewrite" role="tab" aria-selected="false">改写建议</button>
+                <button class="tab" data-tab-btn="versions" role="tab" aria-selected="false">版本</button>
+              </div>
+
+              <!-- 匹配分析 -->
+              <div class="tabpane is-active" data-tab-pane="match">
+                <div class="job-card">
+                  <div class="logo logo-blue">字</div>
+                  <div class="job-main">
+                    <h4>商业化产品运营</h4>
+                    <p>字节跳动 · 杭州 · 20–30K</p>
+                  </div>
+                  <button class="icon-btn" aria-label="更换目标岗位" data-toast="从岗位库更换目标岗位（演示）"><svg class="ic"><use href="#i-refresh"/></svg></button>
+                </div>
+
+                <div class="score-row">
+                  <div class="ring-wrap">
+                    <svg class="ring" viewBox="0 0 120 120" aria-hidden="true">
+                      <defs>
+                        <linearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1">
+                          <stop offset="0" stop-color="#4f7bf7"/><stop offset="1" stop-color="#9b5cf6"/>
+                        </linearGradient>
+                      </defs>
+                      <circle class="ring-bg" cx="60" cy="60" r="52"/>
+                      <circle class="ring-fg" id="scoreRing" cx="60" cy="60" r="52" transform="rotate(-90 60 60)"/>
+                    </svg>
+                    <div class="ring-label"><strong id="scoreNum">82</strong><span>匹配分</span></div>
+                  </div>
+                  <div class="score-meta">
+                    <div class="score-grade" id="scoreGrade">匹配良好 <span class="pill pill-ok">可投递</span></div>
+                    <p id="scoreNote">5 项关键要求命中 4 项，缺口在商业化投放经验。</p>
+                    <div class="score-tags"><span class="dot-ok"></span>命中 4<span class="dot-miss"></span>缺失 1</div>
+                  </div>
+                </div>
+
+                <div class="bars" id="bars">
+                  <div class="bar-row"><span>关键词覆盖</span><b>86%</b><div class="bar"><i style="--v:86%"></i></div></div>
+                  <div class="bar-row"><span>经历相关度</span><b>78%</b><div class="bar"><i style="--v:78%"></i></div></div>
+                  <div class="bar-row"><span>学历与专业</span><b>92%</b><div class="bar"><i style="--v:92%"></i></div></div>
+                  <div class="bar-row"><span>城市与到岗</span><b>70%</b><div class="bar"><i style="--v:70%"></i></div></div>
+                </div>
+
+                <div class="kw-block">
+                  <div class="kw-head"><span>JD 关键词</span><button class="link-btn" data-tab-jump="rewrite">去补强<svg class="ic"><use href="#i-arrow"/></svg></button></div>
+                  <div class="kw-cloud">
+                    <span class="kw hit">数据分析<svg class="ic"><use href="#i-check"/></svg></span>
+                    <span class="kw hit">A/B 实验<svg class="ic"><use href="#i-check"/></svg></span>
+                    <span class="kw hit">SQL<svg class="ic"><use href="#i-check"/></svg></span>
+                    <span class="kw hit">用户分层<svg class="ic"><use href="#i-check"/></svg></span>
+                    <span class="kw miss">商业化投放</span>
+                    <span class="kw miss">ROI 优化</span>
+                    <span class="kw miss">跨部门协同</span>
+                  </div>
+                </div>
+
+                <details class="jd-details">
+                  <summary><span>目标岗位 JD</span><em>已载入 · 428 字</em><svg class="ic"><use href="#i-chevron"/></svg></summary>
+                  <textarea id="jdInput" spellcheck="false">岗位职责：1. 负责商业化产品的运营策略制定与落地，围绕客户投放效果做数据分析与复盘；2. 搭建投放数据看板，输出行业方法论；3. 协同产品、销售推进 A/B 实验与功能迭代。
+
+任职要求：本科及以上学历，2027 届优先；熟练使用 SQL，具备数据分析能力；有互联网商业化或广告运营实习经验；逻辑清晰，沟通与推动能力强。</textarea>
+                </details>
+
+                <button class="btn btn-primary btn-block" id="btnAnalyze"><svg class="ic"><use href="#i-spark"/></svg>重新分析匹配度</button>
+                <p class="fineprint">规则模式 · 本地计算，不上传简历内容</p>
+              </div>
+
+              <!-- 改写建议 -->
+              <div class="tabpane" data-tab-pane="rewrite" hidden>
+                <div class="empty-sel" id="selEmpty">
+                  <span class="tile tile-violet"><svg class="ic"><use href="#i-spark"/></svg></span>
+                  <h4>选一条要点开始</h4>
+                  <p>在左侧点任意一条经历要点，AI 会结合目标 JD 给出改写候选。改不改由你决定。</p>
+                </div>
+
+                <div class="sel-box" id="selBox" hidden>
+                  <div class="sel-head"><span>选中要点</span><em id="selFrom">实习经历 · 字节跳动</em></div>
+                  <p id="selText"></p>
+                </div>
+
+                <button class="btn btn-primary btn-block" id="btnSuggest" disabled><svg class="ic"><use href="#i-spark"/></svg>生成改写建议</button>
+
+                <div class="suggest" id="suggestBox" hidden>
+                  <div class="suggest-head"><span class="ai-badge"><svg class="ic"><use href="#i-spark"/></svg>建议版本</span><span class="chip chip-soft">更贴 JD</span></div>
+                  <p id="suggestText"></p>
+                  <div class="suggest-note"><svg class="ic"><use href="#i-check"/></svg>补充了渠道、工具与量化结果，数字请自行核对</div>
+                  <div class="suggest-foot">
+                    <button class="btn btn-primary btn-sm" id="btnApply"><svg class="ic"><use href="#i-check"/></svg>采用</button>
+                    <button class="btn btn-ghost btn-sm" id="btnRegen"><svg class="ic"><use href="#i-refresh"/></svg>换一条</button>
+                    <button class="btn btn-ghost btn-sm" id="btnIgnore">忽略</button>
+                  </div>
+                </div>
+
+                <div class="tip-box"><svg class="ic"><use href="#i-target"/></svg><p>改写只调整表达与信息密度，不会编造经历。所有数字都需要你确认后再导出。</p></div>
+              </div>
+
+              <!-- 版本 -->
+              <div class="tabpane" data-tab-pane="versions" hidden>
+                <div class="ver-head"><span>版本快照</span><em>本地保存 · 可回滚</em></div>
+                <ul class="ver-list" id="verList">
+                  <li class="ver-item is-current"><i></i><div><strong>当前编辑中</strong><span>10-20 21:04 · 1,472 字</span></div><span class="chip chip-ok">当前</span></li>
+                  <li class="ver-item"><i></i><div><strong>投递字节版</strong><span>10-12 18:20 · 1,244 字</span></div><button class="link-btn" data-toast="已回滚到该版本（演示）">回滚</button></li>
+                  <li class="ver-item"><i></i><div><strong>国企通用版</strong><span>09-28 09:12 · 1,190 字</span></div><button class="link-btn" data-toast="已回滚到该版本（演示）">回滚</button></li>
+                </ul>
+                <button class="btn btn-soft btn-block" id="btnSnapshot"><svg class="ic"><use href="#i-plus"/></svg>冻结当前版本</button>
+                <div class="tip-box"><svg class="ic"><use href="#i-history"/></svg><p>每次导出前会自动冻结一份，用来对比不同岗位的投递版本。</p></div>
+              </div>
+            </div>
+
+            <div class="panel glass side-note">
+              <div class="sn-head"><span class="tile tile-blue"><svg class="ic"><use href="#i-calendar"/></svg></span><div><strong>下一场面试</strong><span>11-21 周五 14:00</span></div></div>
+              <p>网易 · 用户运营二面 · 线上视频</p>
+              <div class="sn-actions"><button class="btn btn-soft btn-sm" data-toast="已打开面试准备清单（演示）">准备清单</button><button class="btn btn-ghost btn-sm" data-toast="已加入日历（演示）">加入日历</button></div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- ================= 视图：简历库 ================= -->
+      <section class="view" data-view="library" hidden>
+        <div class="page-bar stagger">
+          <div class="pb-lead">
+            <span class="pb-icon i-blue"><svg class="ic"><use href="#i-library"/></svg></span>
+            <div class="pb-text">
+              <div class="eyebrow">我的资料</div>
+              <h1>简历库 <span class="count-pill">6 份</span></h1>
+              <p>不同岗位用不同版本，导出前自动冻结快照。</p>
+            </div>
+          </div>
+          <div class="pb-actions">
+            <button class="btn btn-ghost" data-toast="支持拖入 docx / pdf / txt（演示）"><svg class="ic"><use href="#i-upload"/></svg>导入</button>
+            <button class="btn btn-primary" id="btnNewResume"><svg class="ic"><use href="#i-plus"/></svg>新建简历</button>
+          </div>
+        </div>
+
+        <div class="toolbar glass stagger">
+          <label class="input-wrap"><svg class="ic"><use href="#i-search"/></svg><input id="libSearch" placeholder="搜索简历名称、标签…"></label>
+          <div class="chips" id="libFilters">
+            <button class="fchip is-on" data-libfilter="all">全部</button>
+            <button class="fchip" data-libfilter="秋招">秋招</button>
+            <button class="fchip" data-libfilter="互联网">互联网</button>
+            <button class="fchip" data-libfilter="国企">国企</button>
+            <button class="fchip" data-libfilter="英文">英文</button>
+          </div>
+          <span class="grow"></span>
+          <button class="icon-btn" aria-label="切换列表视图" data-toast="列表视图（演示）"><svg class="ic"><use href="#i-kanban"/></svg></button>
+        </div>
+
+        <div class="lib-grid stagger">
+          <article class="lib-card glass lift" data-tags="秋招 互联网">
+            <div class="thumb">
+              <div class="page-mini"><div class="pm-name"></div><div class="pm-line w60"></div><div class="pm-line w80"></div><div class="pm-head"></div><div class="pm-line w90"></div><div class="pm-line w70"></div><div class="pm-head"></div><div class="pm-line w85"></div><div class="pm-line w60"></div></div>
+              <span class="thumb-badge">默认</span>
+              <div class="thumb-actions"><button class="btn btn-sm" data-toast="打开编辑器（演示）">编辑</button><button class="icon-btn" aria-label="更多" data-toast="重命名 / 复制 / 删除（演示）"><svg class="ic"><use href="#i-more"/></svg></button></div>
+            </div>
+            <div class="lib-body">
+              <h3>陈屿 · 产品运营主简历</h3>
+              <p>秋招主版本 · 6 章节 · 1,472 字</p>
+              <div class="lib-tags"><span class="chip chip-brand">秋招</span><span class="chip">互联网</span></div>
+              <div class="lib-foot"><span><svg class="ic"><use href="#i-clock"/></svg>12 分钟前</span><span class="score-mini">匹配 82</span></div>
+            </div>
+          </article>
+
+          <article class="lib-card glass lift" data-tags="秋招 互联网">
+            <div class="thumb alt">
+              <div class="page-mini"><div class="pm-name"></div><div class="pm-line w60"></div><div class="pm-line w80"></div><div class="pm-head"></div><div class="pm-line w90"></div><div class="pm-line w70"></div><div class="pm-head"></div><div class="pm-line w85"></div></div>
+              <div class="thumb-actions"><button class="btn btn-sm" data-toast="打开编辑器（演示）">编辑</button><button class="icon-btn" aria-label="更多" data-toast="重命名 / 复制 / 删除（演示）"><svg class="ic"><use href="#i-more"/></svg></button></div>
+            </div>
+            <div class="lib-body">
+              <h3>字节跳动 · 商业化运营</h3>
+              <p>按 JD 定制 · 1,244 字</p>
+              <div class="lib-tags"><span class="chip chip-brand">秋招</span><span class="chip chip-ok">已投递</span></div>
+              <div class="lib-foot"><span><svg class="ic"><use href="#i-clock"/></svg>昨天</span><span class="score-mini">匹配 92</span></div>
+            </div>
+          </article>
+
+          <article class="lib-card glass lift" data-tags="国企 秋招">
+            <div class="thumb warm">
+              <div class="page-mini"><div class="pm-name"></div><div class="pm-line w60"></div><div class="pm-line w80"></div><div class="pm-head"></div><div class="pm-line w90"></div><div class="pm-line w70"></div><div class="pm-head"></div><div class="pm-line w85"></div></div>
+              <div class="thumb-actions"><button class="btn btn-sm" data-toast="打开编辑器（演示）">编辑</button><button class="icon-btn" aria-label="更多" data-toast="重命名 / 复制 / 删除（演示）"><svg class="ic"><use href="#i-more"/></svg></button></div>
+            </div>
+            <div class="lib-body">
+              <h3>国企通用版</h3>
+              <p>中建 / 中铁 / 国家电网 · 1,190 字</p>
+              <div class="lib-tags"><span class="chip">国企</span><span class="chip">校招</span></div>
+              <div class="lib-foot"><span><svg class="ic"><use href="#i-clock"/></svg>10-09</span><span class="score-mini">匹配 76</span></div>
+            </div>
+          </article>
+
+          <article class="lib-card glass lift" data-tags="互联网">
+            <div class="thumb cool">
+              <div class="page-mini"><div class="pm-name"></div><div class="pm-line w60"></div><div class="pm-line w80"></div><div class="pm-head"></div><div class="pm-line w90"></div><div class="pm-line w70"></div></div>
+              <div class="thumb-actions"><button class="btn btn-sm" data-toast="打开编辑器（演示）">编辑</button><button class="icon-btn" aria-label="更多" data-toast="重命名 / 复制 / 删除（演示）"><svg class="ic"><use href="#i-more"/></svg></button></div>
+            </div>
+            <div class="lib-body">
+              <h3>网易 · 用户运营定制</h3>
+              <p>按 JD 定制 · 1,156 字</p>
+              <div class="lib-tags"><span class="chip chip-ok">面试中</span><span class="chip">互联网</span></div>
+              <div class="lib-foot"><span><svg class="ic"><use href="#i-clock"/></svg>10-02</span><span class="score-mini">匹配 88</span></div>
+            </div>
+          </article>
+
+          <article class="lib-card glass lift" data-tags="实习">
+            <div class="thumb">
+              <div class="page-mini"><div class="pm-name"></div><div class="pm-line w60"></div><div class="pm-line w80"></div><div class="pm-head"></div><div class="pm-line w90"></div><div class="pm-line w70"></div></div>
+              <div class="thumb-actions"><button class="btn btn-sm" data-toast="打开编辑器（演示）">编辑</button><button class="icon-btn" aria-label="更多" data-toast="重命名 / 复制 / 删除（演示）"><svg class="ic"><use href="#i-more"/></svg></button></div>
+            </div>
+            <div class="lib-body">
+              <h3>实习简历 · 2026 春招</h3>
+              <p>实习投递用 · 968 字</p>
+              <div class="lib-tags"><span class="chip">实习</span><span class="chip">已归档</span></div>
+              <div class="lib-foot"><span><svg class="ic"><use href="#i-clock"/></svg>09-18</span><span class="score-mini">匹配 74</span></div>
+            </div>
+          </article>
+
+          <article class="lib-card glass lift" data-tags="英文">
+            <div class="thumb dark">
+              <div class="page-mini"><div class="pm-name"></div><div class="pm-line w60"></div><div class="pm-line w80"></div><div class="pm-head"></div><div class="pm-line w90"></div><div class="pm-line w70"></div></div>
+              <div class="thumb-actions"><button class="btn btn-sm" data-toast="打开编辑器（演示）">编辑</button><button class="icon-btn" aria-label="更多" data-toast="重命名 / 复制 / 删除（演示）"><svg class="ic"><use href="#i-more"/></svg></button></div>
+            </div>
+            <div class="lib-body">
+              <h3>Product Operations (EN)</h3>
+              <p>外企英文版 · 1,042 字</p>
+              <div class="lib-tags"><span class="chip">英文</span><span class="chip">外企</span></div>
+              <div class="lib-foot"><span><svg class="ic"><use href="#i-clock"/></svg>09-08</span><span class="score-mini">—</span></div>
+            </div>
+          </article>
+
+          <button class="lib-new" id="libNew">
+            <span class="tile tile-blue"><svg class="ic"><use href="#i-plus"/></svg></span>
+            <strong>新建空白简历</strong>
+            <p>从模板开始，或导入已有文件</p>
+          </button>
+        </div>
+      </section>
+
+      <!-- ================= 视图：投递看板 ================= -->
+      <section class="view" data-view="board" hidden>
+        <div class="page-bar stagger">
+          <div class="pb-lead">
+            <span class="pb-icon i-cyan"><svg class="ic"><use href="#i-kanban"/></svg></span>
+            <div class="pb-text">
+              <div class="eyebrow">求职管道</div>
+              <h1>投递看板 <span class="count-pill">8 条记录</span></h1>
+              <p>拖拽卡片可以更新阶段，所有变更只保存在本机。</p>
+            </div>
+          </div>
+          <div class="pb-actions">
+            <button class="btn btn-ghost" data-toast="已导出投递记录为 Excel（演示）"><svg class="ic"><use href="#i-download"/></svg>导出 Excel</button>
+            <button class="btn btn-primary" data-nav-jump="jobs"><svg class="ic"><use href="#i-plus"/></svg>添加投递</button>
+          </div>
+        </div>
+
+        <div class="pipe glass stagger">
+          <div class="pipe-item"><span>进行中</span><strong>7</strong></div>
+          <div class="pipe-sep"></div>
+          <div class="pipe-item"><span>笔试</span><strong>1</strong></div>
+          <div class="pipe-sep"></div>
+          <div class="pipe-item"><span>面试</span><strong>2</strong></div>
+          <div class="pipe-sep"></div>
+          <div class="pipe-item"><span>Offer</span><strong class="ok">1</strong></div>
+          <span class="grow"></span>
+          <div class="pipe-hint"><i class="live-dot"></i>本周新增 3 条 · 转化率 14%</div>
+        </div>
+
+        <div class="board stagger" id="board">
+          <div class="kcol" data-stage="意向">
+            <div class="kcol-head"><span class="stage-dot s1"></span><h3>意向</h3><span class="kcount">2</span><button class="icon-btn" aria-label="添加" data-toast="从岗位库添加投递（演示）"><svg class="ic"><use href="#i-plus"/></svg></button></div>
+            <div class="kcol-body">
+              <article class="kcard glass" draggable="true">
+                <div class="kc-top"><div class="logo logo-amber">美</div><div class="kc-title"><h4>到店产品运营</h4><p>美团 · 北京</p></div><button class="icon-btn" aria-label="更多" data-toast="编辑 / 删除（演示）"><svg class="ic"><use href="#i-more"/></svg></button></div>
+                <div class="kc-tags"><span class="chip">秋招</span><span class="chip">待投递</span></div>
+                <div class="kc-foot"><span><svg class="ic"><use href="#i-clock"/></svg>10-20 加入</span><span class="score-mini">匹配 85</span></div>
+              </article>
+              <article class="kcard glass" draggable="true">
+                <div class="kc-top"><div class="logo logo-pink">红</div><div class="kc-title"><h4>社区产品运营</h4><p>小红书 · 上海</p></div><button class="icon-btn" aria-label="更多" data-toast="编辑 / 删除（演示）"><svg class="ic"><use href="#i-more"/></svg></button></div>
+                <div class="kc-tags"><span class="chip">秋招</span><span class="chip">内推</span></div>
+                <div class="kc-foot"><span><svg class="ic"><use href="#i-clock"/></svg>10-19 加入</span><span class="score-mini">匹配 88</span></div>
+              </article>
+            </div>
+          </div>
+
+          <div class="kcol" data-stage="已投递">
+            <div class="kcol-head"><span class="stage-dot s2"></span><h3>已投递</h3><span class="kcount">2</span><button class="icon-btn" aria-label="添加" data-toast="从岗位库添加投递（演示）"><svg class="ic"><use href="#i-plus"/></svg></button></div>
+            <div class="kcol-body">
+              <article class="kcard glass" draggable="true">
+                <div class="kc-top"><div class="logo logo-blue">字</div><div class="kc-title"><h4>商业化产品运营</h4><p>字节跳动 · 杭州</p></div><button class="icon-btn" aria-label="更多" data-toast="编辑 / 删除（演示）"><svg class="ic"><use href="#i-more"/></svg></button></div>
+                <div class="kc-tags"><span class="chip">秋招</span><span class="chip chip-brand">重点</span></div>
+                <div class="kc-foot"><span><svg class="ic"><use href="#i-clock"/></svg>10-12 已投</span><span class="score-mini">匹配 92</span></div>
+              </article>
+              <article class="kcard glass" draggable="true">
+                <div class="kc-top"><div class="logo logo-orange">阿</div><div class="kc-title"><h4>用户增长运营</h4><p>阿里巴巴 · 杭州</p></div><button class="icon-btn" aria-label="更多" data-toast="编辑 / 删除（演示）"><svg class="ic"><use href="#i-more"/></svg></button></div>
+                <div class="kc-tags"><span class="chip">秋招</span><span class="chip">官网</span></div>
+                <div class="kc-foot"><span><svg class="ic"><use href="#i-clock"/></svg>10-10 已投</span><span class="score-mini">匹配 83</span></div>
+              </article>
+            </div>
+          </div>
+
+          <div class="kcol" data-stage="笔试">
+            <div class="kcol-head"><span class="stage-dot s3"></span><h3>笔试</h3><span class="kcount">1</span><button class="icon-btn" aria-label="添加" data-toast="从岗位库添加投递（演示）"><svg class="ic"><use href="#i-plus"/></svg></button></div>
+            <div class="kcol-body">
+              <article class="kcard glass" draggable="true">
+                <div class="kc-top"><div class="logo logo-cyan">腾</div><div class="kc-title"><h4>产品策划</h4><p>腾讯 · 深圳</p></div><button class="icon-btn" aria-label="更多" data-toast="编辑 / 删除（演示）"><svg class="ic"><use href="#i-more"/></svg></button></div>
+                <div class="kc-tags"><span class="chip chip-warn">10-24 笔试</span><span class="chip">待完成</span></div>
+                <div class="kc-foot"><span><svg class="ic"><use href="#i-calendar"/></svg>还剩 4 天</span><button class="link-btn" data-toast="已打开笔试提醒（演示）">设提醒</button></div>
+              </article>
+            </div>
+          </div>
+
+          <div class="kcol" data-stage="面试">
+            <div class="kcol-head"><span class="stage-dot s4"></span><h3>面试</h3><span class="kcount">2</span><button class="icon-btn" aria-label="添加" data-toast="从岗位库添加投递（演示）"><svg class="ic"><use href="#i-plus"/></svg></button></div>
+            <div class="kcol-body">
+              <article class="kcard glass" draggable="true">
+                <div class="kc-top"><div class="logo logo-red">网</div><div class="kc-title"><h4>用户运营</h4><p>网易 · 杭州</p></div><button class="icon-btn" aria-label="更多" data-toast="编辑 / 删除（演示）"><svg class="ic"><use href="#i-more"/></svg></button></div>
+                <div class="kc-tags"><span class="chip chip-brand">二面</span><span class="chip">线上</span></div>
+                <div class="kc-foot"><span class="next"><svg class="ic"><use href="#i-calendar"/></svg>11-21 14:00</span><span class="score-mini">匹配 88</span></div>
+              </article>
+              <article class="kcard glass" draggable="true">
+                <div class="kc-top"><div class="logo logo-amber">美</div><div class="kc-title"><h4>产品运营</h4><p>美团 · 北京</p></div><button class="icon-btn" aria-label="更多" data-toast="编辑 / 删除（演示）"><svg class="ic"><use href="#i-more"/></svg></button></div>
+                <div class="kc-tags"><span class="chip">一面</span><span class="chip">现场</span></div>
+                <div class="kc-foot"><span><svg class="ic"><use href="#i-calendar"/></svg>11-20 10:30</span><span class="score-mini">匹配 85</span></div>
+              </article>
+            </div>
+          </div>
+
+          <div class="kcol" data-stage="Offer">
+            <div class="kcol-head"><span class="stage-dot s5"></span><h3>Offer</h3><span class="kcount">1</span><button class="icon-btn" aria-label="添加" data-toast="从岗位库添加投递（演示）"><svg class="ic"><use href="#i-plus"/></svg></button></div>
+            <div class="kcol-body">
+              <article class="kcard glass" draggable="true">
+                <div class="kc-top"><div class="logo logo-green">拼</div><div class="kc-title"><h4>运营管培生</h4><p>拼多多 · 上海</p></div><button class="icon-btn" aria-label="更多" data-toast="编辑 / 删除（演示）"><svg class="ic"><use href="#i-more"/></svg></button></div>
+                <div class="kc-tags"><span class="chip chip-ok">口头 Offer</span><span class="chip">待确认</span></div>
+                <div class="kc-foot"><span><svg class="ic"><use href="#i-clock"/></svg>10-30</span><span class="score-mini">匹配 80</span></div>
+              </article>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= 视图：岗位发现 ================= -->
+      <section class="view" data-view="jobs" hidden>
+        <div class="page-bar stagger">
+          <div class="pb-lead">
+            <span class="pb-icon i-violet"><svg class="ic"><use href="#i-compass"/></svg></span>
+            <div class="pb-text">
+              <div class="eyebrow">岗位库 · 每日同步</div>
+              <h1>岗位发现 <span class="count-pill">1,284 个</span></h1>
+              <p>按简历匹配度排序，分数口径：专业 45 / 学历 20 / 工作地 15 / 关键词 20。</p>
+            </div>
+          </div>
+          <div class="pb-actions">
+            <button class="btn btn-ghost" data-toast="岗位数据已是最新（演示）"><svg class="ic"><use href="#i-refresh"/></svg>同步</button>
+          </div>
+        </div>
+
+        <div class="toolbar glass stagger">
+          <label class="input-wrap"><svg class="ic"><use href="#i-search"/></svg><input id="jobSearch" placeholder="搜索岗位 / 企业 / 城市"></label>
+          <div class="chips" id="jobFilters">
+            <button class="fchip is-on" data-jobfilter="all">全部</button>
+            <button class="fchip" data-jobfilter="互联网">互联网</button>
+            <button class="fchip" data-jobfilter="国企">国企</button>
+            <button class="fchip" data-jobfilter="杭州">杭州</button>
+          </div>
+          <span class="grow"></span>
+          <button class="btn btn-ghost btn-sm"><svg class="ic"><use href="#i-filter"/></svg>更多筛选</button>
+        </div>
+
+        <div class="job-list glass stagger" id="jobList">
+          <article class="job-row" data-tags="互联网 杭州" data-name="字节跳动 商业化产品运营">
+            <div class="logo logo-blue">字</div>
+            <div class="jr-main">
+              <div class="jr-title"><h3>商业化产品运营</h3><span class="chip chip-brand">校招</span><span class="chip chip-ok">内推</span></div>
+              <p>字节跳动 · 杭州 · 20–30K · 15 薪 · 本科及以上</p>
+              <div class="jr-tags"><span>数据分析</span><span>SQL</span><span>A/B 实验</span><span>广告投放</span></div>
+            </div>
+            <div class="jr-side">
+              <div class="match-badge high">92<span>% 匹配</span></div>
+              <span class="jr-deadline">11-30 截止</span>
+              <button class="btn btn-primary btn-sm" data-apply="字节跳动|商业化产品运营|杭州|蓝">投递</button>
+            </div>
+          </article>
+
+          <article class="job-row" data-tags="互联网" data-name="小红书 社区产品运营">
+            <div class="logo logo-pink">红</div>
+            <div class="jr-main">
+              <div class="jr-title"><h3>社区产品运营</h3><span class="chip chip-brand">校招</span></div>
+              <p>小红书 · 上海 · 18–28K · 16 薪 · 本科及以上</p>
+              <div class="jr-tags"><span>社区运营</span><span>用户分层</span><span>内容策略</span></div>
+            </div>
+            <div class="jr-side">
+              <div class="match-badge high">88<span>% 匹配</span></div>
+              <span class="jr-deadline">11-25 截止</span>
+              <button class="btn btn-primary btn-sm" data-apply="小红书|社区产品运营|上海|粉">投递</button>
+            </div>
+          </article>
+
+          <article class="job-row" data-tags="互联网" data-name="美团 到店事业群 产品运营">
+            <div class="logo logo-amber">美</div>
+            <div class="jr-main">
+              <div class="jr-title"><h3>到店事业群 · 产品运营</h3><span class="chip chip-brand">校招</span></div>
+              <p>美团 · 北京 · 18–28K · 15.5 薪 · 本科及以上</p>
+              <div class="jr-tags"><span>商家运营</span><span>数据分析</span><span>活动策划</span></div>
+            </div>
+            <div class="jr-side">
+              <div class="match-badge mid">85<span>% 匹配</span></div>
+              <span class="jr-deadline">12-05 截止</span>
+              <button class="btn btn-primary btn-sm" data-apply="美团|到店产品运营|北京|橙">投递</button>
+            </div>
+          </article>
+
+          <article class="job-row" data-tags="互联网 杭州" data-name="网易 游戏用户运营">
+            <div class="logo logo-red">网</div>
+            <div class="jr-main">
+              <div class="jr-title"><h3>游戏用户运营</h3><span class="chip">社招转校招</span><span class="chip chip-ok">已投递</span></div>
+              <p>网易 · 杭州 · 15–25K · 14 薪 · 本科及以上</p>
+              <div class="jr-tags"><span>用户社群</span><span>活动运营</span><span>SQL</span></div>
+            </div>
+            <div class="jr-side">
+              <div class="match-badge mid">81<span>% 匹配</span></div>
+              <span class="jr-deadline">11-28 截止</span>
+              <button class="btn btn-soft btn-sm" disabled>已投递</button>
+            </div>
+          </article>
+
+          <article class="job-row" data-tags="国企" data-name="中国建筑 数字营销岗">
+            <div class="logo logo-slate">建</div>
+            <div class="jr-main">
+              <div class="jr-title"><h3>数字营销岗</h3><span class="chip">国企</span><span class="chip chip-warn">需补充链接</span></div>
+              <p>中国建筑 · 武汉 · 12–18K · 13 薪 · 本科及以上</p>
+              <div class="jr-tags"><span>新媒体</span><span>品牌传播</span><span>文案</span></div>
+            </div>
+            <div class="jr-side">
+              <div class="match-badge low">76<span>% 匹配</span></div>
+              <span class="jr-deadline">12-10 截止</span>
+              <button class="btn btn-primary btn-sm" data-apply="中国建筑|数字营销岗|武汉|灰">投递</button>
+            </div>
+          </article>
+
+          <article class="job-row" data-tags="国企 杭州" data-name="咪咕文化 内容运营">
+            <div class="logo logo-green">咪</div>
+            <div class="jr-main">
+              <div class="jr-title"><h3>内容运营</h3><span class="chip">央企</span></div>
+              <p>咪咕文化 · 杭州 · 13–20K · 14 薪 · 本科及以上</p>
+              <div class="jr-tags"><span>内容策划</span><span>数据复盘</span><span>视频剪辑</span></div>
+            </div>
+            <div class="jr-side">
+              <div class="match-badge low">72<span>% 匹配</span></div>
+              <span class="jr-deadline">11-22 截止</span>
+              <button class="btn btn-primary btn-sm" data-apply="咪咕文化|内容运营|杭州|绿">投递</button>
+            </div>
+          </article>
+
+          <div class="list-foot">
+            <span>已显示 6 / 1,284 个岗位 · 按匹配度排序</span>
+            <button class="btn btn-soft btn-sm" data-toast="已加载下一批岗位（演示）"><svg class="ic"><use href="#i-plus"/></svg>加载更多</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= 视图：排版与样式 ================= -->
+      <section class="view" data-view="style" hidden>
+        <div class="page-bar stagger">
+          <div class="pb-lead">
+            <span class="pb-icon i-teal"><svg class="ic"><use href="#i-brush"/></svg></span>
+            <div class="pb-text">
+              <div class="eyebrow">输出设置</div>
+              <h1>排版与样式</h1>
+              <p>模板只改字体、字号、标题样式与页边距；导出仍是单列、正文无表格。</p>
+            </div>
+          </div>
+          <div class="pb-actions">
+            <button class="btn btn-ghost" data-open="preview"><svg class="ic"><use href="#i-eye"/></svg>整页预览</button>
+            <button class="btn btn-primary" id="btnExport2"><svg class="ic"><use href="#i-download"/></svg>导出 DOCX</button>
+          </div>
+        </div>
+
+        <div class="style-grid stagger">
+          <div class="panel glass">
+            <div class="panel-head">
+              <div><h2>选择模板</h2><p>点击切换，右侧预览实时更新</p></div>
+              <span class="chip chip-soft">4 个内置模板</span>
+            </div>
+
+            <div class="tpl-grid" id="tplGrid">
+              <button class="tpl-card is-on" data-tpl="ink" data-accent="#1f2937" data-font="serif">
+                <div class="tpl-page" style="--pa:#1f2937"><div class="tp-name"></div><div class="tp-line w50"></div><div class="tp-rule"></div><div class="tp-line w90"></div><div class="tp-line w80"></div><div class="tp-rule"></div><div class="tp-line w88"></div><div class="tp-line w70"></div><span class="tpl-check"><svg class="ic"><use href="#i-check"/></svg></span></div>
+                <strong>墨黑 · 单列</strong><span>通用 · 国企</span>
+              </button>
+              <button class="tpl-card" data-tpl="navy" data-accent="#1e4fd8" data-font="sans">
+                <div class="tpl-page" style="--pa:#1e4fd8"><div class="tp-name"></div><div class="tp-line w50"></div><div class="tp-rule"></div><div class="tp-line w90"></div><div class="tp-line w80"></div><div class="tp-rule"></div><div class="tp-line w88"></div><div class="tp-line w70"></div><span class="tpl-check"><svg class="ic"><use href="#i-check"/></svg></span></div>
+                <strong>藏青 · 紧凑</strong><span>互联网 · 咨询</span>
+              </button>
+              <button class="tpl-card" data-tpl="pine" data-accent="#0f766e" data-font="sans">
+                <div class="tpl-page" style="--pa:#0f766e"><div class="tp-name"></div><div class="tp-line w50"></div><div class="tp-rule"></div><div class="tp-line w90"></div><div class="tp-line w80"></div><div class="tp-rule"></div><div class="tp-line w88"></div><div class="tp-line w70"></div><span class="tpl-check"><svg class="ic"><use href="#i-check"/></svg></span></div>
+                <strong>松绿 · 舒展</strong><span>运营 · 市场</span>
+              </button>
+              <button class="tpl-card" data-tpl="clay" data-accent="#9a3412" data-font="serif">
+                <div class="tpl-page" style="--pa:#9a3412"><div class="tp-name"></div><div class="tp-line w50"></div><div class="tp-rule"></div><div class="tp-line w90"></div><div class="tp-line w80"></div><div class="tp-rule"></div><div class="tp-line w88"></div><div class="tp-line w70"></div><span class="tpl-check"><svg class="ic"><use href="#i-check"/></svg></span></div>
+                <strong>暖褐 · 衬线</strong><span>文史 · 教育</span>
+              </button>
+            </div>
+
+            <div class="divider"></div>
+
+            <div class="panel-head compact"><div><h2>排版微调</h2><p>只影响导出与预览，不改动内容</p></div></div>
+            <div class="controls">
+              <label class="ctrl"><span>正文字号</span><b id="vSize">10.0 pt</b><input type="range" id="fSize" min="9" max="12" step="0.2" value="10"></label>
+              <label class="ctrl"><span>行距</span><b id="vLine">1.50</b><input type="range" id="fLine" min="1.2" max="1.9" step="0.05" value="1.5"></label>
+              <label class="ctrl"><span>页边距</span><b id="vMargin">16 mm</b><input type="range" id="fMargin" min="10" max="26" step="1" value="16"></label>
+              <div class="ctrl">
+                <span>正文西文字体</span>
+                <div class="chips">
+                  <button class="fchip is-on" data-font="sans">Inter / 思源黑</button>
+                  <button class="fchip" data-font="serif">Source Serif</button>
+                  <button class="fchip" data-font="mono">等宽</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="divider"></div>
+            <div class="panel-head compact"><div><h2>导出设置</h2><p>文件名与附加内容</p></div></div>
+            <div class="export-opts">
+              <label class="opt-row"><span>文件名</span><input value="陈屿_产品运营_2027届" spellcheck="false"></label>
+              <label class="switch-row"><span>导出时同时生成 PDF</span><input type="checkbox"><i></i></label>
+              <label class="switch-row"><span>保留照片位（无照片时留空）</span><input type="checkbox" checked><i></i></label>
+            </div>
+
+            <div class="tip-box" style="margin-top:12px"><svg class="ic"><use href="#i-check"/></svg><p>当前版式：A4 单页 · 内容未溢出。切换到「藏青」后会压缩 2mm 行距，仍在 1 页内。</p></div>
+          </div>
+
+          <div class="preview-col">
+            <div class="preview-head"><span>实时预览</span><em id="previewMeta">A4 · 1 页 · 墨黑</em></div>
+            <div class="paper-wrap style-paper" id="stylePaperWrap">
+              <div class="paper" id="stylePaper">
+                <div class="paper-inner">
+                  <header class="p-head">
+                    <div class="p-name">陈屿</div>
+                    <div class="p-contact">138 0013 6721 · chenyu@example.com · 杭州 · 2027 届</div>
+                  </header>
+                  <section class="p-sec"><h3>教育经历</h3><div class="p-entry"><div class="p-row"><strong>浙江大学</strong><span>2023.09 – 2027.06</span></div><p>信息管理与信息系统 · 本科 · GPA 3.8/4.0（前 5%）</p></div></section>
+                  <section class="p-sec"><h3>实习经历</h3>
+                    <div class="p-entry"><div class="p-row"><strong>字节跳动 · 产品运营实习生</strong><span>2026.06 – 2026.09</span></div><ul><li>负责巨量引擎 2 个行业客户的投放复盘，搭建 12 张自动化看板，周均节省 6 小时人工统计</li><li>主导「素材冷启动」A/B 实验，首日 CTR 从 2.1% 提升到 3.4%，结论被 3 个行业组复用</li><li>沉淀 28 页运营 SOP，覆盖开户、审核、跑量 3 个环节，新人上手周期缩短 40%</li><li>对接 6 家代理商，梳理开户到投放的 9 个卡点，把平均开户时长从 3 天压缩到 1.5 天</li></ul></div>
+                    <div class="p-entry"><div class="p-row"><strong>网易 · 用户运营实习生</strong><span>2025.12 – 2026.03</span></div><ul><li>维护 5 个 2000+ 人用户社群，设计 4 轮召回活动，月活回升 18%</li><li>用 SQL 拉取 30 万条行为日志，定位流失节点，产出分层运营策略</li><li>搭建社群分层标签体系，高价值用户识别准确率 82%，复购活动转化率提升 12%</li></ul></div>
+                  </section>
+                  <section class="p-sec"><h3>项目经历</h3><div class="p-entry"><div class="p-row"><strong>「校招情报站」小程序 · 负责人</strong><span>2025.09 – 2026.01</span></div><ul><li>从 0 搭建校园宣讲会信息聚合工具，覆盖 12 所高校，累计 4,300 名用户，次周留存 41%</li><li>设计「订阅 + 提醒」核心链路，推动 3 次版本迭代，用户日均打开 2.7 次</li><li>每周复盘埋点数据，把「宣讲会提醒」点击率从 18% 优化到 29%，无效推送减少 35%</li><li>用微信群 + 问卷完成 12 所高校地推，单校获客成本控制在 0.8 元</li></ul></div></section>
+                  <section class="p-sec"><h3>技能与证书</h3><p>SQL / Python（Pandas）/ Tableau / Figma；CET-6 585；普通话二甲；计算机二级</p></section>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+    </main>
+  </div>
+</div>
+
+<!-- ============ 预览弹窗 ============ -->
+<div class="modal" id="modalPreview" hidden>
+  <div class="modal-backdrop" data-close></div>
+  <div class="modal-box wide" role="dialog" aria-modal="true" aria-label="导出预览">
+    <header class="modal-head">
+      <div class="mh-title"><span class="tile tile-blue"><svg class="ic"><use href="#i-eye"/></svg></span><div><h3>导出预览</h3><p>A4 单页 · 与本机 Word / PDF 版式一致</p></div></div>
+      <div class="mh-actions">
+        <span class="chip chip-soft">1 / 1 页</span>
+        <button class="btn btn-soft btn-sm" data-toast="演示：这里会触发 DOCX 下载"><svg class="ic"><use href="#i-download"/></svg>下载 DOCX</button>
+        <button class="btn btn-primary btn-sm" data-toast="演示：这里会触发 PDF 下载"><svg class="ic"><use href="#i-download"/></svg>下载 PDF</button>
+        <button class="icon-btn" data-close aria-label="关闭"><svg class="ic"><use href="#i-x"/></svg></button>
+      </div>
+    </header>
+    <div class="modal-body preview-body">
+      <div class="paper-wrap modal-paper">
+        <div class="paper" id="modalPaper">
+          <div class="paper-inner">
+            <header class="p-head">
+              <div class="p-name">陈屿</div>
+              <div class="p-contact">138 0013 6721 · chenyu@example.com · 杭州 · 2027 届</div>
+            </header>
+            <section class="p-sec"><h3>教育经历</h3><div class="p-entry"><div class="p-row"><strong>浙江大学</strong><span>2023.09 – 2027.06</span></div><p>信息管理与信息系统 · 本科 · GPA 3.8/4.0（前 5%）</p></div></section>
+            <section class="p-sec"><h3>实习经历</h3>
+              <div class="p-entry"><div class="p-row"><strong>字节跳动 · 产品运营实习生</strong><span>2026.06 – 2026.09</span></div><ul><li>负责巨量引擎 2 个行业客户的投放复盘，搭建 12 张自动化看板，周均节省 6 小时人工统计</li><li>主导「素材冷启动」A/B 实验，首日 CTR 从 2.1% 提升到 3.4%，结论被 3 个行业组复用</li><li>沉淀 28 页运营 SOP，覆盖开户、审核、跑量 3 个环节，新人上手周期缩短 40%</li><li>对接 6 家代理商，梳理开户到投放的 9 个卡点，把平均开户时长从 3 天压缩到 1.5 天</li></ul></div>
+              <div class="p-entry"><div class="p-row"><strong>网易 · 用户运营实习生</strong><span>2025.12 – 2026.03</span></div><ul><li>维护 5 个 2000+ 人用户社群，设计 4 轮召回活动，月活回升 18%</li><li>用 SQL 拉取 30 万条行为日志，定位流失节点，产出分层运营策略</li><li>搭建社群分层标签体系，高价值用户识别准确率 82%，复购活动转化率提升 12%</li></ul></div>
+            </section>
+            <section class="p-sec"><h3>项目经历</h3><div class="p-entry"><div class="p-row"><strong>「校招情报站」小程序 · 负责人</strong><span>2025.09 – 2026.01</span></div><ul><li>从 0 搭建校园宣讲会信息聚合工具，覆盖 12 所高校，累计 4,300 名用户，次周留存 41%</li><li>设计「订阅 + 提醒」核心链路，推动 3 次版本迭代，用户日均打开 2.7 次</li><li>每周复盘埋点数据，把「宣讲会提醒」点击率从 18% 优化到 29%，无效推送减少 35%</li><li>用微信群 + 问卷完成 12 所高校地推，单校获客成本控制在 0.8 元</li></ul></div></section>
+            <section class="p-sec"><h3>校园经历</h3><div class="p-entry"><div class="p-row"><strong>校学生会 · 新媒体中心负责人</strong><span>2024.09 – 2025.06</span></div><ul><li>带 8 人小组运营校级公众号，策划 6 场校园活动，单篇最高阅读 1.2 万</li><li>统筹 2 场校级招聘会物料与志愿者排班，服务 60+ 家企业，现场零事故</li></ul></div></section>
+            <section class="p-sec"><h3>技能与证书</h3><p>SQL / Python（Pandas）/ Tableau / Figma；CET-6 585；普通话二甲；计算机二级</p></section>
+          </div>
+        </div>
+      </div>
+      <aside class="preview-side">
+        <div class="pv-block"><span>文件命名</span><strong>陈屿_产品运营_2027届.docx</strong></div>
+        <div class="pv-block"><span>当前模板</span><strong id="pvTpl">墨黑 · 单列</strong></div>
+        <div class="pv-block"><span>内容检查</span><ul class="pv-check"><li><svg class="ic"><use href="#i-check"/></svg>无溢出，共 1 页</li><li><svg class="ic"><use href="#i-check"/></svg>6 个章节完整</li><li><svg class="ic"><use href="#i-check"/></svg>无表格，A4 单列</li></ul></div>
+        <div class="pv-block"><span>投递版本</span><strong>秋招主简历</strong></div>
+        <div class="pv-block"><span>最近导出</span>
+          <ul class="pv-log">
+            <li><i></i><b>10-12 18:22</b><em>DOCX · 字节版</em></li>
+            <li><i></i><b>10-09 09:40</b><em>PDF · 国企版</em></li>
+          </ul>
+        </div>
+        <div class="pv-note"><svg class="ic"><use href="#i-spark"/></svg><p>导出前会自动冻结一份版本，方便对比不同岗位的投递稿。</p></div>
+        <button class="btn btn-soft btn-block" data-close>返回编辑</button>
+      </aside>
+    </div>
+  </div>
+</div>
+
+<!-- ============ 命令面板 ============ -->
+<div class="palette" id="palette" hidden>
+  <div class="modal-backdrop" data-close></div>
+  <div class="palette-box" role="dialog" aria-modal="true" aria-label="命令面板">
+    <div class="palette-input"><svg class="ic"><use href="#i-search"/></svg><input id="paletteInput" placeholder="输入命令或搜索…"><kbd>Esc</kbd></div>
+    <ul class="palette-list" id="paletteList">
+      <li data-cmd="editor"><svg class="ic"><use href="#i-doc"/></svg><span>打开简历编辑</span><em>工作区</em></li>
+      <li data-cmd="library"><svg class="ic"><use href="#i-library"/></svg><span>打开简历库</span><em>工作区</em></li>
+      <li data-cmd="board"><svg class="ic"><use href="#i-kanban"/></svg><span>打开投递看板</span><em>工作区</em></li>
+      <li data-cmd="jobs"><svg class="ic"><use href="#i-compass"/></svg><span>浏览岗位发现</span><em>求职</em></li>
+      <li data-cmd="style"><svg class="ic"><use href="#i-brush"/></svg><span>排版与样式</span><em>输出</em></li>
+      <li data-cmd="preview"><svg class="ic"><use href="#i-eye"/></svg><span>打开导出预览</span><em>操作</em></li>
+      <li data-cmd="export"><svg class="ic"><use href="#i-download"/></svg><span>导出 DOCX</span><em>操作</em></li>
+      <li data-cmd="snapshot"><svg class="ic"><use href="#i-history"/></svg><span>冻结当前版本</span><em>操作</em></li>
+      <li data-cmd="theme"><svg class="ic"><use href="#i-moon"/></svg><span>切换深色 / 浅色主题</span><em>外观</em></li>
+    </ul>
+    <div class="palette-foot"><span><kbd>↑</kbd><kbd>↓</kbd> 选择</span><span><kbd>Enter</kbd> 执行</span><span><kbd>Esc</kbd> 关闭</span></div>
+  </div>
+</div>
+
+<div class="toasts" id="toasts"></div>
+
+<script src="app.js"></script>
+</body>
+</html>
