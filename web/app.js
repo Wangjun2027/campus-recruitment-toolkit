@@ -147,9 +147,23 @@ async function boot() {
     paintMode();
   } catch (e) { toast('后端未响应：' + e.message, true); }
 
+  async function openMostRecent() {
+    // 首次打开/清过缓存/上次简历已删除时，不要让简历库里的简历“看不见”。
+    try {
+      const res = await api('/api/resumes');
+      if (res.items && res.items.length) {
+        await openResume(res.items[0].id);
+        toast('已打开最近编辑的简历');
+      }
+    } catch (e) { /* 读取失败保持空状态，不阻断上传/新建 */ }
+  }
+
   const last = localStorage.getItem('rw.lastResume');
   if (last) {
-    try { await openResume(last); } catch (e) { localStorage.removeItem('rw.lastResume'); }
+    try { await openResume(last); }
+    catch (e) { localStorage.removeItem('rw.lastResume'); await openMostRecent(); }
+  } else {
+    await openMostRecent();
   }
   refreshVersions();
   refreshLibBadge();
