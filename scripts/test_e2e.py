@@ -43,6 +43,9 @@ print(f"       首查 {t1-t0:.2f}s  翻页 {t3-t2:.3f}s")
 check("翻页 <0.5s", (t3-t2) < 0.5, f"{t3-t2:.3f}s")
 cov = [x["match"]["coverage"] for x in j1["items"] if x.get("match")]
 check("返回 coverage", bool(cov), str(cov[0]) if cov else "无")
+pr = c.get(f"/api/portals?resume_id={rid}&limit=5")
+check("国企入口带简历 200", pr.status_code == 200, f"status={pr.status_code} {pr.text[:80]}")
+check("国企入口有数据", bool(pr.json().get("items")), f"items={len(pr.json().get('items') or [])}")
 
 print("[4] 重解析差异（真简历，dry 不写库）")
 res = c.get("/api/resumes").json()["items"]

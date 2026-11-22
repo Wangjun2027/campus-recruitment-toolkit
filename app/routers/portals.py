@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Body, HTTPException
 
-from .. import portals
+from .. import db, portals
 
 router = APIRouter()
 
