@@ -21,7 +21,7 @@ import sqlite3
 import threading
 import time
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import date, datetime
 from functools import lru_cache
 from pathlib import Path
 
@@ -754,9 +754,15 @@ def rows(school: str = "", keyword: str = "", kind: str = "",
             sql += " ORDER BY date DESC, company, title LIMIT ? OFFSET ?"
             extra = []
         else:
-            sql += (" ORDER BY CASE WHEN kind = ? AND date < ? THEN 1 ELSE 0 END, "
-                    "date, time, salary DESC LIMIT ? OFFSET ?")
-            extra = [KIND_XUAN, datetime.now().strftime("%Y-%m-%d")]
+            # 新发布优先：按「日期离今天的天数」升序。旧版直接 date 升序，两个月前的公告
+            # 会排在昨天发布的前面；用距离还能让临近的宣讲会场次靠前，而不会把 12 月的
+            # 远期场次顶到 11 月岗位前面。日期缺失/坏值兜底到最后；已开场（含今天已过点）
+            # 的宣讲会沉底，和带简历的排序保持同一口径。
+            past_sql, past_params = _past_expr()
+            sql += (f" ORDER BY CASE WHEN kind = ? AND {past_sql} THEN 1 ELSE 0 END, "
+                    "COALESCE(ABS(julianday(date) - julianday(?)), 1e9), salary DESC "
+                    "LIMIT ? OFFSET ?")
+            extra = [KIND_XUAN, *past_params, past_params[0]]
         rows = conn.execute(sql, params + extra + [limit, offset]).fetchall()
     out = []
     for r in rows:
@@ -1148,7 +1154,7 @@ _CACHE_STATE = {"pool": "", "resume": "", "scores": {}, "terms": {}, "queries": 
 _QUERY_CACHE_MAX = 8
 
 # 排序只需要这几列：职位职责正文有几百字，全池读进来再丢掉一半内存不划算。
-_RANK_COLUMNS = "id,degree,majors,city,title,require,descript,keywords,terms,date,time"
+_RANK_COLUMNS = "id,kind,degree,majors,city,title,require,descript,keywords,terms,date,time"
 
 _PREWARM_LOCK = threading.Lock()
 _PREWARMING: set[str] = set()
@@ -1773,17 +1779,59 @@ def _job_item(job: dict, match: dict | None = None) -> dict:
     return item
 
 
+# 岗位页排序：fresh = 最新发布优先（默认），score = 匹配分优先
+RANK_SORTS = ("fresh", "score")
+# 日期缺失或格式坏掉时按「离今天无限远」处理，直接沉底
+_DATE_FAR = 10 ** 6
+
+
+def _day_distance(date_text: str, today: date) -> int:
+    """岗位日期离今天的天数（取绝对值）。
+
+    `date` 在宣讲会里是场次时间，在校内/非校内里是发布时间；用「离今天多近」统一，
+    新发布的公告和近期场次都靠前，两个月前的公告自然沉到后面。不能用日期直接排序：
+    未来场次越大反而越靠前，宣讲会会挤掉当天的岗位。
+    """
+    text = (date_text or "").strip()[:10]
+    if not text:
+        return _DATE_FAR
+    try:
+        day = datetime.strptime(text, "%Y-%m-%d").date()
+    except ValueError:
+        return _DATE_FAR
+    return abs((day - today).days)
+
+
+def _ranked_ids(ranked: list[tuple], sort: str) -> list[int]:
+    """把 (id, 分数, 学历优先, 日期距离, 门槛不过, 已结束场次) 排成最终 id 序列。
+
+    fresh：新发布的在前（离今天越近越前），同一天再按匹配分与学历层次；
+    score：匹配分高的在前，同分看学历层次，再按发布时间新→旧；
+    两种模式都把门槛不过的岗位与已结束的宣讲会压到最后：这两类不可投/已散场，
+    不该因为「日期新」占住首屏。
+    """
+    if sort == "score":
+        ranked.sort(key=lambda row: (row[4], row[5], -row[1], -row[2], row[3], row[0]))
+    else:
+        ranked.sort(key=lambda row: (row[4], row[5], row[3], -row[1], -row[2], row[0]))
+    return [row[0] for row in ranked]
+
+
 def query(school: str = "", keyword: str = "", limit: int = 120, offset: int = 0,
-          data: dict | None = None, kind: str = "", status: str = "") -> dict:
+          data: dict | None = None, kind: str = "", status: str = "",
+          sort: str = "fresh") -> dict:
     if kind == "校内岗位":
         kind = KIND_CAMPUS
+    if sort not in RANK_SORTS:
+        sort = "fresh"
     if not data:
         items, total = rows(school, keyword, kind, limit, offset, status=status)
         return {"items": [_job_item(job) for job in items], "total": total, "kind": kind}
 
     ctx = resume_context(data)
     state = _cache_for(ctx)
-    cache_key = (school, keyword, kind, status, datetime.now().strftime("%Y-%m-%d"))
+    today = datetime.now().date()
+    cache_key = (school, keyword, kind, status, sort, today.strftime("%Y-%m-%d"))
     with _CACHE_LOCK:
         cached = state["queries"].get(cache_key)
     if cached is None:
@@ -1793,14 +1841,21 @@ def query(school: str = "", keyword: str = "", limit: int = 120, offset: int = 0
         # 只读打分行需要的那几列：全池 SELECT * 要 400ms，收窄到打分列约 170ms。
         items, total = rows(school, keyword, kind, limit=100000, offset=0, status=status,
                             columns=_RANK_COLUMNS, with_past=False)
+        distances: dict[str, int] = {}
         ranked = []
         for job in items:
             match = _cached_score(data, job, ctx, state)
+            day = job.get("date") or ""
+            distance = distances.get(day)
+            if distance is None:
+                # 全池 4.3 万条但日期只有几百种，逐条 strptime 会把首查拖慢 0.3s 以上
+                distance = _day_distance(day, today)
+                distances[day] = distance
+            ended = job.get("kind") == KIND_XUAN and is_past(day, job.get("time") or "")
+            blocked = (match.get("verdict") or {}).get("key") == "blocked"
             ranked.append((job["id"], match["score"], match.get("degree_priority", 0),
-                           job.get("date") or ""))
-        # 同分时先看学历层次：硕士门槛岗位排在「本科及以上」前面，再按发布时间
-        ranked.sort(key=lambda row: (-row[1], -row[2], row[3]))
-        cached = ([row[0] for row in ranked], total)
+                           distance, blocked, ended))
+        cached = (_ranked_ids(ranked, sort), total)
         with _CACHE_LOCK:
             state["queries"][cache_key] = cached
             while len(state["queries"]) > _QUERY_CACHE_MAX:  # 筛选组合不能无限堆积

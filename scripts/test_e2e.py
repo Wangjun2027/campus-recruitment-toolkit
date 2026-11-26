@@ -26,6 +26,19 @@ print("[2] 保存乐观锁")
 r = c.post("/api/resumes/new", json={"name": "临时测试-可删"}).json()
 rid, rev = r["id"], r.get("revision")
 check("新简历 revision=0", rev == 0, f"revision={rev}")
+
+print("[2b] 简历库改名")
+rn = c.patch(f"/api/resumes/{rid}", json={"name": "临时测试-改名后"})
+check("改名 200", rn.status_code == 200, f"status={rn.status_code}")
+check("改名生效", rn.json().get("name") == "临时测试-改名后", rn.json().get("name"))
+check("改名不推进 revision", rn.json().get("revision") == 0, f"revision={rn.json().get('revision')}")
+r_bad_name = c.patch(f"/api/resumes/{rid}", json={"name": "   "})
+check("空名返回 400", r_bad_name.status_code == 400, f"status={r_bad_name.status_code}")
+r_long_name = c.patch(f"/api/resumes/{rid}", json={"name": "名" * 61})
+check("超长名返回 400", r_long_name.status_code == 400, f"status={r_long_name.status_code}")
+r_missing = c.patch("/api/resumes/no-such-id", json={"name": "不存在"})
+check("改名不存在的简历返回 404", r_missing.status_code == 404, f"status={r_missing.status_code}")
+
 r1 = c.put(f"/api/resumes/{rid}", json={"data": r["data"], "revision": rev})
 check("首次保存 200", r1.status_code == 200, f"status={r1.status_code}")
 check("版本号递增", r1.json().get("revision") == rev + 1, f"revision={r1.json().get('revision')}")
@@ -33,6 +46,11 @@ r2 = c.put(f"/api/resumes/{rid}", json={"data": r["data"], "revision": rev})
 check("旧版本号被 409 挡住", r2.status_code == 409, f"status={r2.status_code} {r2.text[:60]}")
 r3 = c.put(f"/api/resumes/{rid}", json={"data": r["data"], "revision": rev + 1})
 check("当前版本号可保存", r3.status_code == 200, f"status={r3.status_code}")
+r_bad = c.put(f"/api/resumes/{rid}", json={"data": ["不是对象"], "revision": rev + 1})
+check("非法 data 返回 400", r_bad.status_code == 400, f"status={r_bad.status_code}")
+check("非法 data 未污染简历", isinstance(c.get(f"/api/resumes/{rid}").json().get("data"), dict))
+empty_upload = c.post("/api/resumes/upload", files={"file": ("empty.md", b"", "text/markdown")})
+check("空文件上传返回 400", empty_upload.status_code == 400, f"status={empty_upload.status_code}")
 
 print("[3] 岗位查询与缓存")
 t0 = time.time(); j1 = c.get(f"/api/jobs?resume_id={rid}&limit=20").json(); t1 = time.time()
@@ -46,6 +64,41 @@ check("返回 coverage", bool(cov), str(cov[0]) if cov else "无")
 pr = c.get(f"/api/portals?resume_id={rid}&limit=5")
 check("国企入口带简历 200", pr.status_code == 200, f"status={pr.status_code} {pr.text[:80]}")
 check("国企入口有数据", bool(pr.json().get("items")), f"items={len(pr.json().get('items') or [])}")
+
+print("[3b] 岗位页排序")
+from datetime import date, datetime  # noqa: E402
+
+def job_dist(item):
+    text = (item.get("date") or "")[:10]
+    try:
+        return abs((datetime.strptime(text, "%Y-%m-%d").date() - date.today()).days)
+    except ValueError:
+        return 10 ** 6
+
+def fresh_key(item):
+    match = item.get("match") or {}
+    return (1 if ((match.get("verdict") or {}).get("key") == "blocked") else 0,
+            1 if (item.get("kind") == "宣讲会" and item.get("past")) else 0,
+            job_dist(item))
+
+def score_key(item):
+    match = item.get("match") or {}
+    return (1 if ((match.get("verdict") or {}).get("key") == "blocked") else 0,
+            1 if (item.get("kind") == "宣讲会" and item.get("past")) else 0,
+            -int(match.get("score") or 0))
+
+jf = c.get(f"/api/jobs?resume_id={rid}&limit=30&sort=fresh").json()
+check("最新排序 200", len(jf["items"]) == 30, f"{len(jf['items'])} 条 / total {jf['total']}")
+fk = [fresh_key(x) for x in jf["items"]]
+check("最新排序首屏单调（门槛不过/已散场沉底，日期近→远）", fk == sorted(fk), str(fk[:4]))
+js = c.get(f"/api/jobs?resume_id={rid}&limit=30&sort=score").json()
+sk = [score_key(x) for x in js["items"]]
+check("匹配分排序首屏分数不升", sk == sorted(sk), str(sk[:4]))
+jb = c.get(f"/api/jobs?resume_id={rid}&limit=30&sort=zzz").json()
+check("未知排序回落最新", [x["id"] for x in jb["items"]][:5] == [x["id"] for x in jf["items"]][:5])
+nolist = c.get("/api/jobs?limit=30").json()
+nk = [(1 if (x.get("kind") == "宣讲会" and x.get("past")) else 0, job_dist(x)) for x in nolist["items"]]
+check("无简历列表同样是新发布在前", nk == sorted(nk), str(nk[:4]))
 
 print("[4] 重解析差异（真简历，dry 不写库）")
 res = c.get("/api/resumes").json()["items"]
@@ -117,3 +170,4 @@ print("[6] 清理")
 c.delete(f"/api/resumes/{rid}")
 check("临时简历已删除", c.get(f"/api/resumes/{rid}").status_code == 404)
 print("\n" + ("全部通过" if not bad else "失败项：" + "；".join(bad)))
+raise SystemExit(1 if bad else 0)

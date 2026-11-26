@@ -253,11 +253,20 @@ def new_resume(payload: dict = Body(default={})) -> dict:
 @router.post("/api/resumes/upload")
 async def upload_resume(file: UploadFile = File(...)) -> dict:
     filename = file.filename or "resume.docx"
-    raw = await file.read()
-    if len(raw) > MAX_UPLOAD:
-        raise HTTPException(status_code=413, detail="文件超过 15MB，请压缩后再传")
+    raw = bytearray()
+    try:
+        # 分块读取并在超过上限时立即中止，避免先把任意大的上传整体载入内存。
+        while chunk := await file.read(1024 * 1024):
+            if len(raw) + len(chunk) > MAX_UPLOAD:
+                raise HTTPException(status_code=413, detail="文件超过 15MB，请压缩后再传")
+            raw.extend(chunk)
+    finally:
+        await file.close()
+    raw = bytes(raw)
+    if not raw:
+        raise HTTPException(status_code=400, detail="文件内容为空，请选择有效简历")
     if not filename.lower().endswith((".docx", ".pdf", ".txt", ".md")):
-        raise HTTPException(status_code=400, detail="只支持 .docx / .pdf / .txt")
+        raise HTTPException(status_code=400, detail="只支持 .docx / .pdf / .txt / .md")
     try:
         # OCR 是同步 CPU 任务（首次扫描件还要加载模型），放到线程池里，
         # 避免一个扫描件上传把整个工作台的事件循环卡住。
@@ -295,12 +304,40 @@ def update_resume(rid: str, payload: dict = Body(...)) -> dict:
             revision = int(revision)
         except (TypeError, ValueError):
             raise HTTPException(status_code=400, detail="revision 必须是整数") from None
+    data = payload.get("data")
+    if data is not None and not isinstance(data, dict):
+        raise HTTPException(status_code=400, detail="data 必须是简历 JSON 对象")
+    name = payload.get("name")
+    if name is not None and not isinstance(name, str):
+        raise HTTPException(status_code=400, detail="name 必须是字符串")
     try:
-        return db.update_resume(rid, revision=revision,
-                                name=payload.get("name"), target=payload.get("target"),
-                                data=payload.get("data"), raw_text=payload.get("raw_text"))
+        updated = db.update_resume(rid, revision=revision,
+                                   name=name, target=payload.get("target"),
+                                   data=data, raw_text=payload.get("raw_text"))
+        if not updated:
+            raise HTTPException(status_code=404, detail="简历不存在")
+        return updated
     except db.RevisionConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.patch("/api/resumes/{rid}")
+def rename_resume(rid: str, payload: dict = Body(...)) -> dict:
+    """只改简历库里的名称。名称是用户在库里区分各版的标题，不是简历里的姓名。"""
+    if not db.get_resume(rid):
+        raise HTTPException(status_code=404, detail="简历不存在")
+    name = payload.get("name")
+    if not isinstance(name, str):
+        raise HTTPException(status_code=400, detail="name 必须是字符串")
+    name = name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="简历名称不能为空")
+    if len(name) > 60:
+        raise HTTPException(status_code=400, detail="简历名称最多 60 个字")
+    item = db.rename_resume(rid, name)
+    if not item:
+        raise HTTPException(status_code=404, detail="简历不存在")
+    return item
 
 
 @router.delete("/api/resumes/{rid}")

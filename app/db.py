@@ -228,6 +228,20 @@ def update_resume(resume_id: str, revision: int | None = None, **fields) -> dict
     return get_resume(resume_id)
 
 
+def rename_resume(resume_id: str, name: str) -> dict | None:
+    """只改简历库里的名称，不动内容、revision 和 updated_at。
+
+    改名不是内容编辑：如果顺带把 revision 加一，正在编辑这份简历的窗口下一次
+    自动保存会拿着旧 revision 撞 409；把 updated_at 刷新，列表还会跳回最前，
+    掩盖真正的最近编辑顺序。所以这里只写 name 一列。
+    """
+    with _db() as conn:
+        cur = conn.execute("UPDATE resumes SET name=? WHERE id=?", (name, resume_id))
+        if cur.rowcount == 0:
+            return None
+    return get_resume(resume_id)
+
+
 def set_photo(resume_id: str, photo: str, revision: int | None = None) -> dict | None:
     """只改 basics.photo，不整份覆盖 data_json。
 

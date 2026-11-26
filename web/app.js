@@ -67,9 +67,17 @@ const state = {
   dirty: false,
   saving: false,
   savePending: false,
+  savePromise: null,
+  saveGeneration: 0,
   saveTimer: null,
+  openSeq: 0,
+  loading: false,
   analysis: null,
+  analysisError: '',
+  analysisSeq: 0,
+  analyzing: false,
   rewriting: false,
+  rewriteSeq: 0,
   llmInfo: null,
   tailor: null,
   tailorJd: '',
@@ -90,11 +98,14 @@ const state = {
   tataTimer: null,
   tataKick: null,
   currentJob: null,
+  uploading: false,
+  creating: false,
+  exporting: { docx: false, pdf: false },
 };
 
 const TATA_SOURCE = 'resume-workbench';
 let tataBridgeReady = false;
-const appState = { items: [], loaded: false, kind: '', status: '' };
+const appState = { items: [], loaded: false, kind: '', status: '', seq: 0 };
 
 const esc = (s = '') => String(s).replace(/[&<>"']/g, (c) => (
   { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
@@ -105,9 +116,11 @@ function toast(msg, isErr = false) {
   const el = $('#toast');
   el.textContent = msg;
   el.classList.toggle('err', isErr);
+  el.setAttribute('role', isErr ? 'alert' : 'status');
   el.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+  // 错误需要更长阅读时间；成功提示不打断当前编辑。
+  toastTimer = setTimeout(() => el.classList.remove('show'), isErr ? 5200 : 2800);
 }
 
 async function api(path, options = {}) {
@@ -116,14 +129,31 @@ async function api(path, options = {}) {
     opts.headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
     opts.body = JSON.stringify(opts.body);
   }
-  const resp = await fetch(path, opts);
+  let resp;
+  try {
+    resp = await fetch(path, opts);
+  } catch (e) {
+    if (e && e.name === 'AbortError') throw e;
+    const err = new Error('无法连接本地后台，请确认 run.bat 已启动后重试');
+    err.cause = e;
+    throw err;
+  }
   if (!resp.ok) {
     let detail = `请求失败 (${resp.status})`;
     try {
       const j = await resp.json();
-      detail = j.detail || detail;
-    } catch (e) { /* ignore */ }
-    const err = new Error(detail);
+      if (Array.isArray(j.detail)) {
+        detail = j.detail.map((item) => {
+          const where = Array.isArray(item.loc) ? item.loc.filter((x) => x !== 'body').join('.') : '';
+          return `${where ? where + '：' : ''}${item.msg || JSON.stringify(item)}`;
+        }).join('；');
+      } else if (typeof j.detail === 'object' && j.detail !== null) {
+        detail = JSON.stringify(j.detail);
+      } else {
+        detail = j.detail || detail;
+      }
+    } catch (e) { /* 非 JSON 错误页保留 HTTP 状态提示 */ }
+    const err = new Error(String(detail));
     err.status = resp.status;
     throw err;
   }
@@ -132,16 +162,34 @@ async function api(path, options = {}) {
 }
 
 function apiErrorText(e) {
-  // 404 多半不是数据问题，而是浏览器连着的还是改动前启动的旧后台
-  if (e && e.status === 404) {
-    return '接口不存在：后台还是旧版本，请关掉 run.bat 窗口后重新双击启动';
+  if (!e) return '未知错误';
+  if (e.name === 'AbortError') return '请求已取消';
+  // 只有路由本身的 Not Found 才提示重启；业务 404（如简历不存在）必须保留原意。
+  if (e.status === 404 && /^(请求失败|Not Found|404)/i.test(e.message || '')) {
+    return '接口不存在：后台还是旧版本，请重新启动 run.bat 后刷新页面';
   }
-  return (e && e.message) || '未知错误';
+  if (e.status === 413) return e.message || '文件过大，请压缩后重试';
+  return e.message || '未知错误';
 }
 
 /* ---------------- 载入 ---------------- */
 
+function setEmptyContent(title, description) {
+  const titleEl = $('#emptyTitle');
+  const descEl = $('#emptyDescription');
+  if (titleEl) titleEl.textContent = title;
+  if (descEl) descEl.textContent = description;
+}
+
+function showEmptyDefault() {
+  setEmptyContent(
+    '把简历拖进来',
+    '支持 docx / pdf / txt / md。解析后会拆成可编辑条目，原文一字不动保留在「原始文本」里。',
+  );
+}
+
 async function boot() {
+  setEmptyContent('正在载入简历…', '正在读取本地简历库，请稍候。');
   try {
     await ResumeKit.load();
     syncDesigns();
@@ -152,17 +200,24 @@ async function boot() {
     state.mode = health.llm.configured ? 'llm' : 'rule';
     state.model = health.llm.model || '';
     paintMode();
-  } catch (e) { toast('后端未响应：' + e.message, true); }
+  } catch (e) { toast('后端未响应：' + apiErrorText(e), true); }
 
   async function openMostRecent() {
-    // 首次打开/清过缓存/上次简历已删除时，不要让简历库里的简历“看不见”。
+    // 首次打开/清过缓存/上次简历已删除时，自动打开最近编辑的一份。
     try {
       const res = await api('/api/resumes');
       if (res.items && res.items.length) {
         await openResume(res.items[0].id);
         toast('已打开最近编辑的简历');
+      } else {
+        showEmptyDefault();
       }
-    } catch (e) { /* 读取失败保持空状态，不阻断上传/新建 */ }
+    } catch (e) {
+      if (!state.resume) {
+        setEmptyContent('暂时无法读取简历库', `${apiErrorText(e)}。检查本地后台后刷新页面，也可以重新上传或空白新建。`);
+      }
+      toast('读取简历库失败：' + apiErrorText(e), true);
+    }
   }
 
   const last = localStorage.getItem('rw.lastResume');
@@ -246,6 +301,14 @@ function showPageModal(modalId) {
   syncNavActive();
 }
 
+// 简历库里的名称独立于简历里的姓名：改名后固定，不因「姓名」字段改动被覆盖
+function resumeDisplayName(r = state.resume) {
+  if (!r) return '未命名简历';
+  const title = (r.name || '').trim();
+  if (title && title !== '未命名简历') return title;
+  return ((r.data || {}).basics || {}).name || title || '未命名简历';
+}
+
 function updateDocTitle(navId = activeNavId()) {
   const title = $('#docTitle');
   if (!title) return;
@@ -257,7 +320,10 @@ function updateDocTitle(navId = activeNavId()) {
     title.textContent = '等待载入';
     return;
   }
-  title.innerHTML = `<b>${esc(state.resume.name || '未命名简历')}</b>`;
+  const displayName = resumeDisplayName();
+  title.innerHTML = `<b>${esc(displayName)}</b>`;
+  const heroTitle = $('#docHead h1');
+  if (heroTitle) heroTitle.textContent = displayName;
 }
 
 function syncNavActive() {
@@ -408,38 +474,77 @@ async function clearApiKey() {
 }
 
 async function openResume(rid) {
-  const resume = await api(`/api/resumes/${rid}`);
-  state.rid = rid;
-  state.resume = resume;
-  state.sel = null;
-  state.analysis = null;
-  state.currentJob = null;
-  state.tailor = null;
-  state.tailorJd = '';
-  state.tailorSeq += 1;
-  state.tailoring = false;
-  state.tailorSelected = new Set();
-  state.tailorAfter = null;
-  state.tailorError = '';
-  state.expert = null;
-  state.expertSeq += 1;
-  state.expertLoading = false;
-  state.expertSelected = new Set();
-  state.expertAfter = null;
-  state.expertError = '';
-  state.applyingExpert = false;
-  renderTailor();
-  renderExpert();
-  $('#modalOnline').hidden = true;
-  onlineActive = 'basic';
-  localStorage.setItem('rw.lastResume', rid);
-  const jd = localStorage.getItem(`rw.jd.${rid}`) || '';
-  $('#jdInput').value = jd;
-  renderJdSource();
-  render();
-  refreshVersions();
-  refreshApplications();
-  saveStatus('已保存', 'ok');
+  if (!rid) return false;
+  const seq = ++state.openSeq;
+
+  // 先让旧简历的修改完整落盘，再切换上下文；失败时保留当前编辑现场。
+  if (state.rid && state.resume && (state.dirty || state.saving || state.savePending)) {
+    await saveNow();
+  }
+  if (seq !== state.openSeq) return false;
+
+  state.loading = true;
+  $('#editorScroll').setAttribute('aria-busy', 'true');
+  if (!state.resume) setEmptyContent('正在打开简历…', '正在读取本地数据，请稍候。');
+  try {
+    const resume = await api(`/api/resumes/${encodeURIComponent(rid)}`);
+    if (seq !== state.openSeq) return false;
+
+    clearTimeout(state.saveTimer);
+    state.saveTimer = null;
+    state.saveGeneration = 0;
+    state.savePending = false;
+    state.dirty = false;
+    state.rid = resume.id;
+    state.resume = resume;
+    state.sel = null;
+    state.analysis = null;
+    state.analysisError = '';
+    state.analysisSeq += 1;
+    state.analyzing = false;
+    state.rewriteSeq += 1;
+    state.rewriting = false;
+    state.currentJob = null;
+    state.tailor = null;
+    state.tailorJd = '';
+    state.tailorSeq += 1;
+    state.tailoring = false;
+    state.tailorSelected = new Set();
+    state.tailorAfter = null;
+    state.tailorError = '';
+    state.expert = null;
+    state.expertSeq += 1;
+    state.expertLoading = false;
+    state.expertSelected = new Set();
+    state.expertAfter = null;
+    state.expertError = '';
+    state.applyingExpert = false;
+    pendingImport = null;
+    $('#modalSheet').hidden = true;
+    renderTailor();
+    renderExpert();
+    $('#modalOnline').hidden = true;
+    onlineActive = 'basic';
+    localStorage.setItem('rw.lastResume', resume.id);
+    const jd = localStorage.getItem(`rw.jd.${resume.id}`) || '';
+    $('#jdInput').value = jd;
+    renderJdSource();
+    render();
+    refreshVersions(resume.id);
+    refreshApplications();
+    saveStatus('已保存', 'ok');
+    return true;
+  } catch (e) {
+    if (seq === state.openSeq && !state.resume) {
+      setEmptyContent('暂时无法打开简历', `${apiErrorText(e)}。可以重试，或重新上传、空白新建。`);
+    }
+    throw e;
+  } finally {
+    if (seq === state.openSeq) {
+      state.loading = false;
+      $('#editorScroll').setAttribute('aria-busy', 'false');
+    }
+  }
 }
 
 /* ---------------- 渲染 ---------------- */
@@ -459,12 +564,17 @@ function render() {
   $('#btnExport').disabled = !has;
   $('#exportDocxBtn').disabled = !has;
   $('#exportPdfBtn').disabled = !has;
-  $('#btnAnalyze').disabled = !has;
   $('#btnSnapshot').disabled = !has;
-  $('#btnRewrite').disabled = !has || !state.sel;
+  refreshAnalyzeButton();
+  refreshRewriteButton();
   refreshTailorButton();
   refreshExpertButton();
   if (!has) {
+    state.sel = null;
+    state.analysis = null;
+    state.analysisError = '';
+    state.analyzing = false;
+    state.rewriting = false;
     updateDocTitle();
     $('#sectionList').innerHTML = '<li class="rail-empty">尚未载入简历</li>';
     $('#cards').innerHTML = '';
@@ -483,14 +593,16 @@ function render() {
   updateDocTitle();
   $('#docHead').innerHTML = `
     <div class="kicker">Resume · 简历</div>
-    <h1>${esc(r.data.basics.name || r.name || '未命名')}</h1>
+    <h1>${esc(resumeDisplayName(r))}</h1>
     <div class="sub">${r.source ? '来源：' + esc(r.source) : '空白创建'} · 最后保存 ${esc(r.updated_at)}</div>
   `;
   $('#cards').innerHTML = basicsCard(r.data.basics) + r.data.sections.map(sectionCard).join('');
   renderRail();
-  growAll();
+  growAll($('#cards'));
   updateStats();
-  $('#analysisBox').innerHTML = state.analysis ? analysisHTML(state.analysis) : '';
+  $('#analysisBox').innerHTML = state.analysis
+    ? analysisHTML(state.analysis)
+    : (state.analysisError ? `<div class="notice notice-err" role="alert">${esc(state.analysisError)}</div>` : '');
   $('#rewriteBox').innerHTML = '';
   $('#selPill').textContent = '未选条目';
   $('#rewriteHint').hidden = false;
@@ -639,21 +751,25 @@ function renderRail() {
   $('#secCount').textContent = String(secs.length);
 }
 
-async function refreshVersions() {
-  if (!state.rid) {
+async function refreshVersions(rid = state.rid) {
+  if (!rid) {
     $('#versionList').innerHTML = '<li class="rail-empty">还没有快照</li>';
     $('#verCount').textContent = '0';
     return;
   }
   try {
-    const res = await api(`/api/resumes/${state.rid}/versions`);
+    const res = await api(`/api/resumes/${encodeURIComponent(rid)}/versions`);
+    if (rid !== state.rid) return;
     $('#versionList').innerHTML = res.items.length ? res.items.map((v) => `
       <li class="rail-item" data-vid="${v.id}">
         <span class="idx">${esc(v.label)}</span>
         <span class="name">${esc(v.created_at.slice(5, 16))}</span>
       </li>`).join('') : '<li class="rail-empty">还没有快照</li>';
     $('#verCount').textContent = String(res.items.length);
-  } catch (e) { /* 忽略 */ }
+  } catch (e) {
+    if (rid !== state.rid) return;
+    $('#versionList').innerHTML = `<li class="rail-empty">快照读取失败 <button class="text-btn" data-versions-retry>重试</button></li>`;
+  }
 }
 
 function switchRailTab(name) {
@@ -720,11 +836,14 @@ function updateOverview() {
   if (avatar) avatar.textContent = has ? ((b.name || '简').slice(0, 1)) : '简';
 }
 
-function growAll() {
-  $$('textarea').forEach((t) => {
-    t.style.height = 'auto';
-    t.style.height = `${t.scrollHeight}px`;
-  });
+function growOne(t) {
+  if (!t || t.tagName !== 'TEXTAREA') return;
+  t.style.height = 'auto';
+  t.style.height = `${t.scrollHeight + 2}px`;
+}
+
+function growAll(scope = document) {
+  scope.querySelectorAll('textarea').forEach(growOne);
 }
 
 /* ---------------- 数据变更 ---------------- */
@@ -732,55 +851,112 @@ function growAll() {
 function findSection(sid) { return state.resume.data.sections.find((s) => s.id === sid); }
 
 function scheduleSave() {
+  if (!state.rid || !state.resume) return;
   state.dirty = true;
-  saveStatus('保存中…', 'busy');
+  state.savePending = true;
+  state.saveGeneration += 1;
+  saveStatus('待保存', 'busy');
   clearTimeout(state.saveTimer);
-  state.saveTimer = setTimeout(saveNow, 900);
+  state.saveTimer = setTimeout(() => {
+    state.saveTimer = null;
+    // 自动保存的失败已落到保存状态和提示中，避免未处理 rejection。
+    saveNow().catch(() => {});
+  }, 900);
 }
 
-async function saveNow(opts = {}) {
-  if (!state.rid || !state.resume) return;
-  // 同一时刻只允许一个 PUT 在飞：晚到的修改排队，等前一个完成后再发，
-  // 避免慢请求把同一个旧快照反复提交（旧版就是并发 PUT 互相覆盖）。
-  if (state.saving) { state.savePending = true; return; }
-  state.saving = true;
-  let retryForce = false;
-  try {
-    const payload = {
-      name: (state.resume.data.basics || {}).name || state.resume.name,
-      data: state.resume.data,
-    };
-    if (!opts.force && state.resume.revision != null) payload.revision = state.resume.revision;
-    const updated = await api(`/api/resumes/${state.rid}`, { method: 'PUT', body: payload });
-    state.resume.updated_at = updated.updated_at;
-    state.resume.name = updated.name;
-    if (updated.revision != null) state.resume.revision = updated.revision;
-    state.dirty = false;
-    saveStatus(`已保存 ${new Date().toLocaleTimeString('zh-CN', { hour12: false }).slice(0, 5)}`, 'ok');
-  } catch (e) {
-    if (e && e.status === 409) {
-      saveStatus('保存冲突', 'err');
-      const overwrite = confirm('这份简历在另一个窗口被修改过。\n\n'
-        + '点“确定”：用当前编辑器里的内容覆盖对方修改。\n'
-        + '点“取消”：保留对方版本，当前改动不会自动保存（刷新前请自行留档）。');
-      retryForce = overwrite;
-      if (!overwrite) toast('保存冲突：未覆盖另一窗口的修改', true);
-    } else {
-      saveStatus('保存失败', 'err');
-      toast('保存失败：' + e.message, true);
-    }
-  } finally {
-    state.saving = false;
-    if (retryForce) { saveNow({ force: true }); return; }
-    if (state.savePending) { state.savePending = false; saveNow(); }
+function saveNow(opts = {}) {
+  clearTimeout(state.saveTimer);
+  state.saveTimer = null;
+  if (!state.rid || !state.resume) return Promise.resolve(true);
+  if (state.savePromise) {
+    if (state.dirty) state.savePending = true;
+    return state.savePromise;
   }
+  if (!state.dirty && !state.savePending && !opts.force) return Promise.resolve(true);
+
+  state.savePending = true;
+  state.saving = true;
+  let run;
+  run = Promise.resolve().then(async () => {
+    let force = !!opts.force;
+    try {
+      while (state.savePending && state.rid && state.resume) {
+        state.savePending = false;
+        const rid = state.rid;
+        const target = state.resume;
+        const generation = state.saveGeneration;
+        saveStatus('保存中…', 'busy');
+        try {
+          // 请求期间用户仍可能继续输入；发送快照，不用会被后续编辑改写的引用。
+          const data = JSON.parse(JSON.stringify(target.data));
+          const payload = { data };
+          // 简历名是简历库里的标题：用户改过名后不能再被「姓名」覆盖。
+          // 只有还是默认名（新上传/空白新建）时才用姓名自动补一次。
+          const personName = String((data.basics || {}).name || '').trim();
+          const title = String(target.name || '').trim();
+          if (personName && (!title || title === '未命名简历')) payload.name = personName.slice(0, 60);
+          if (!force && target.revision != null) payload.revision = target.revision;
+          const updated = await api(`/api/resumes/${encodeURIComponent(rid)}`, { method: 'PUT', body: payload });
+          if (!updated) throw new Error('简历不存在或已被删除');
+          // 迟到响应只能更新它所属的那份简历，不能污染新打开的编辑上下文。
+          if (state.rid === rid && state.resume === target) {
+            target.updated_at = updated.updated_at;
+            target.name = updated.name;
+            if (updated.revision != null) target.revision = updated.revision;
+            if (state.saveGeneration === generation) {
+              state.dirty = false;
+              saveStatus(`已保存 ${new Date().toLocaleTimeString('zh-CN', { hour12: false }).slice(0, 5)}`, 'ok');
+            } else {
+              state.dirty = true;
+              state.savePending = true;
+            }
+          }
+          force = false;
+        } catch (e) {
+          if (e && e.status === 409 && state.rid === rid && state.resume === target) {
+            saveStatus('保存冲突', 'err');
+            const overwrite = confirm('这份简历在另一个窗口被修改过。\n\n'
+              + '点“确定”：用当前编辑器里的内容覆盖对方修改。\n'
+              + '点“取消”：保留对方版本，当前改动仍留在编辑器中，可稍后手动保存。');
+            if (overwrite) {
+              force = true;
+              state.savePending = true;
+              continue;
+            }
+            state.dirty = true;
+            toast('保存冲突：未覆盖另一窗口的修改，当前内容仍保留在编辑器中', true);
+            throw e;
+          }
+          if (state.rid === rid && state.resume === target) {
+            state.dirty = true;
+            saveStatus('保存失败', 'err');
+          }
+          toast('保存失败：' + apiErrorText(e), true);
+          throw e;
+        }
+      }
+      return true;
+    } finally {
+      // 只有当前这一次队列可以清理自己的状态，避免旧队列误清新队列。
+      if (state.savePromise === run) {
+        state.saving = false;
+        state.savePromise = null;
+      }
+    }
+  });
+  state.savePromise = run;
+  return run;
 }
 
 function saveStatus(text, kind) {
   $('#saveText').textContent = text;
   $('#saveDot').className = 'dot' + (kind === 'busy' ? ' busy' : kind === 'err' ? ' err' : '');
   const chip = $('#saveChip');
-  if (chip) chip.classList.toggle('is-err', kind === 'err');
+  if (chip) {
+    chip.classList.toggle('is-busy', kind === 'busy');
+    chip.classList.toggle('is-err', kind === 'err');
+    chip.title = text;
+  }
 }
 
 /* ---------------- 事件 ---------------- */
@@ -812,7 +988,7 @@ function bindEvents() {
   $('#cards').addEventListener('focusin', (e) => {
     const t = e.target;
     if (t.matches('textarea.bullet')) selectBullet(t.dataset.sid, +t.dataset.ei, +t.dataset.bi);
-    growAll();
+    if (t.tagName === 'TEXTAREA') growOne(t);
   });
 
   $('#sectionList').addEventListener('click', (e) => {
@@ -825,6 +1001,7 @@ function bindEvents() {
   });
 
   $('#versionList').addEventListener('click', async (e) => {
+    if (e.target.closest('[data-versions-retry]')) { await refreshVersions(); return; }
     const li = e.target.closest('[data-vid]');
     if (!li) return;
     if (!confirm('恢复这个版本？当前未冻结的修改会被覆盖。')) return;
@@ -922,8 +1099,10 @@ function bindEvents() {
   $('#onlineImportFile').addEventListener('change', importOnline);
   $('#sheetApply').addEventListener('click', applyPendingImport);
   $('#onlineDone').addEventListener('click', async () => {
-    $('#modalOnline').hidden = true;
-    await saveNow();
+    try {
+      await saveNow();
+      $('#modalOnline').hidden = true;
+    } catch (e) { /* 保存失败时保留弹窗，用户可继续检查并导出 */ }
   });
   $('#moduleGrid').addEventListener('click', (e) => {
     const card = e.target.closest('[data-module]');
@@ -1030,6 +1209,13 @@ function bindEvents() {
       state.currentJob = null;
       renderJdSource();
     }
+    state.analysisSeq += 1;
+    state.analyzing = false;
+    state.analysis = null;
+    state.analysisError = '';
+    $('#analysisBox').innerHTML = '';
+    updateOverview();
+    refreshAnalyzeButton();
     refreshTailorButton();
     if (state.tailor && state.tailorJd && $('#jdInput').value.trim() !== state.tailorJd) {
       const hint = $('#tailorHint');
@@ -1053,7 +1239,7 @@ function bindEvents() {
   document.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
       e.preventDefault();
-      saveNow().then(() => toast('已保存'));
+      saveNow().then(() => toast('已保存')).catch(() => {});
     }
     if (e.key === 'Escape') {
       $$('.modal').forEach((m) => { m.hidden = true; });
@@ -1082,6 +1268,7 @@ function onCardInput(e) {
       d.basics.links = t.value.split(/\s+/).filter(Boolean);
     } else {
       d.basics[field] = t.value;
+      if (field === 'name') updateDocTitle();
     }
   } else if (kind === 'section-title') {
     findSection(t.dataset.sid).title = t.value;
@@ -1094,13 +1281,14 @@ function onCardInput(e) {
   } else if (kind === 'bullet') {
     const sec = findSection(t.dataset.sid);
     sec.entries[+t.dataset.ei].bullets[+t.dataset.bi] = t.value;
-    t.style.height = 'auto';
-    t.style.height = `${t.scrollHeight}px`;
     if (state.sel && state.sel.sid === t.dataset.sid && state.sel.ei === +t.dataset.ei && state.sel.bi === +t.dataset.bi) {
+      state.rewriteSeq += 1;
       state.rewriting = false;
+      refreshRewriteButton();
     }
   }
-  if (!['bullet'].includes(kind)) growAll();
+  // 输入时只调整当前文本域，避免每个按键都遍历并重排整份简历。
+  if (t.tagName === 'TEXTAREA') growOne(t);
   scheduleSave();
   updateStats();
 }
@@ -1165,40 +1353,78 @@ function selectBullet(sid, ei, bi) {
   if (row) row.classList.add('sel');
   const sec = findSection(sid);
   $('#selPill').textContent = `${sec ? sec.title : ''} · 第 ${ei + 1} 条`;
-  $('#btnRewrite').disabled = false;
+  state.rewriteSeq += 1;
   state.rewriting = false;
+  refreshRewriteButton();
   switchPanelTab('rewrite');
 }
 
 /* ---------------- 上传 / 新建 ---------------- */
 
+function setUploading(on) {
+  state.uploading = on;
+  ['#btnPick', '#btnUpload2', '#libUpload', '#fileInput'].forEach((sel) => {
+    const el = $(sel);
+    if (el) el.disabled = on;
+  });
+  $('#btnPick').textContent = on ? '解析中…' : '选择文件';
+  $('#btnUpload2').textContent = on ? '正在解析…' : '上传新简历';
+  $('#dropZone').setAttribute('aria-busy', String(on));
+  if (!state.resume && on) {
+    setEmptyContent('正在解析简历…', '正在提取并整理章节，请不要重复上传。');
+  }
+}
+
 async function uploadFile(file) {
-  if (!file) return;
-  const btn = $('#btnPick');
-  btn.disabled = true;
-  btn.textContent = '解析中…';
+  if (!file || state.uploading) return;
+  const ext = (file.name.split('.').pop() || '').toLowerCase();
+  if (!['docx', 'pdf', 'txt', 'md'].includes(ext)) {
+    toast('仅支持 docx / pdf / txt / md 文件', true);
+    return;
+  }
+  if (!file.size) { toast('文件内容为空，请选择有效简历', true); return; }
+  if (file.size > 15 * 1024 * 1024) { toast('文件不能超过 15MB，请压缩后重试', true); return; }
+  setUploading(true);
   const fd = new FormData();
   fd.append('file', file);
   try {
+    if (state.dirty || state.saving || state.savePending) await saveNow();
     const r = await api('/api/resumes/upload', { method: 'POST', body: fd });
     await openResume(r.id);
     refreshLibBadge();
     toast(`已解析「${r.name}」：${r.data.sections.length} 个章节`);
   } catch (e) {
-    toast('解析失败：' + e.message, true);
+    if (!state.resume) setEmptyContent('简历解析失败', `${apiErrorText(e)}。可以修正文件后重新上传。`);
+    toast('解析失败：' + apiErrorText(e), true);
   } finally {
-    btn.disabled = false;
-    btn.textContent = '选择文件';
+    setUploading(false);
+    $('#fileInput').value = '';
   }
 }
 
+function setCreating(on) {
+  state.creating = on;
+  ['#btnBlank', '#btnBlank2', '#libBlank'].forEach((sel) => {
+    const el = $(sel);
+    if (el) el.disabled = on;
+  });
+  $('#btnBlank2').textContent = on ? '正在创建…' : '从空白开始';
+}
+
 async function blankResume() {
+  if (state.creating) return;
+  setCreating(true);
   try {
+    if (state.dirty || state.saving || state.savePending) await saveNow();
     const r = await api('/api/resumes/new', { method: 'POST', body: { name: '未命名简历' } });
     await openResume(r.id);
     refreshLibBadge();
     toast('已创建空白简历');
-  } catch (e) { toast('创建失败：' + e.message, true); }
+  } catch (e) {
+    toast('创建失败：' + apiErrorText(e), true);
+  } finally {
+    setCreating(false);
+  }
 }
 
 /* ---------------- 投递库 ---------------- */
@@ -1291,15 +1517,17 @@ function renderApplications() {
 }
 
 async function refreshApplications() {
+  const seq = ++appState.seq;
   try {
     const res = await api('/api/applications');
+    if (seq !== appState.seq) return;
     appState.items = res.items || [];
     appState.loaded = true;
     renderApplications();
     renderJdSource();
     if (!$('#modalJobs').hidden) renderJobs();
   } catch (e) {
-    toast('读取投递库失败：' + e.message, true);
+    if (seq === appState.seq) toast('读取投递库失败：' + apiErrorText(e), true);
   }
 }
 
@@ -1382,25 +1610,45 @@ function renderJdSource() {
 
 /* ---------------- JD 分析 ---------------- */
 
-async function analyze() {
-  const jd = $('#jdInput').value.trim();
-  if (!jd) { toast('先粘贴岗位 JD', true); return; }
+function refreshAnalyzeButton() {
   const btn = $('#btnAnalyze');
-  btn.disabled = true;
-  btn.textContent = '分析中…';
+  btn.disabled = !state.rid || state.analyzing;
+  btn.textContent = state.analyzing ? '分析中…' : '分析匹配度';
+}
+
+async function analyze() {
+  if (!state.rid || state.analyzing) return;
+  const rid = state.rid;
+  const jd = $('#jdInput').value.trim();
+  if (!jd) { toast('先粘贴岗位 JD', true); $('#jdInput').focus(); return; }
+  const seq = ++state.analysisSeq;
+  state.analyzing = true;
+  state.analysis = null;
+  state.analysisError = '';
+  refreshAnalyzeButton();
+  updateOverview();
+  $('#analysisBox').innerHTML = '<div class="async-state" role="status">正在按 JD 分析匹配度与缺口…</div>';
   try {
     await saveNow();
-    state.analysis = await api('/api/analyze', { method: 'POST', body: { resume_id: state.rid, jd } });
-    $('#analysisBox').innerHTML = analysisHTML(state.analysis);
+    if (seq !== state.analysisSeq || rid !== state.rid) return;
+    const result = await api('/api/analyze', { method: 'POST', body: { resume_id: rid, jd } });
+    if (seq !== state.analysisSeq || rid !== state.rid) return;
+    state.analysis = result;
+    $('#analysisBox').innerHTML = analysisHTML(result);
     updateOverview();
     if (state.analysis.mode === 'rule' && state.mode === 'llm') {
       toast('模型调用失败，已回落到规则分析');
     }
   } catch (e) {
-    toast('分析失败：' + e.message, true);
+    if (seq !== state.analysisSeq || rid !== state.rid) return;
+    state.analysisError = '分析失败：' + apiErrorText(e);
+    $('#analysisBox').innerHTML = `<div class="notice notice-err" role="alert">${esc(state.analysisError)}</div>`;
+    toast(state.analysisError, true);
   } finally {
-    btn.disabled = false;
-    btn.textContent = '分析匹配度';
+    if (seq === state.analysisSeq && rid === state.rid) {
+      state.analyzing = false;
+      refreshAnalyzeButton();
+    }
   }
 }
 
@@ -1459,33 +1707,49 @@ function analysisHTML(a) {
 
 /* ---------------- 改写建议 ---------------- */
 
-async function rewrite() {
-  if (!state.sel) return;
+function refreshRewriteButton() {
   const btn = $('#btnRewrite');
-  btn.disabled = true;
-  btn.textContent = '生成中…';
+  btn.disabled = !state.rid || !state.sel || state.rewriting;
+  btn.textContent = state.rewriting ? '生成中…' : '生成改写建议';
+}
+
+async function rewrite() {
+  if (!state.sel || !state.rid || state.rewriting) return;
+  const rid = state.rid;
+  const sel = { ...state.sel };
+  const jd = $('#jdInput').value.trim();
+  const seq = ++state.rewriteSeq;
+  state.rewriting = true;
+  refreshRewriteButton();
+  $('#rewriteHint').hidden = true;
+  $('#rewriteBox').innerHTML = '<div class="async-state" role="status">正在生成可核对的改写建议…</div>';
   try {
     await saveNow();
+    if (seq !== state.rewriteSeq || rid !== state.rid) return;
     const res = await api('/api/rewrite', {
       method: 'POST',
       body: {
-        resume_id: state.rid,
-        jd: $('#jdInput').value.trim(),
-        section_id: state.sel.sid,
-        entry_index: state.sel.ei,
-        bullet_index: state.sel.bi,
+        resume_id: rid,
+        jd,
+        section_id: sel.sid,
+        entry_index: sel.ei,
+        bullet_index: sel.bi,
       },
     });
-    $('#rewriteHint').hidden = true;
+    if (seq !== state.rewriteSeq || rid !== state.rid) return;
     $('#rewriteBox').innerHTML = res.suggestions && res.suggestions.length
       ? res.suggestions.map(rwCard).join('')
-      : `<div class="notice">这条暂时没有可用建议。可能是这条已经带了数字，也可能是模型判断不需要改。</div>`;
+      : '<div class="notice">这条暂时没有可用建议。可能是这条已经带了数字，也可能是模型判断不需要改。</div>';
     if (res.error) toast(res.error, true);
   } catch (e) {
-    toast('生成失败：' + e.message, true);
+    if (seq !== state.rewriteSeq || rid !== state.rid) return;
+    $('#rewriteBox').innerHTML = `<div class="notice notice-err" role="alert">生成失败：${esc(apiErrorText(e))}</div>`;
+    toast('生成失败：' + apiErrorText(e), true);
   } finally {
-    btn.disabled = false;
-    btn.textContent = '生成改写建议';
+    if (seq === state.rewriteSeq && rid === state.rid) {
+      state.rewriting = false;
+      refreshRewriteButton();
+    }
   }
 }
 
@@ -2248,57 +2512,55 @@ function downloadBlob(blob, filename) {
 function filenameFrom(resp, fallback) {
   const cd = resp.headers.get('content-disposition') || '';
   const m = cd.match(/filename\*=UTF-8''([^;]+)/i) || cd.match(/filename="?([^";]+)"?/);
-  return m ? decodeURIComponent(m[1]) : fallback;
+  if (!m) return fallback;
+  try { return decodeURIComponent(m[1]); } catch (e) { return m[1] || fallback; }
 }
 
 async function exportDocx(ev) {
+  if (!state.rid) return;
+  if (state.exporting.docx) { toast('DOCX 正在导出，请稍候'); return; }
+  const rid = state.rid;
   const btn = (ev && ev.currentTarget) || $('#exportDocxBtn') || $('#btnExport');
   const label = btn.innerHTML;
+  state.exporting.docx = true;
   btn.disabled = true;
   btn.textContent = '导出中…';
   try {
     await saveNow();
-    const resp = await fetch('/api/export', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ resume_id: state.rid }),
-    });
-    if (!resp.ok) {
-      const j = await resp.json().catch(() => ({}));
-      throw new Error(j.detail || `导出失败 (${resp.status})`);
-    }
+    const resp = await api('/api/export', { method: 'POST', body: { resume_id: rid } });
     const filename = filenameFrom(resp, '简历.docx');
     downloadBlob(await resp.blob(), filename);
     toast('已导出 ' + filename);
   } catch (e) {
-    toast(e.message, true);
+    toast('DOCX 导出失败：' + apiErrorText(e), true);
   } finally {
-    btn.disabled = false;
+    state.exporting.docx = false;
+    btn.disabled = !state.rid;
     btn.innerHTML = label;
   }
 }
 
 async function exportPdf(ev) {
   if (!state.rid) return;
+  if (state.exporting.pdf) { toast('PDF 正在生成，请稍候'); return; }
+  const rid = state.rid;
+  const design = state.resume.data.design || 'wangsh';
   const btn = (ev && ev.currentTarget) || $('#exportPdfBtn') || $('#previewPdf');
   const label = btn.innerHTML;
+  state.exporting.pdf = true;
   btn.disabled = true;
   btn.textContent = '排版中…';
   try {
     await saveNow();
-    const design = (state.resume.data.design) || 'wangsh';
-    const resp = await fetch(`/api/resumes/${encodeURIComponent(state.rid)}/pdf?design=${encodeURIComponent(design)}`);
-    if (!resp.ok) {
-      const j = await resp.json().catch(() => ({}));
-      throw new Error(j.detail || `PDF 生成失败 (${resp.status})`);
-    }
+    const resp = await api(`/api/resumes/${encodeURIComponent(rid)}/pdf?design=${encodeURIComponent(design)}`);
     const filename = filenameFrom(resp, '简历.pdf');
     downloadBlob(await resp.blob(), filename);
     toast('已导出 ' + filename);
   } catch (e) {
-    toast(e.message, true);
+    toast('PDF 导出失败：' + apiErrorText(e), true);
   } finally {
-    btn.disabled = false;
+    state.exporting.pdf = false;
+    btn.disabled = !state.rid;
     btn.innerHTML = label;
   }
 }
@@ -2608,17 +2870,25 @@ async function syncOnlineTata() {
 
 async function exportOnline() {
   if (!state.rid) return;
-  // 导出读的是库里那份，先把 900ms 防抖内的改动落库，免得导出的 Excel 少几个字段
-  clearTimeout(state.saveTimer);
-  if (state.dirty) await saveNow();
-  const a = document.createElement('a');
-  a.href = `/api/resumes/${encodeURIComponent(state.rid)}/online-export`;
-  a.rel = 'noopener';
-  a.style.display = 'none';
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  toast('已导出 Excel：每个模块一张表，一行一条经历，只改内容不删表头');
+  const rid = state.rid;
+  const btn = $('#onlineExport');
+  btn.disabled = true;
+  try {
+    // 导出读的是库里的版本，先等待防抖和飞行中的保存全部完成。
+    if (state.dirty || state.saving || state.savePending) await saveNow();
+    const a = document.createElement('a');
+    a.href = `/api/resumes/${encodeURIComponent(rid)}/online-export`;
+    a.rel = 'noopener';
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    toast('已导出 Excel：每个模块一张表，一行一条经历，只改内容不删表头');
+  } catch (e) {
+    toast('导出前保存失败：' + apiErrorText(e), true);
+  } finally {
+    btn.disabled = false;
+  }
 }
 
 let pendingImport = null;
@@ -3025,6 +3295,9 @@ async function refreshLibBadge() {
 }
 
 async function showLibrary() {
+  showPageModal('modalLibrary');
+  $('#libCount').hidden = true;
+  $('#libraryBody').innerHTML = '<div class="async-state" role="status">正在读取简历库…</div>';
   try {
     const res = await api('/api/resumes');
     $('#libCount').textContent = res.items.length + ' 份';
@@ -3034,42 +3307,88 @@ async function showLibrary() {
     badge.hidden = !res.items.length;
     $('#libraryBody').innerHTML = res.items.length ? res.items.map((r) => `
       <div class="lib-row" data-open="${r.id}">
-        <div>
+        <div class="lib-main">
           <div class="n">${esc(r.name || '未命名简历')}${state.rid === r.id ? '<i class="cur">当前</i>' : ''}</div>
           <div class="m">${esc(r.source || '空白')} · ${esc(r.updated_at)}</div>
         </div>
-        <button class="icon-btn x danger" data-del="${r.id}" title="删除">×</button>
-      </div>`).join('') : '<div class="hint">还没有简历。上传一份或空白新建。</div>';
-    showPageModal('modalLibrary');
-  } catch (e) { toast('读取失败：' + e.message, true); }
+        <div class="lib-acts">
+          <button class="text-btn" data-rename="${r.id}" data-name="${esc(r.name || '')}" title="改简历库里的名称">改名</button>
+          <button class="icon-btn x danger" data-del="${r.id}" title="删除">×</button>
+        </div>
+      </div>`).join('') : '<div class="job-empty">还没有简历。<span class="muted">上传一份或空白新建即可开始。</span></div>';
+  } catch (e) {
+    $('#libraryBody').innerHTML = `<div class="job-empty"><b>简历库读取失败</b><span class="muted">${esc(apiErrorText(e))}</span><button class="btn tiny" data-library-retry>重试</button></div>`;
+    toast('读取失败：' + apiErrorText(e), true);
+  }
 }
 
 $('#libraryBody').addEventListener('click', async (e) => {
+  if (e.target.closest('[data-library-retry]')) { await showLibrary(); return; }
   const del = e.target.closest('[data-del]');
   if (del) {
     e.stopPropagation();
     if (!confirm('删除这份简历及其所有版本？')) return;
     try {
+      if (state.rid === del.dataset.del && state.savePromise) await state.savePromise;
       await api(`/api/resumes/${del.dataset.del}`, { method: 'DELETE' });
       if (state.rid === del.dataset.del) {
-        state.rid = null; state.resume = null; localStorage.removeItem('rw.lastResume');
-        render(); refreshVersions(); $('#modalLibrary').hidden = true; refreshLibBadge();
+        state.openSeq += 1;
+        clearTimeout(state.saveTimer);
+        state.rid = null;
+        state.resume = null;
+        state.sel = null;
+        state.dirty = false;
+        state.savePending = false;
+        state.analysis = null;
+        state.analysisError = '';
+        localStorage.removeItem('rw.lastResume');
+        showEmptyDefault();
+        render();
+        refreshVersions();
+        $('#modalLibrary').hidden = true;
+        refreshLibBadge();
       } else {
         showLibrary();
       }
-    } catch (err) { toast('删除失败：' + err.message, true); }
+    } catch (err) { toast('删除失败：' + apiErrorText(err), true); }
+    return;
+  }
+  const ren = e.target.closest('[data-rename]');
+  if (ren) {
+    e.stopPropagation();
+    const rid = ren.dataset.rename;
+    const current = ren.dataset.name || '';
+    const next = prompt('简历库里的名称（只用来区分各版，不改简历里的姓名）', current);
+    if (next === null) return;
+    const name = next.trim();
+    if (!name) { toast('名称不能为空', true); return; }
+    if (name === current) return;
+    try {
+      const updated = await api(`/api/resumes/${encodeURIComponent(rid)}`, { method: 'PATCH', body: { name } });
+      if (state.rid === rid && state.resume) {
+        state.resume.name = updated.name;
+        updateDocTitle();
+        render();
+      }
+      toast(`已改名为「${updated.name}」`);
+      await showLibrary();
+    } catch (err) { toast('改名失败：' + apiErrorText(err), true); }
     return;
   }
   const row = e.target.closest('[data-open]');
   if (row) {
-    await openResume(row.dataset.open);
-    $('#modalLibrary').hidden = true;
+    try {
+      await openResume(row.dataset.open);
+      $('#modalLibrary').hidden = true;
+    } catch (err) {
+      toast('打开简历失败：' + apiErrorText(err), true);
+    }
   }
 });
 
 /* ---------------- 找岗位 ---------------- */
 
-const jobState = { items: [], total: 0, limit: 40, school: '', q: '', kind: '', meta: null, timer: null, view: 'jobs' };
+const jobState = { items: [], total: 0, limit: 40, school: '', q: '', kind: '', sort: 'fresh', meta: null, timer: null, view: 'jobs' };
 const companyState = { items: [], total: 0, expanded: new Set(), jobs: new Map(), loading: new Set(), keys: [], scope: '', fromPortal: null };
 // 国企招聘入口：与「按岗位 / 按公司」两套学校岗位视图并列的第三类，数据来自 config/soe-portals.json
 const portalState = { items: [], total: 0, configured: 0, missing: 0, jobs: 0, status: '', editing: '', config: '', scored: false };
@@ -3125,6 +3444,10 @@ function syncJobsToolbar() {
   $('#jobKind').hidden = portals;
   $('#jobSchool').hidden = portals;
   $('#jobRandom').hidden = portals;
+  // 排序只作用于「按岗位」且要打开简历才有匹配分；公司/国企视图各有自己的排序口径
+  const jobsView = jobState.view === 'jobs';
+  $('#jobSort').hidden = portals || !jobsView || !state.rid;
+  $('#jobSort').value = jobState.sort;
   $('#jobSearch').placeholder = portals
     ? '搜国企名称 / 行业 / 分公司'
     : '搜岗位 / 企业 / 专业 / 城市';
@@ -3173,7 +3496,10 @@ async function loadJobs(reset) {
   });
   if (uiKind === '宣讲会') params.set('status', 'upcoming');
   else if (uiKind === '宣讲会-已结束') params.set('status', 'past');
-  if (state.rid) params.set('resume_id', state.rid);
+  if (state.rid) {
+    params.set('resume_id', state.rid);
+    params.set('sort', jobState.sort);
+  }
   try {
     const res = await api('/api/jobs?' + params.toString(), { signal });
     if (staleJobReply(seq)) return;   // 已有更新的筛选，丢掉这次晚到的结果
@@ -3607,8 +3933,12 @@ function renderJobs() {
       + (jobState.q ? ` · 关键词「${jobState.q}」` : '');
     return;
   }
+  const sortNote = !state.rid
+    ? '按最新优先排序'
+    : (jobState.sort === 'score' ? '已按匹配分排序' : '已按最新优先排序（同日按匹配分）');
   const head = `${jobState.kind ? jobKindLabel(jobState.kind) : '全部来源'} · ${jobState.school || '全部学校'} · 显示 ${jobState.items.length}/${jobState.total} 个岗位`
-    + (state.rid ? ' · 已按当前简历排序' : ' · 打开一份简历后才有匹配分');
+    + ' · ' + sortNote
+    + (!state.rid ? ' · 打开一份简历后才有匹配分' : '');
   $('#jobsSummary').textContent = head;
   body.innerHTML = jobState.items.map(jobCard).join('');
   $('#jobMore').hidden = jobState.items.length >= jobState.total;
@@ -3641,6 +3971,12 @@ $('#jobKind').addEventListener('change', (e) => {
   $('#jobSchool').value = '';
   refreshJobsMeta();
   loadJobs(true);
+});
+
+$('#jobSort').addEventListener('change', (e) => {
+  jobState.sort = e.target.value === 'score' ? 'score' : 'fresh';
+  const scroller = jobsScroller();
+  loadJobs(true).then(() => { if (scroller) scroller.scrollTop = 0; });
 });
 
 $('#jobRandom').addEventListener('click', () => {

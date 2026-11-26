@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import sys
+from datetime import date
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -177,12 +178,28 @@ def main() -> int:
           next(g for g in mismatch["gates"] if g["name"] == "专业")["status"], "fail")
     check("专业不符不通过判定", mismatch["verdict"]["key"], "blocked")
 
+    # ---- 岗位页排序：默认最新优先，门槛不过/已散场沉底 ----
+    today = date(2026, 11, 26)
+    check("日期距离：今天", jobs._day_distance("2026-11-26", today), 0)
+    check("日期距离：两个月前", jobs._day_distance("2026-09-26", today), 61)
+    check("日期距离：未来场次", jobs._day_distance("2026-12-18", today), 22)
+    check("日期距离：缺失", jobs._day_distance("", today), jobs._DATE_FAR)
+    # (id, 分数, 学历优先, 日期距离, 门槛不过, 已散场)
+    rows = [
+        (1, 90, 2, 70, False, False),   # 高分但两个月前
+        (2, 55, 0, 1, False, False),    # 低分但很近
+        (3, 80, 2, 3, True, False),     # 门槛不过
+        (4, 55, 0, 1, False, True),     # 已散场
+    ]
+    check("最新优先把近的岗位放前面", jobs._ranked_ids(list(rows), "fresh"), [2, 1, 4, 3])
+    check("匹配分优先仍按分数", jobs._ranked_ids(list(rows), "score"), [1, 2, 4, 3])
+
     if wrong:
         print("匹配回归测试失败：")
         for item in wrong:
             print("  -", item)
         return 1
-    print("匹配回归测试通过：专业抽取、学校名隔离、大类待确认、不限语义、缺失语义、城市归一、门槛顺序（学历→专业→四六级）、硕士岗优先")
+    print("匹配回归测试通过：专业抽取、学校名隔离、大类待确认、不限语义、缺失语义、城市归一、门槛顺序（学历→专业→四六级）、硕士岗优先、岗位页最新优先排序")
     return 0
 
 

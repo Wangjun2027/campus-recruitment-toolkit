@@ -3134,7 +3134,11 @@ body.rail-collapsed .nav-group-rail { display: none; }
 .lib-row .n { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; }
 .lib-row .m { margin-top: 2px; font-family: var(--font-mono); font-size: 10.5px; color: var(--faint); }
 .lib-row .cur { padding: 1px 6px; border-radius: 99px; background: var(--brand-soft); color: var(--brand-ink); font-size: 9px; font-style: normal; font-weight: 500; }
-.lib-row .x { margin-left: auto; }
+.lib-row .lib-main { min-width: 0; }
+.lib-row .lib-acts { display: flex; align-items: center; gap: 10px; margin-left: auto; flex: none; }
+.lib-row .lib-acts .text-btn { font-size: 11px; color: var(--muted); text-decoration: none; }
+.lib-row .lib-acts .text-btn:hover { color: var(--brand-ink); text-decoration: underline; }
+.lib-row .lib-acts .x { margin-left: 0; }
 
 .app-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
 .app-filters .grow { flex: 1; }
@@ -3871,4 +3875,40 @@ body.rail-collapsed .page-modal { left: 84px; }
   .empty h2 { font-size: 18px; }
   .page-modal { left: 64px; }
   .page-modal .modal-body { padding: 14px 12px 24px; }
+}
+
+/* 异步过程与恢复路径：复用现有令牌，不用只有颜色才能识别的状态。 */
+.async-state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 72px;
+  padding: 18px 12px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.notice.notice-err {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.text-btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--brand-ink);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.text-btn:focus-visible { outline: none; box-shadow: var(--ring); }
+#libraryBody .job-empty { display: grid; place-items: center; gap: 9px; }
+#versionList .rail-empty { line-height: 1.7; }
+.editor-scroll[aria-busy="true"] { cursor: progress; }
+
+@media (prefers-reduced-motion: reduce) {
+  .page-modal .modal-box,
+  .save-chip.is-busy i { animation: none !important; }
 }

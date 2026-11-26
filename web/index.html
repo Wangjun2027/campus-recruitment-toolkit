@@ -159,7 +159,7 @@
 
       <div class="tb-right">
         <button class="icon-btn" id="themeToggle" aria-label="切换主题"><svg class="ic"><use href="#i-moon"/></svg></button>
-        <div class="save-chip" id="saveChip"><i class="dot" id="saveDot"></i><span id="saveText">未打开</span></div>
+        <div class="save-chip" id="saveChip" role="status" aria-live="polite" aria-atomic="true"><i class="dot" id="saveDot"></i><span id="saveText">未打开</span></div>
         <div class="menu-wrap" id="moreWrap">
           <button class="icon-btn" id="btnMore" aria-haspopup="menu" aria-expanded="false" aria-label="更多工具"><svg class="ic"><use href="#i-more"/></svg></button>
           <div class="more-menu" id="moreMenu" role="menu" hidden>
@@ -268,12 +268,12 @@
                 <span class="chip chip-soft" id="editorHint">A4 · 单列</span>
               </div>
             </div>
-            <div class="editor-scroll" id="editorScroll">
+            <div class="editor-scroll" id="editorScroll" aria-busy="false">
               <div class="empty" id="emptyState">
                 <div class="drop" id="dropZone">
                   <span class="tile tile-blue"><svg class="ic"><use href="#i-upload"/></svg></span>
-                  <h2>把简历拖进来</h2>
-                  <p>支持 docx / pdf / txt。解析后会拆成可编辑条目，原文一字不动保留在「原始文本」里。</p>
+                  <h2 id="emptyTitle">把简历拖进来</h2>
+                  <p id="emptyDescription">支持 docx / pdf / txt / md。解析后会拆成可编辑条目，原文一字不动保留在「原始文本」里。</p>
                   <div class="row">
                     <button class="btn btn-primary" id="btnPick">选择文件</button>
                     <button class="btn btn-ghost" id="btnBlank2">从空白开始</button>
@@ -448,7 +448,7 @@
   </div>
 </div>
 
-<div class="toast" id="toast"></div>
+<div class="toast" id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
 
 <div class="palette" id="palette" hidden>
   <div class="modal-backdrop" data-close-palette></div>
@@ -555,6 +555,10 @@
           <option value="校内">校内岗位</option>
           <option value="非校内">非校内</option>
         </select>
+        <select id="jobSort" class="input" aria-label="岗位排序" title="最新：新发布的岗位与临近场次排前面；匹配分：按简历匹配度排">
+          <option value="fresh">最新优先</option>
+          <option value="score">匹配分优先</option>
+        </select>
         <select id="portalFilter" class="input" hidden>
           <option value="">全部国企</option>
           <option value="linked">已配置招聘链接</option>
@@ -572,6 +576,7 @@
         <b>按公司</b>浏览：公司是一级入口，同一家公司的岗位聚在一起，点开才展开明细；同一岗位在多个学校重复投放的已合并，学校显示为投放范围。<b>按岗位</b>浏览保留逐条平铺。<br>
         <b>国有企业</b>是独立分类：只列企业，不列学校岗位。打开简历后按「该企业最高分岗位」排序，分数与结论口径同「按公司」视图。已配置招聘链接的条目点击直接打开该企业自己的招聘官网（地址取自 <code>config/soe-portals.json</code>，也可在条目上「补充链接」直接写入）；<b>没配链接的条目点击进入校园招聘</b>，按公司看这家的学校岗位，也可随时补链接改成直达官网。<br>
         岗位分三类：<b>宣讲会</b>（爬虫抓的宣讲会详情页，带宣讲时间/地点/入口）、<b>校内岗位</b>（学校就业网发布的岗位，扁平岗位记录，无场次/时间/地点）和<b>非校内</b>（企业直接发在高校就业网、不开宣讲会的招聘公告，带学历/专业/薪资/城市）。宣讲会开场后转入<b>已结束宣讲会</b>留档，岗位不会随场次过期消失；三类分开存、分开筛，互不混算。<br>
+        <b>按岗位</b>默认「最新优先」：按日期离今天的天数排，新发布的岗位和临近的宣讲会场次在前，同一天再按匹配分与学历层次；门槛不通过、已散场的宣讲会沉底。工具栏可切成「匹配分优先」；<b>按公司 / 国有企业</b>两个视图的排序口径不变。<br>
         公司画像（性质 / 行业 / 规模）来自就业网接口的 <code>company_id</code> 关联字段，接口没给的留空，不做推断；「国有企业」分类取岗位库性质字段，并按配置里的集团名归并分公司（两字匹配词只认开头，避免「方中建筑」误挂到中建）。<br>
         分数口径：专业 45、学历 20、工作地 15、关键词 20；硕士及以上简历投「最低学历为硕士」的岗位加 10 分，投「本科,硕士 / 硕士优先」的岗位加 4 分，投「本科及以上」不加，用于拉开硕士岗和本科岗的排序（加分不改变能不能投的门槛判定，本科简历不加）；门槛按 学历 → 专业 → 英语四六级 依次判定，工作地只作提示，门槛不过记 0 分；按公司浏览时，分数取该公司当前筛选下匹配最高的一条岗位。<br>
         点「用这份 JD 去分析」会把岗位原文填进右侧，走的是 JD 五维分析，口径不同，分数和这里的排序分不会完全一致。

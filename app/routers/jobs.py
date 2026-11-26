@@ -27,7 +27,8 @@ def jobs_sync() -> dict:
 
 @router.get("/api/jobs")
 def jobs_list(school: str = "", q: str = "", limit: int = 120, offset: int = 0,
-              resume_id: str = "", kind: str = "", status: str = "") -> dict:
+              resume_id: str = "", kind: str = "", status: str = "",
+              sort: str = "fresh") -> dict:
     data = None
     if resume_id:
         item = db.get_resume(resume_id)
@@ -36,7 +37,7 @@ def jobs_list(school: str = "", q: str = "", limit: int = 120, offset: int = 0,
         data = item["data"]
     limit = max(1, min(limit, 500))
     return jobs.query(school=school, keyword=q, limit=limit, offset=offset, data=data,
-                      kind=kind, status=status)
+                      kind=kind, status=status, sort=sort)
 
 
 @router.get("/api/companies")
