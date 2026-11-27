@@ -33,6 +33,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from html import unescape
 
+from .bysjy_detail import load_job_detail as load_bysjy_job_detail
 from .fsutil import FileLock, atomic_write_json, backup_json
 from .render import write_province_index
 
@@ -424,6 +425,36 @@ def bysjy_jobs(school: dict, pages: int, cutoff: str, opts: CrawlOptions) -> lis
         if stop:
             break
         time.sleep(opts.request_delay)
+
+    # 列表接口不含职位描述；新版 PAGE_DATA 与旧版 getjobdetail 均可公开取得
+    # 岗位职责和要求。逐条补齐，失败仅留空详情字段，不丢列表记录。
+    host = _netloc_of(base)
+    legacy_hosts = set()
+
+    def detail_worker(job):
+        return load_bysjy_job_detail(
+            job["job_url"],
+            lambda url: fetch(url, referer=referer, timeout=opts.request_timeout,
+                              insecure_hosts=opts.insecure_hosts),
+            lambda url: fetch_json(url, referer=job["job_url"],
+                                   timeout=opts.request_timeout,
+                                   insecure_hosts=opts.insecure_hosts),
+            legacy_hosts,
+        )
+
+    details = _detail_map(
+        out, detail_worker, lambda job: job["job_url"], opts, host,
+    )
+    for job, detail in zip(out, details):
+        if not detail:
+            continue
+        job["descript"] = detail["descript"]
+        job["require"] = detail["require"]
+        if detail["about_major"] and not job["majors"]:
+            job["majors"] = split_majors(detail["about_major"])
+        for key in ("category", "welfare", "keywords"):
+            if detail[key]:
+                job[key] = detail[key]
     return out
 
 
