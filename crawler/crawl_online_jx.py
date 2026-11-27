@@ -73,7 +73,7 @@ SCHOOLS = [
 ]
 HOST = "https://jxdxsjy.jx.edu.cn"
 DELAY = 0.5
-MAX_PAGES = 40
+MAX_PAGES = 150  # nchu 实测第100页仍为2026-09-03，第140页已到2024年；40页会截断90天窗口
 
 # 实测 2026-11-18：jxdxsjy.jx.edu.cn 用默认证书校验可正常访问（200），
 # 因此这里默认全校验；只有确认证书异常的域名才加进来降级，降级时日志会留一行。
@@ -195,6 +195,10 @@ def school_jobs(school, sub, cutoff, failed):
             break
         time.sleep(DELAY)
     if pages >= MAX_PAGES and not stopped_by_cutoff:
+        failed.append(_failure(
+            school, "列表", list_url(sub, MAX_PAGES),
+            ValueError(f"达到页数上限 {MAX_PAGES}，cutoff {cutoff} 内记录可能未抓全"),
+        ))
         print(f"  [WARNING] {school} 翻到页数上限 {MAX_PAGES}，"
               f"cutoff {cutoff} 可能早于平台可翻页范围")
     return events, pages

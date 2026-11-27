@@ -21,6 +21,7 @@ venv/
 /run.log
 /run.log.1
 /.crawler.lock
+/.doc_cache/
 *.tmp
 
 # 编辑器

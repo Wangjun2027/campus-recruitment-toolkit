@@ -59,7 +59,7 @@ import zlib
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from html import unescape
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # <仓库根目录>\非校内招聘信息
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -67,12 +67,19 @@ if _HERE not in sys.path:   # 脚本入口与 `import crawl` 两种方式都能�
     sys.path.insert(0, _HERE)
 
 DEFAULT_DAYS = 90   # 默认只抓最近 90 天，减少翻页和 404；不影响届别归档
+# 80 页实测会截断武大/华科/中南的 90 天窗口；武大接口 2026-11-23 报告 237 页。
+# 250 只是异常安全上限，正常仍按 cutoff 或平台 totalPage 提前停止。
+DEFAULT_MAX_PAGES = 250
 JOBKIT_ROOT = os.path.dirname(ROOT)                                  # <仓库根目录>（jobkit 所在目录）
 
 # 共享工具放在 <仓库根目录>\jobkit：届别窗口、原子写、单实例锁、备份保留。
 # 三个省的校内爬虫也会用同一份实现，避免各写一套。
 if JOBKIT_ROOT not in sys.path:
     sys.path.insert(0, JOBKIT_ROOT)
+from jobkit.bysjy_detail import load_job_detail as load_bysjy_job_detail  # noqa: E402
+from jobkit.docread import (  # noqa: E402
+    enrich_detail as enrich_doc_detail, is_login_wall, is_placeholder,
+)
 from jobkit.cohort import (  # noqa: E402
     cohort_of, cohort_window, recruit_cohort_of_record,
 )
@@ -83,6 +90,7 @@ from jobkit.fsutil import (  # noqa: E402
 
 LOCK_PATH = os.path.join(ROOT, ".crawler.lock")
 LOG_PATH = os.path.join(ROOT, "run.log")
+DOC_CACHE_DIR = os.path.join(ROOT, ".doc_cache")   # PDF/图片抽出来的正文，按 URL 缓存 30 天
 
 # 退出码（写进 README；调度侧据此判断成败）
 EXIT_OK = 0          # 全部成功
@@ -247,8 +255,8 @@ def fetch(url, attempts=RETRY, context=None, retry_404=False, quick_404=False):
     """GET 页面，返回 utf-8 文本；可重试错误才重试，仍失败抛最后一次异常。
 
     retry_404 只给列表页/才立方用：这些站点在翻页或限流时会短暂返回 404，
-    同一个 URL 过几秒又恢复 200。命中 404 时先整域冷却再重试一次，仍 404 才抛。
-    quick_404 给详情页用：只睡 0.3~0.5 秒再试一次，不拖累整域。
+    同一个 URL 过几秒又恢复 200。命中 404 时在 attempts 范围内整域冷却后重试。
+    quick_404 只控制是否打印冷却日志；详情与列表使用相同的同域退避，避免并发重试。
     """
     last = None
     host = urlparse(url).netloc
@@ -265,13 +273,13 @@ def fetch(url, attempts=RETRY, context=None, retry_404=False, quick_404=False):
             return raw.decode("utf-8", "ignore")
         except Exception as exc:  # noqa: BLE001
             last = exc
-            if (retry_404 and i == 0 and isinstance(exc, urllib.error.HTTPError)
+            if (retry_404 and i + 1 < attempts and isinstance(exc, urllib.error.HTTPError)
                     and exc.code == 404):
-                if quick_404:
-                    time.sleep(0.35 + random.uniform(0, 0.2))
-                else:
+                if not quick_404:
                     print(f"    404（{host}）冷却后重试")
-                    _cool(host, 1.5 + random.uniform(0, 0.5))
+                # 详情并发也会触发平台的临时 404；让同域所有 worker 一起冷却，
+                # 否则其余请求继续打站点，0.35 秒后的单线程重试仍多半失败。
+                _cool(host, 1.5 + random.uniform(0, 0.5))
                 continue
             if i + 1 < attempts and _retryable(exc):
                 _log_retry(i + 1, attempts, exc, True)
@@ -279,6 +287,45 @@ def fetch(url, attempts=RETRY, context=None, retry_404=False, quick_404=False):
                 continue
             if i + 1 < attempts:
                 _log_retry(i + 1, attempts, exc, False)
+            break
+    raise last
+
+
+def fetch_bytes(url, max_bytes, referer="", attempts=2):
+    """下载 PDF/图片等二进制附件，带大小上限。
+
+    附件常挂在证书配置不规范的校就业网域名下，这里统一用宽松 TLS；
+    只读取字节，不解析页面，不会把证书错误当成页面内容。
+    """
+    last = None
+    for i in range(attempts):
+        try:
+            _gate(url)
+            headers = {
+                "User-Agent": UA,
+                "Accept": "application/pdf,image/*,*/*;q=0.8",
+                "Accept-Language": "zh-CN,zh;q=0.9",
+            }
+            if referer:
+                headers["Referer"] = referer
+            req = urllib.request.Request(quote(url, safe=":/?#[]@!$&'()*+,;=%"), headers=headers)
+            with urllib.request.urlopen(req, timeout=TIMEOUT,
+                                        context=ssl._create_unverified_context()) as resp:
+                chunks, total = [], 0
+                while True:
+                    chunk = resp.read(256 * 1024)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > max_bytes:
+                        raise ValueError(f"附件超过 {max_bytes // 1024 // 1024}MB 上限")
+                    chunks.append(chunk)
+                return b"".join(chunks)
+        except Exception as exc:  # noqa: BLE001
+            last = exc
+            if i + 1 < attempts and _retryable(exc):
+                _backoff(i)
+                continue
             break
     raise last
 
@@ -308,13 +355,13 @@ def post_json(url, form, token="", referer="", attempts=RETRY, retry_404=False,
             return json.loads(raw.decode("utf-8", "ignore"))
         except Exception as exc:  # noqa: BLE001
             last = exc
-            if (retry_404 and i == 0 and isinstance(exc, urllib.error.HTTPError)
+            if (retry_404 and i + 1 < attempts and isinstance(exc, urllib.error.HTTPError)
                     and exc.code == 404):
-                if quick_404:
-                    time.sleep(0.35 + random.uniform(0, 0.2))
-                else:
+                if not quick_404:
                     print(f"    404（{host}）冷却后重试")
-                    _cool(host, 1.5 + random.uniform(0, 0.5))
+                # 详情并发也会触发平台的临时 404；让同域所有 worker 一起冷却，
+                # 否则其余请求继续打站点，0.35 秒后的单线程重试仍多半失败。
+                _cool(host, 1.5 + random.uniform(0, 0.5))
                 continue
             if i + 1 < attempts and _retryable(exc):
                 _log_retry(i + 1, attempts, exc, True)
@@ -418,6 +465,55 @@ def _b64(text):
         return None
 
 
+def tag_inner(html, start, tag):
+    """从 start 处的 <tag ...> 开始，按同名标签深度取内部 HTML。"""
+    open_re = re.compile(r"<%s\b" % tag, re.I)
+    close_re = re.compile(r"</%s>" % tag, re.I)
+    m = open_re.match(html, start)
+    if not m:
+        return ""
+    head_end = html.find(">", m.end())
+    if head_end < 0:
+        return ""
+    pos, depth = head_end + 1, 1
+    while True:
+        o = open_re.search(html, pos)
+        c = close_re.search(html, pos)
+        if not c:
+            return ""
+        if o and o.start() < c.start():
+            depth += 1
+            pos = o.end()
+        else:
+            depth -= 1
+            if depth == 0:
+                return html[head_end + 1:c.start()]
+            pos = c.end()
+
+
+def content_container(html):
+    """才立方没有 unzip 压缩块时，从常见正文容器里取正文 HTML。
+
+    只认 section#content / div.txt / article，不拿整页充数——否则导航、登录框
+    都会被当成正文。认不出就返回空串，保持原来的“没有正文”判断。
+    """
+    for pat, tag in (
+        (r'<section[^>]*\bid=["\']content', "section"),
+        (r'<article\b', "article"),
+    ):
+        m = re.search(pat, html or "", re.I)
+        if m:
+            inner = tag_inner(html, m.start(), tag)
+            if len(plain(inner)) >= 20:
+                return inner
+    m = re.search(r'<div[^>]+class=["\'][^"\']*\btxt\b', html or "", re.I)
+    if m:
+        inner = div_slice(html, m.start())
+        if len(plain(inner)) >= 20:
+            return inner
+    return ""
+
+
 def cailifang_content(html):
     """解出页面里 section#content 的压缩块；没有压缩块就原样返回。
 
@@ -506,7 +602,8 @@ def crawl_cailifang(src, cutoff, max_pages, failed=None):
                 failed.append(_failure(src["school"], "列表", url, exc))
                 print(f"    × 第1页失败 {type(exc).__name__}: {exc}")
                 return []
-            # 翻到后面才失败：已经抓到的页不能丢，按末页处理
+            # 翻到后面才失败：保留已抓页，但必须记账；静默按末页会掩盖窗口内漏抓。
+            failed.append(_failure(src["school"], "列表", url, exc))
             print(f"    [WARNING] 第{page}页失败 {type(exc).__name__}: {exc}；"
                   f"保留已抓 {len(items)} 条，按末页处理")
             break
@@ -537,6 +634,10 @@ def crawl_cailifang(src, cutoff, max_pages, failed=None):
             break
         page += 1
     if page > max_pages:
+        failed.append(_failure(
+            src["school"], "列表", src["base"],
+            ValueError(f"达到页数上限 {max_pages}，cutoff {cutoff} 内公告可能未抓全"),
+        ))
         print(f"    [WARNING] {src['school']} 翻到页数上限 {max_pages}，"
               f"cutoff {cutoff} 可能早于平台可翻页范围，窗口内早期公告未抓全")
     return [x for x in items if (not x["date"]) or x["date"] >= cutoff]
@@ -563,18 +664,19 @@ def parse_cailifang_jobs(html, page_url):
     end = segment.find("</table>")
     table = segment[:end] if end > 0 else segment[:20000]
 
-    origin = origin_of(page_url)
     out = []
     for row in re.findall(r"<tr>([\s\S]*?)</tr>", table):
         tds = re.findall(r"<td>([\s\S]*?)</td>", row)
         if len(tds) < 3:
             continue
         info, majors_td = tds[1], tds[2]
-        link = re.search(r'<a[^>]+href="(/job/view/id/(\d+)[^"]*)"[^>]*>([\s\S]*?)</a>', info)
+        # 省平台子站会输出完整 https://.../<子站>/job/view 地址，其他站用
+        # 根相对 /job/view；统一按包含 /job/view/id/<数字> 的链接识别。
+        link = re.search(r'<a[^>]+href="([^"]*/job/view/id/(\d+)[^"]*)"[^>]*>([\s\S]*?)</a>', info)
         if not link:
             continue
-        path, job_id = link.group(1), link.group(2)
-        a_tag = re.search(r'<a[^>]+href="%s"[^>]*>' % re.escape(path), info)
+        raw_href, job_id = link.group(1), link.group(2)
+        a_tag = re.search(r'<a[^>]+href="%s"[^>]*>' % re.escape(raw_href), info)
         title = ""
         if a_tag:
             t = re.search(r'title="([^"]*)"', a_tag.group(0))
@@ -603,7 +705,7 @@ def parse_cailifang_jobs(html, page_url):
             "keywords": lis[2] if len(lis) > 2 else "",
             "welfare": "",
             "publish_id": job_id,
-            "job_url": origin + path,
+            "job_url": urllib.parse.urljoin(page_url, unescape(raw_href)),
         })
     return out
 
@@ -696,7 +798,11 @@ def parse_cailifang_detail(html, url):
     # 公告正文同样在 section#content 的压缩块里，解码后才是正文 HTML；
     # 没有压缩块说明这页本来就没正文，不要拿整页充数。
     decoded = cailifang_content(html)
-    body = plain(decoded).strip()[:6000] if decoded != html else ""
+    # 公告正文大多在 section#content 的压缩块里；没有压缩块的站点（如南华
+    # 部分页面）正文是普通 HTML，不能因为“没解压”就当没有正文。
+    decoded = cailifang_content(html)
+    content_html = decoded if decoded != html else content_container(html)
+    body = plain(content_html).strip()[:6000] if content_html else ""
 
     jobs = parse_cailifang_jobs(html, url)
     if not jobs:
@@ -714,7 +820,7 @@ def parse_cailifang_detail(html, url):
         }]
 
     pv = publish.group(1) if publish else ""
-    return {
+    d = {
         "company": company,
         "title": title,
         "date": pv[:10],
@@ -725,6 +831,13 @@ def parse_cailifang_detail(html, url):
         "body": body,
         "jobs": jobs,
     }
+    d, stats, errs = enrich_doc_detail(
+        d, html, url, content_html=content_html,
+        fetch_bytes=fetch_bytes, cache_dir=DOC_CACHE_DIR)
+    d["_doc"] = stats
+    if errs:
+        d["_doc_errors"] = errs
+    return d
 
 
 # ---------------------------------------------------------------- 华科
@@ -868,7 +981,7 @@ def parse_hust_detail(html, url):
             "keywords": "公告", "welfare": "",
             "publish_id": "", "job_url": "",
         }]
-    return {
+    d = {
         "company": company,
         "title": title,
         "date": publish.group(1) if publish else "",
@@ -879,6 +992,13 @@ def parse_hust_detail(html, url):
         "body": body,
         "jobs": jobs,
     }
+    d, stats, errs = enrich_doc_detail(
+        d, html, url, content_html=body_html or article,
+        fetch_bytes=fetch_bytes, cache_dir=DOC_CACHE_DIR)
+    d["_doc"] = stats
+    if errs:
+        d["_doc_errors"] = errs
+    return d
 
 
 def crawl_hust(src, cutoff, max_pages, failed=None):
@@ -892,8 +1012,8 @@ def crawl_hust(src, cutoff, max_pages, failed=None):
             try:
                 html = fetch(url, retry_404=True)
             except Exception as exc:  # noqa: BLE001
+                failed.append(_failure(src["school"], "列表", url, exc))
                 if page == 1:
-                    failed.append(_failure(src["school"], "列表", url, exc))
                     print(f"    × 第1页失败 {type(exc).__name__}: {exc}")
                     break
                 print(f"    [WARNING] 「{spec['name']}」第{page}页失败 "
@@ -918,6 +1038,10 @@ def crawl_hust(src, cutoff, max_pages, failed=None):
             page += 1
             url = base + spec["page"].format(n=page)
         if "{n}" in spec["page"] and page > max_pages:
+            failed.append(_failure(
+                src["school"], "列表", base + spec["page"].format(n=max_pages),
+                ValueError(f"{spec['name']}达到页数上限 {max_pages}，cutoff {cutoff} 内公告可能未抓全"),
+            ))
             print(f"      [WARNING] {src['school']}「{spec['name']}」翻到页数上限 {max_pages}，"
                   f"cutoff {cutoff} 可能早于平台可翻页范围")
     uniq, seen = [], set()
@@ -961,6 +1085,11 @@ def crawl_whu(src, cutoff, max_pages, failed=None):
                     failed.append(_failure(src["school"], "列表", src["base"], exc))
                     print(f"    × 第1页失败 {type(exc).__name__}: {exc}")
                     break
+                failed.append(_failure(
+                    src["school"], "列表",
+                    f'{src["base"]}/f/recruitmentinfo/ajax_frontRecruitinfo'
+                    f'?pageNo={page}&positionType={t["type"]}', exc,
+                ))
                 print(f"    [WARNING] 「{t['name']}」第{page}页失败 "
                       f"{type(exc).__name__}: {exc}；保留已抓 {len(out)} 条，按末页处理")
                 break
@@ -992,6 +1121,10 @@ def crawl_whu(src, cutoff, max_pages, failed=None):
                 break
             page += 1
         if page > max_pages:
+            failed.append(_failure(
+                src["school"], "列表", src["base"],
+                ValueError(f"{t['name']}达到页数上限 {max_pages}，cutoff {cutoff} 内公告可能未抓全"),
+            ))
             print(f"      [WARNING] {src['school']}「{t['name']}」翻到页数上限 {max_pages}，"
                   f"cutoff {cutoff} 可能早于平台可翻页范围")
     return out
@@ -1028,7 +1161,7 @@ def parse_whu_detail(src, it):
             "keywords": "公告", "welfare": "",
             "publish_id": "", "job_url": "",
         }]
-    return {
+    d = {
         "company": it["company"],
         "title": it["title"],
         "date": it["date"],
@@ -1039,6 +1172,13 @@ def parse_whu_detail(src, it):
         "body": body,
         "jobs": jobs,
     }
+    d, stats, errs = enrich_doc_detail(
+        d, info.get("content") or "", it["url"], content_html=info.get("content") or "",
+        fetch_bytes=fetch_bytes, cache_dir=DOC_CACHE_DIR)
+    d["_doc"] = stats
+    if errs:
+        d["_doc_errors"] = errs
+    return d
 
 
 def _failure(school: str, stage: str, target: str, exc: Exception) -> dict:
@@ -1064,10 +1204,11 @@ def crawl_school(src, cutoff, max_pages, failed=None):
         elif src["kind"] == "whu":
             listing = crawl_whu(src, cutoff, max_pages, failed)
         elif src["kind"] == "bysjy":
-            # 列表接口每条就是一条岗位，字段已齐，不必再抓详情页
+            # 列表接口每条就是一条岗位；再补公开详情页的岗位职责和要求。
             rows = crawl_bysjy(src, cutoff, max_pages, failed)
             for r in rows:
                 r["school"] = src["school"]
+            rows = enrich_bysjy_details(src, rows, failed)
             print(f"    岗位 {len(rows)} 条，用时 {time.time() - t0:.0f}s")
             return rows
         else:
@@ -1081,6 +1222,9 @@ def crawl_school(src, cutoff, max_pages, failed=None):
     results = []
     empty_details = []
     detail_failures = []
+    login_walls = []
+    placeholders = []
+    doc_errors = []
 
     def one(it):
         html = ""
@@ -1096,11 +1240,32 @@ def crawl_school(src, cutoff, max_pages, failed=None):
         except Exception as exc:  # noqa: BLE001
             detail_failures.append((it["url"], exc))
             print(f"      × {it['url']} {type(exc).__name__}")
-            return None
+            # 详情暂时失败不能连列表中已经拿到的新公告一起丢掉；保留可展示的
+            # 标题/日期/原文链接，正文和岗位留空，并由 failed.json 明确标记待重试。
+            return {
+                "school": src["school"],
+                "company": it.get("company") or "",
+                "title": it.get("title") or "",
+                "date": it.get("date") or "",
+                "time": "",
+                "expired": "",
+                "views": "",
+                "url": it["url"],
+                "body": "",
+                "jobs": [],
+            }
         d["school"] = src["school"]
         d["title"] = d["title"] or it["title"]
         d["date"] = d["date"] or it["date"]
         d["jobs"] = refine_jobs(d["jobs"], d["body"])
+        # 登录墙/维护页不是“解析为空”，单独记账，避免把账号问题当成爬虫缺陷。
+        st = d.get("_doc") or {}
+        if st.get("login"):
+            login_walls.append(it["url"])
+        if st.get("placeholder"):
+            placeholders.append(it["url"])
+        if d.get("_doc_errors"):
+            doc_errors.append((it["url"], d["_doc_errors"]))
         # 空正文+空岗位可能是海报图公告（README 已说明），不算失败；
         # 只有页面明确有「职位列表 / 投递简历」却解析为空，才是解析失败。
         if (not (d.get("body") or "").strip() and not d["jobs"]
@@ -1112,6 +1277,41 @@ def crawl_school(src, cutoff, max_pages, failed=None):
         for r in pool.map(one, listing):
             if r:
                 results.append(r)
+
+    doc_total = {"pdf": 0, "pdf_jobs": 0, "pdf_chars": 0, "image": 0, "image_chars": 0}
+    for r in results:
+        st = r.pop("_doc", None) or {}
+        r.pop("_doc_errors", None)
+        for k in doc_total:
+            doc_total[k] += int(st.get(k) or 0)
+    if any(doc_total.values()):
+        print(f"    [附件] PDF {doc_total['pdf']} 个（补正文 {doc_total['pdf_chars']} 字、"
+              f"岗位 {doc_total['pdf_jobs']} 个）、图片 {doc_total['image']} 张"
+              f"（补正文 {doc_total['image_chars']} 字）")
+
+    if login_walls:
+        failed.append(_failure(
+            src["school"], "详情", login_walls[0],
+            ValueError(f"登录墙 {len(login_walls)} 条（返回统一身份认证/学生登录页，"
+                       f"需账号才能读正文；示例 {login_walls[0]}）"),
+        ))
+        print(f"    [警告] 登录墙 {len(login_walls)} 条（需账号，正文/岗位未解析）")
+
+    if placeholders:
+        failed.append(_failure(
+            src["school"], "详情", placeholders[0],
+            ValueError(f"页面维护 {len(placeholders)} 条（版块升级/请稍后，"
+                       f"站点恢复后重抓；示例 {placeholders[0]}）"),
+        ))
+        print(f"    [警告] 页面维护 {len(placeholders)} 条（站点暂时不可用）")
+
+    if doc_errors:
+        sample_url, sample_errs = doc_errors[0]
+        failed.append(_failure(
+            src["school"], "附件", sample_url,
+            ValueError(f"附件解析失败 {len(doc_errors)} 条；示例 {sample_url}：{sample_errs[0]}"),
+        ))
+        print(f"    [警告] 附件解析失败 {len(doc_errors)} 条（已聚合记入 failed.json）")
 
     if detail_failures:
         sample_url, sample_exc = detail_failures[0]
@@ -1125,8 +1325,9 @@ def crawl_school(src, cutoff, max_pages, failed=None):
 
     if empty_details:
         failed.append(_failure(
-            src["school"], "详情", src["base"],
-            ValueError(f"详情解析为空 {len(empty_details)} 条（无正文、无岗位，疑似页面改版）"),
+            src["school"], "详情", empty_details[0],
+            ValueError(f"详情解析为空 {len(empty_details)} 条（无正文、无岗位，疑似页面改版；"
+                       f"示例 {empty_details[0]}）"),
         ))
         print(f"    [警告] 详情解析为空 {len(empty_details)} 条（已记入 failed.json）")
 
@@ -1297,24 +1498,40 @@ def crawl_bysjy(src, cutoff, max_pages, failed=None):
     failed = failed if failed is not None else []
     base = src["base"].rstrip("/")
     out, page = [], 1
+    raw_count, last_newest = 0, ""
     while page <= max_pages:
         q = urllib.parse.urlencode({**BYSJY_COMMON, "start_page": 1, "start": page, "count": 100})
+        page_url = base + "/module/getjobs?" + q
         try:
-            rows = get_json(base + "/module/getjobs?" + q, referer=base + "/module/jobs",
+            rows = get_json(page_url, referer=base + "/module/jobs",
                             retry_404=True)
         except Exception as exc:  # noqa: BLE001
             if page == 1:
                 failed.append(_failure(src["school"], "列表", base, exc))
                 print(f"    × 第1页失败 {type(exc).__name__}: {exc}")
                 return out
+            failed.append(_failure(src["school"], "列表", page_url, exc))
             print(f"    [WARNING] 第{page}页失败 {type(exc).__name__}: {exc}；"
                   f"保留已抓 {len(out)} 条，按末页处理")
             break
         if isinstance(rows, dict):
             rows = rows.get("data") or []
         if not rows:
+            # 已验证匿名接口在深分页后直接返回空，而不是错误码。只有已积累至少
+            # 500 条原始记录、且最后一条仍在窗口内时才记疑似平台截断，避免把
+            # 普通小站点或正常翻到 cutoff 的末页误报为失败。
+            if page > 1 and raw_count >= 500 and last_newest and last_newest >= cutoff:
+                failed.append(_failure(
+                    src["school"], "列表", page_url,
+                    ValueError(f"平台匿名分页在第 {page} 页返回空，已取得原始 {raw_count} 条；"
+                               f"最后日期 {last_newest} 仍在 cutoff {cutoff} 内，岗位可能未抓全"),
+                ))
+                print(f"    [WARNING] 第{page}页为空但最后日期 {last_newest} 仍在窗口内；"
+                      "疑似平台匿名分页截断，已记录，未当作正常抓完")
             break
         newest = max((r.get("publish_time") or "") for r in rows)
+        raw_count += len(rows)
+        last_newest = newest
         fresh = 0
         for r in rows:
             d = (r.get("publish_time") or "")[:10]
@@ -1327,6 +1544,10 @@ def crawl_bysjy(src, cutoff, max_pages, failed=None):
             break
         page += 1
     if page > max_pages:
+        failed.append(_failure(
+            src["school"], "列表", base,
+            ValueError(f"达到页数上限 {max_pages}，cutoff {cutoff} 内岗位可能未抓全"),
+        ))
         print(f"    [WARNING] {src['school']} 翻到页数上限 {max_pages}，"
               f"cutoff {cutoff} 可能早于平台可翻页范围，窗口内早期岗位未抓全")
     return out
@@ -1360,6 +1581,50 @@ def bysjy_record(base, r):
             "job_url": f"{base}/detail/job?id={r.get('publish_id')}",
         }],
     }
+
+
+def enrich_bysjy_details(src, rows, failed):
+    """并发补云就业职位描述；任何单条失败都保留原列表记录。"""
+    if not rows:
+        return rows
+    failures = []
+    legacy_hosts = set()
+
+    def one(row):
+        try:
+            detail = load_bysjy_job_detail(
+                row["url"],
+                lambda url: fetch(url, retry_404=True, quick_404=True),
+                lambda url: get_json(url, referer=row["url"]),
+                legacy_hosts,
+            )
+        except Exception as exc:  # noqa: BLE001
+            failures.append((row["url"], exc))
+            return row
+        row["body"] = detail["body"]
+        if row.get("jobs"):
+            job = row["jobs"][0]
+            job["descript"] = detail["descript"]
+            job["require"] = detail["require"]
+            if detail["about_major"] and not job.get("majors"):
+                job["majors"] = split_majors(detail["about_major"])
+            if detail["welfare"] or detail["keywords"]:
+                job["welfare"] = " ".join(x for x in (detail["welfare"], detail["keywords"]) if x)
+        return row
+
+    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+        enriched = list(pool.map(one, rows))
+    if failures:
+        sample_url, sample_exc = failures[0]
+        kinds = "、".join(sorted({type(e).__name__ for _, e in failures}))
+        failed.append(_failure(
+            src["school"], "详情", sample_url,
+            ValueError(f"云就业详情失败 {len(failures)} 条（{kinds}；"
+                       f"示例错误 {type(sample_exc).__name__}: {sample_exc}；示例 {sample_url}；"
+                       "列表及岗位已保留，详情字段为空）"),
+        ))
+    print(f"    详情：成功 {len(rows) - len(failures)}，失败 {len(failures)}")
+    return enriched
 
 
 def _job_sig(ev, job):
@@ -1900,7 +2165,8 @@ def main():
     ap.add_argument("--only", metavar="关键词", help="只刷名称含该词的学校（不重建 index / 岗位库索引）")
     ap.add_argument("--days", type=int, default=DEFAULT_DAYS,
                     help=f"抓取最近 N 天，默认 {DEFAULT_DAYS} 天；不影响届别归档")
-    ap.add_argument("--max-pages", type=int, default=80, help="每校列表最多翻多少页")
+    ap.add_argument("--max-pages", type=int, default=DEFAULT_MAX_PAGES,
+                    help=f"每校列表最多翻多少页，默认 {DEFAULT_MAX_PAGES}；正常按日期提前停止")
     ap.add_argument("--no-index", action="store_true", help="不重建 index.html，也不更新岗位库索引")
     args = ap.parse_args()
 
