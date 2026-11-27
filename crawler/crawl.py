@@ -1437,9 +1437,19 @@ def refine_jobs(jobs, body):
     """给缺学历/专业的岗位补字段；正文是键值式清单的，直接拆成多个岗位。"""
     body = body or ""
     kv = body_jobs(body)
+    # PDF 岗位表已经是结构化记录时，不要再用正文正则拆一遍：版面文字会把
+    # 表头/公司行也当成岗位，反而多出占位条目。只有列表解析本身没给出
+    # 足够字段时，才让正文键值清单接管。
+    structured = (len(jobs) >= 2
+                  and sum(1 for j in jobs
+                          if (j.get("degree") or "").strip()
+                          or (j.get("majors") or [])
+                          or (j.get("headcount") or "").strip())
+                  >= max(2, len(jobs) // 2))
     # 只有"至少两个块、且块里普遍带了字段"才当成岗位清单拆分；
     # 否则正文只是叙述里出现了"职位名称：…"，拆出来全是空字段，纯添噪声。
-    if kv and len(kv) >= 2 and sum(_kv_score(k) for k in kv) >= max(2, len(kv)):
+    if (kv and len(kv) >= 2 and not structured
+            and sum(_kv_score(k) for k in kv) >= max(2, len(kv))):
         return kv
     if not jobs:
         return []          # 正文是图片、本来就没有岗位的，别凭空造一条空岗位
@@ -1670,6 +1680,19 @@ def dedupe_rows(rows):
         cur = best.get(key)
         if cur is None:
             r["schools"] = list(dict.fromkeys(_schools_of(r)))
+            best[key] = r
+            continue
+        # 同一个 URL 的旧记录和新解析结果：本次解析成功时以新结果为准。
+        # 旧版解析器可能多出占位岗位或少了 PDF 正文，不能按“岗位更多”保留旧版；
+        # 只有新详情为空（详情失败占位记录）时才继续走下面的并集逻辑。
+        if ((r.get("url") or "").strip()
+                and (r.get("url") or "").strip() == (cur.get("url") or "").strip()
+                and ((r.get("body") or "").strip() or r.get("jobs"))):
+            schools = list(dict.fromkeys(_schools_of(cur)))
+            for name in _schools_of(r):
+                if name not in schools:
+                    schools.append(name)
+            r["schools"] = schools
             best[key] = r
             continue
         for name in _schools_of(r):

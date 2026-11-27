@@ -27,6 +27,7 @@ from crawl import (
     parse_hust_list,
     parse_whu_detail,
     bysjy_record,
+    refine_jobs,
 )
 
 
@@ -127,6 +128,47 @@ class TestWhuParser(unittest.TestCase):
         self.assertEqual(len(detail["jobs"]), 1)
         self.assertEqual(detail["jobs"][0]["keywords"], "公告")
         self.assertEqual(detail["jobs"][0]["title"], "武汉大学公告")
+
+
+class TestRefineJobs(unittest.TestCase):
+    def test_pdf_table_jobs_are_not_replaced_by_body_regex(self):
+        jobs = [
+            {"title": "岗位A", "degree": "本科", "majors": ["计算机"], "headcount": "2"},
+            {"title": "岗位B", "degree": "硕士", "majors": ["数学"], "headcount": "1"},
+        ]
+        body = (
+            "职位名称：岗位A\n学历：本科\n专业：计算机\n人数：2\n"
+            "职位名称：岗位B\n学历：硕士\n专业：数学\n人数：1\n"
+            "职位名称：表头行\n学历：本科\n"
+        )
+        out = refine_jobs(jobs, body)
+        self.assertEqual([j["title"] for j in out], ["岗位A", "岗位B"])
+        self.assertEqual([j["headcount"] for j in out], ["2", "1"])
+
+
+class TestDedupeRows(unittest.TestCase):
+    def _row(self, jobs, body):
+        return {
+            "title": "同一公告", "date": "2026-11-20", "school": "武汉大学",
+            "url": "https://xsjy.whu.edu.cn/show?recruitmentId=x",
+            "body": body, "jobs": jobs,
+        }
+
+    def test_same_url_new_parse_wins_even_with_fewer_jobs(self):
+        old = self._row([{"title": "岗位A"}, {"title": "公告占位"}], "旧正文")
+        new = self._row([{"title": "岗位A", "degree": "本科"}], "旧正文\n【附件 PDF：简章】\n更完整的正文")
+        out = crawl.dedupe_rows([old, new])
+        self.assertEqual(len(out), 1)
+        self.assertEqual([j["title"] for j in out[0]["jobs"]], ["岗位A"])
+        self.assertIn("更完整的正文", out[0]["body"])
+
+    def test_same_url_empty_new_detail_keeps_old(self):
+        old = self._row([{"title": "岗位A"}], "旧正文")
+        new = self._row([], "")
+        out = crawl.dedupe_rows([old, new])
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0]["jobs"], [{"title": "岗位A"}])
+        self.assertEqual(out[0]["body"], "旧正文")
 
 
 class TestBysjyRecord(unittest.TestCase):
