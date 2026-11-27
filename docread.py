@@ -164,6 +164,9 @@ def collect_media(html, page_url, content_html=None):
         if not href or href.startswith(("javascript:", "mailto:", "#", "tel:")):
             continue
         absolute = urllib.parse.urljoin(page_url, _unescape(href))
+        if not absolute.startswith(("http://", "https://")):
+            # 有些正文是从 Word 粘过来的，图片仍指向作者机器的 file:///C:/...
+            continue
         path = urllib.parse.urlparse(absolute).path.lower()
         is_pdf = path.endswith(".pdf")
         if not is_pdf:
@@ -201,6 +204,8 @@ def collect_media(html, page_url, content_html=None):
         if not src or src.startswith(("data:", "blob:", "javascript:")):
             continue
         absolute = urllib.parse.urljoin(page_url, src)
+        if not absolute.startswith(("http://", "https://")):
+            continue
         path = urllib.parse.urlparse(absolute).path.lower()
         if path.endswith((".svg", ".gif")):
             continue
@@ -618,6 +623,12 @@ def enrich_detail(detail, html, url, content_html=None, fetch_bytes=None, cache_
     generic = (len(old_jobs) == 1
                and (str(old_jobs[0].get("keywords") or "") == "公告"
                     or _same_title(old_jobs[0].get("title") or "", detail.get("title") or "")))
+    if pdf_jobs:
+        # PDF 岗位表通常只有岗位名/人数/学历/专业，没有“岗位职责”列；
+        # 不补的话工作台点开岗位后正文是空的，只剩一行学历要求。
+        for job in pdf_jobs:
+            if not str(job.get("descript") or "").strip():
+                job["descript"] = detail["body"][:4000]
     if pdf_jobs and (not old_jobs or generic):
         detail["jobs"] = pdf_jobs
     elif generic and detail["body"] and len(detail["body"]) > len(str(old_jobs[0].get("descript") or "")):

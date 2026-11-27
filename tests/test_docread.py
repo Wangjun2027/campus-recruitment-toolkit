@@ -8,6 +8,7 @@ from __future__ import annotations
 import os
 import sys
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
@@ -37,6 +38,13 @@ class TestCollectMedia(unittest.TestCase):
         html = '<a href="/attachment/download?id=9">附件：招聘岗位表</a>'
         media = docread.collect_media(html, "https://example.com/a")
         self.assertEqual(media["pdf"], ["https://example.com/attachment/download?id=9"])
+
+    def test_skips_local_word_images(self):
+        html = ('<p>正文<img src="file:///C:/Users/派派/AppData/Local/Temp/wps25.jpg"></p>'
+                '<a href="file:///C:/Users/派派/Desktop/简章.pdf">招聘简章</a>')
+        media = docread.collect_media(html, "https://example.com/a")
+        self.assertEqual(media["pdf"], [])
+        self.assertEqual(media["images"], [])
 
 
 class TestTableJobs(unittest.TestCase):
@@ -72,6 +80,25 @@ class TestTableJobs(unittest.TestCase):
             "https://example.com/a.pdf")
         self.assertEqual(jobs[0]["majors"], ["资源勘查工程", "地质学"])
         self.assertEqual(jobs[0]["degree"], "本科")
+
+
+class TestPdfJobDescript(unittest.TestCase):
+    def test_pdf_jobs_get_body_as_descript(self):
+        detail = {"title": "某公司2027届校招", "body": "公告正文", "jobs": []}
+        html = "<html><head><title>某公司2027届校招</title></head><body></body></html>"
+        pdf_data = {"text": "简章正文", "jobs": [{"title": "岗位A", "descript": ""}]}
+        with patch.object(docread, "collect_media",
+                          return_value={"pdf": ["https://example.com/a.pdf"], "images": []}), \
+                patch.object(docread, "_cache_get", return_value=None), \
+                patch.object(docread, "read_pdf", return_value=pdf_data), \
+                patch.object(docread, "_cache_put"):
+            out, _, _ = docread.enrich_detail(
+                detail, html, "https://example.com/a",
+                fetch_bytes=lambda url, cap: b"%PDF-1.4",
+            )
+        self.assertEqual(len(out["jobs"]), 1)
+        self.assertIn("公告正文", out["jobs"][0]["descript"])
+        self.assertIn("简章正文", out["jobs"][0]["descript"])
 
 
 class TestLoginWall(unittest.TestCase):
