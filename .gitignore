@@ -1,0 +1,25 @@
+# 抓取产物与重建数据（体积大，可由爬虫重建，不入库）
+/岗位库/*.json
+/宣讲会岗位归档/*/*.json
+/网申模板-新版预览.xlsx
+
+# 运行日志与临时文件
+*.log
+run.log*
+*.tmp
+*.bak
+.crawler.lock
+.doc_cache/
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# 编辑器与系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
