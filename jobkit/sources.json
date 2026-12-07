@@ -1,0 +1,19 @@
+{
+ "_comment": "岗位数据源唯一清单：jobkit 构建索引与简历工作台导入岗位池都读这一份，新增来源只改这里",
+ "sources": [
+  {"province": "湖南", "kind": "校内", "path": "湖南\\校内岗位\\jobs.json", "shape": "flat"},
+  {"province": "湖北", "kind": "校内", "path": "湖北\\校内岗位\\jobs.json", "shape": "flat"},
+  {"province": "江西", "kind": "校内", "path": "江西\\校内岗位\\jobs.json", "shape": "flat"},
+  {"province": "湖南", "kind": "宣讲会", "path": "宣讲会岗位归档\\湖南\\jobs.json", "shape": "nested"},
+  {"province": "湖北", "kind": "宣讲会", "path": "宣讲会岗位归档\\湖北\\jobs.json", "shape": "nested"},
+  {"province": "江西", "kind": "宣讲会", "path": "宣讲会岗位归档\\江西\\jobs.json", "shape": "nested"},
+  {"province": "江西", "kind": "宣讲会", "path": "宣讲会岗位归档\\江西\\jobs-platform.json", "shape": "nested"},
+  {"province": "湖南", "kind": "宣讲会", "path": "宣讲会岗位归档\\湖南\\jobs_history.json", "shape": "nested"},
+  {"province": "湖北", "kind": "宣讲会", "path": "宣讲会岗位归档\\湖北\\jobs_history.json", "shape": "nested"},
+  {"province": "江西", "kind": "宣讲会", "path": "宣讲会岗位归档\\江西\\jobs_history.json", "shape": "nested"},
+  {"province": "湖北", "kind": "非校内", "path": "非校内招聘信息\\湖北\\jobs.json", "shape": "nested"},
+  {"province": "湖南", "kind": "非校内", "path": "非校内招聘信息\\湖南\\jobs.json", "shape": "nested"},
+  {"province": "江西", "kind": "非校内", "path": "非校内招聘信息\\江西\\jobs.json", "shape": "nested"},
+  {"province": "江西", "kind": "非校内", "path": "非校内招聘信息\\江西\\jobs-online.json", "shape": "nested"}
+ ]
+}
