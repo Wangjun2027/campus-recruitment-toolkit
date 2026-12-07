@@ -26,3 +26,6 @@ Thumbs.db
 
 # 抓取运行日志
 dist_run_*.txt
+
+# 工具缓存
+.workbuddy/
