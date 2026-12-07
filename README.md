@@ -31,11 +31,7 @@
 
 ### 1. 简历工作台
 
-首次启动（会自动建 `.venv` 并装依赖，需联网，耗时几分钟）：
-
-```bat
-双击 简历工作台\run.bat
-```
+首次启动：双击 `简历工作台\run.bat`，脚本会自动建 `.venv` 并装依赖（需联网，耗时几分钟），装完直接起服务并打开浏览器。
 
 手动启动：
 
@@ -67,10 +63,17 @@ cd /d <仓库根目录>\湖南
 等价命令行与常用参数：
 
 ```bat
-python crawler.py                     :: 全量刷新并重建 index.html
-python crawler.py --retry-failed      :: 只重试上次真失败的学校
-python crawler.py --only 湖南大学      :: 只爬名称含该关键词的学校（调试用）
-python crawler.py --export-csv        :: 额外导出 CSV
+:: 全量刷新并重建 index.html
+python crawler.py
+
+:: 只重试上次真失败的学校
+python crawler.py --retry-failed
+
+:: 只爬名称含该关键词的学校（调试用）
+python crawler.py --only 湖南大学
+
+:: 额外导出 CSV
+python crawler.py --export-csv
 ```
 
 - 产物：`index.html`（双击可看）、`data.json`、`dist\`（静态托管用）、`failed.json`（真失败才写）、`run.log`
@@ -116,14 +119,24 @@ cd /d <仓库根目录>\非校内招聘信息
 它依次做三件事：抓三省公告 → 抓江西 10 校在线职位 → 岗位级去重并重建 `index.html`。也可以单跑：
 
 ```bat
-python crawler\crawl.py --province 湖南        :: 只刷一个省（湖南/湖北/江西）
-python crawler\crawl.py --only 长沙理工大学     :: 只刷名称含该词的学校，不重建索引
-python crawler\crawl.py --days 30              :: 抓最近 30 天
-python crawler\crawl.py --max-pages 5          :: 每校列表最多翻 5 页
-python crawler\crawl.py --no-index             :: 不重建 index.html 与岗位库索引
-python crawler\crawl_online_jx.py --days 30    :: 江西 10 校在线职位
+:: 只刷一个省（湖南 / 湖北 / 江西）
+python crawler\crawl.py --province 湖南
+
+:: 只刷名称含该词的学校，不重建索引
+python crawler\crawl.py --only 长沙理工大学
+
+:: 抓最近 30 天，每校列表最多翻 5 页
+python crawler\crawl.py --days 30 --max-pages 5
+
+:: 不重建 index.html 与岗位库索引
+python crawler\crawl.py --no-index
+
+:: 江西 10 校在线职位（默认最近 90 天，可限定单校）
+python crawler\crawl_online_jx.py --days 30
 python crawler\crawl_online_jx.py --school ecut
-python crawler\dedupe_files.py                 :: 已入库数据岗位级去重（不联网）
+
+:: 已入库数据岗位级去重（不联网）
+python crawler\dedupe_files.py
 ```
 
 - 产物：各省 `jobs.json`、`index.html`（四份数据内联，双击即开，可切省份）
