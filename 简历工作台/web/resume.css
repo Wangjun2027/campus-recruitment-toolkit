@@ -1,0 +1,259 @@
+/* 简历纸面样式（唯一实现）
+ *
+ * 所有几何与颜色来自 .tpl-* 的 CSS 变量（由 web/render.js 按 app/templates.json 生成）。
+ * 单位是 pt / mm：1pt = 1/72 英寸，A4 = 210×297mm，所以屏幕上 1 像素、PDF 里 1pt、Word 里 1pt
+ * 描述的是同一份版面，不再出现「预览一套、导出另一套」。
+ */
+
+@page { size: A4; margin: 0; }
+
+.sheet {
+  box-sizing: border-box;
+  width: 210mm;
+  min-height: 296.8mm;
+  padding: var(--r-page-top) var(--r-page-side);
+  margin: 0 auto;
+  background: #fff;
+  color: var(--r-ink);
+  font-family: var(--r-font);
+  font-size: var(--r-para-size);
+  line-height: var(--r-para-line);
+  font-kerning: normal;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+/* ---------- 头部 ---------- */
+
+.r-head { display: grid; grid-template-columns: minmax(0, 1fr); }
+.r-head.has-photo { grid-template-columns: minmax(0, 1fr) auto; gap: 8mm; align-items: start; }
+.r-id { min-width: 0; }
+
+.r-name {
+  margin: 0;
+  font-size: var(--r-name-size);
+  font-weight: var(--r-name-weight);
+  letter-spacing: var(--r-name-track);
+  line-height: 1.12;
+  color: var(--r-ink);
+  text-align: var(--r-name-align);
+}
+
+.r-tagline {
+  margin-top: 1.6mm;
+  font-size: calc(var(--r-ct-size) + 0.6pt);
+  line-height: 1.5;
+  letter-spacing: .01em;
+  color: var(--r-accent);
+  text-align: var(--r-name-align);
+}
+
+.r-contact {
+  margin-top: 2.8mm;
+  font-size: var(--r-ct-size);
+  line-height: var(--r-ct-line);
+}
+
+.r-contact.layout-rows { display: flex; flex-direction: column; gap: var(--r-ct-gap); }
+.r-contact.layout-rows .r-crow { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 5.4mm; row-gap: .8mm; }
+.r-contact.layout-rows .r-ci { display: inline-flex; align-items: baseline; white-space: nowrap; }
+.r-contact.layout-rows .r-ci i {
+  font-style: normal;
+  font-size: var(--r-ct-label);
+  letter-spacing: .02em;
+  color: var(--r-muted);
+  margin-right: 1.5mm;
+}
+.r-contact.layout-rows .r-ci b { font-weight: 500; color: var(--r-soft); }
+
+.r-contact.layout-inline { text-align: var(--r-name-align); }
+.r-contact.layout-inline .r-crow { display: block; }
+.r-contact.layout-inline .r-ci { display: inline; white-space: nowrap; }
+.r-contact.layout-inline .r-ci b { font-weight: 400; color: var(--r-soft); }
+.r-contact.layout-inline .r-sep {
+  margin: 0 calc(var(--r-ct-gap) * .55);
+  color: var(--r-muted);
+  opacity: .7;
+}
+
+.r-photo {
+  display: block;
+  width: var(--r-photo-w);
+  height: var(--r-photo-h);
+  object-fit: cover;
+  background: #f2f0ea;
+}
+
+/* ---------- 章节 ---------- */
+
+.r-sec { margin: 0; }
+
+.r-sec-t {
+  display: flex;
+  align-items: center;
+  margin: var(--r-sec-before) 0 var(--r-sec-after);
+  font-size: var(--r-sec-size);
+  font-weight: var(--r-sec-weight);
+  letter-spacing: var(--r-sec-track);
+  line-height: 1.2;
+  color: var(--r-ink);
+  break-after: avoid;
+  page-break-after: avoid;
+}
+
+.r-sec-tx { display: block; }
+
+/* 深色通栏 + 左侧图标块：网申版 */
+.r-sec-t.style-bar {
+  height: var(--r-sec-h);
+  background: var(--r-bar);
+  color: var(--r-bar-text);
+  padding-right: 3mm;
+}
+.r-sec-t.style-bar .r-sec-ico {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: var(--r-sec-h);
+  height: var(--r-sec-h);
+  margin-right: 2.8mm;
+  background: rgba(0, 0, 0, .24);
+}
+.r-sec-t.style-bar .r-sec-ico svg {
+  width: calc(var(--r-sec-h) * .5);
+  height: calc(var(--r-sec-h) * .5);
+  fill: none;
+  stroke: var(--r-bar-text);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* 强调色小标题 + 细线：经典 */
+.r-sec-t.style-rule {
+  color: var(--r-accent);
+  padding-bottom: 1.7mm;
+  border-bottom: var(--r-sec-rule) solid var(--r-rule);
+}
+
+/* 编号 + 发丝线：现代 */
+.r-sec-t.style-index {
+  gap: 2.6mm;
+  padding-bottom: 1.9mm;
+  border-bottom: var(--r-sec-rule) solid var(--r-rule);
+}
+.r-sec-t.style-index .r-sec-num {
+  font-family: var(--r-font-mono);
+  font-size: calc(var(--r-sec-size) - 1.4pt);
+  font-weight: 600;
+  letter-spacing: .06em;
+  color: var(--r-accent);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 浅底色条 + 左侧色块：紧凑 */
+.r-sec-t.style-tint {
+  height: var(--r-sec-h);
+  padding: 0 2.8mm;
+  background: var(--r-tint);
+  border-left: 1.2mm solid var(--r-accent);
+}
+
+/* 纯字重：兜底 */
+.r-sec-t.style-plain { color: var(--r-ink); }
+
+/* ---------- 条目 ---------- */
+
+.r-body { display: block; }
+
+.r-entry {
+  margin-top: var(--r-entry-before);
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+.r-body > .r-entry:first-child { margin-top: 0; }
+
+.r-entry-h {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4mm;
+}
+.r-entry-t {
+  font-size: var(--r-entry-title);
+  font-weight: var(--r-entry-title-w);
+  letter-spacing: .004em;
+  color: var(--r-ink);
+  min-width: 0;
+}
+.r-entry-m {
+  font-size: var(--r-entry-meta);
+  font-weight: var(--r-entry-meta-w);
+  font-family: var(--r-entry-meta-font, inherit);
+  color: var(--r-entry-meta-c);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .01em;
+}
+
+/* 时间在左、机构在右 */
+.order-time-first { flex-direction: row-reverse; }
+.order-time-first .r-entry-t { text-align: right; }
+.order-time-first .r-entry-m { font-weight: 600; }
+
+.r-bullets {
+  margin: var(--r-entry-gap) 0 0;
+  padding: 0 0 0 var(--r-bul-indent);
+  list-style: none;
+}
+.r-bullets li {
+  position: relative;
+  margin-bottom: var(--r-bul-space);
+  font-size: var(--r-bul-size);
+  line-height: var(--r-bul-line);
+  color: var(--r-soft);
+}
+.r-bullets li:last-child { margin-bottom: 0; }
+.r-bullets li::before {
+  content: var(--r-bul-glyph);
+  position: absolute;
+  left: calc(var(--r-bul-indent) * -1);
+  width: var(--r-bul-indent);
+  color: var(--r-muted);
+  font-weight: 700;
+}
+
+.r-para {
+  margin: 0 0 1.1mm;
+  font-size: var(--r-para-size);
+  line-height: var(--r-para-line);
+  color: var(--r-soft);
+  text-align: justify;
+  text-justify: inter-ideograph;
+}
+.r-para:last-child { margin-bottom: 0; }
+
+/* ---------- 屏幕 / 打印 ---------- */
+
+@media screen {
+  body.resume-body { margin: 0; background: #e6e2d9; }
+  .sheet {
+    box-shadow: 0 1px 3px rgba(23, 22, 19, .14), 0 14px 36px -14px rgba(23, 22, 19, .34);
+    /* 屏幕上画出 A4 分页线：连续流里能看出第几页从哪开始断 */
+    background-image: repeating-linear-gradient(
+      to bottom,
+      rgba(23, 22, 19, 0) 0,
+      rgba(23, 22, 19, 0) calc(297mm - 1.5px),
+      rgba(23, 22, 19, .3) calc(297mm - 1.5px),
+      rgba(23, 22, 19, .3) 297mm
+    );
+  }
+}
+
+@media print {
+  html, body.resume-body { margin: 0; padding: 0; background: #fff; }
+  .sheet { box-shadow: none; margin: 0; }
+  .r-bullets, .r-entry { orphans: 3; widows: 3; }
+}

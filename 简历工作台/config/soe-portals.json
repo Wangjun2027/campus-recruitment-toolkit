@@ -1,0 +1,99 @@
+{
+  "version": 1,
+  "updated_at": "2026-11-17",
+  "note": "国有企业招聘入口。name 为展示名，match 为子串匹配词（用于分公司/子公司归并，按最长词优先；两字匹配词只认企业名开头），aliases 为完全同名匹配，exclude 用于挡掉同名前缀但不属于该集团的单位。url 留空即「未配置」，页面会给出补充入口。新增条目可直接在页面点「补充链接」写入本文件。",
+  "entries": [
+    {
+      "id": "sgcc",
+      "name": "国家电网有限公司",
+      "url": "https://zhaopin.sgcc.com.cn/",
+      "match": ["国家电网", "国网"],
+      "note": "国网人力资源招聘平台，各省电力公司统一在此报名"
+    },
+    {
+      "id": "csg",
+      "name": "中国南方电网有限责任公司",
+      "url": "https://zhaopin.csg.cn/",
+      "match": ["南方电网", "南网"],
+      "note": "南网员工招聘系统，广东/广西/云南/贵州/海南各单位统一投递"
+    },
+    {
+      "id": "china-railway",
+      "name": "中国国家铁路集团有限公司",
+      "url": "https://rczp.china-railway.com.cn/",
+      "match": ["中国铁路", "国铁集团"],
+      "note": "中国铁路人才招聘网，各铁路局集团公司公告在此发布"
+    },
+    {
+      "id": "cscec",
+      "name": "中国建筑集团有限公司",
+      "url": "https://recruit.cscec.com/recruit#/",
+      "match": ["中国建筑", "中建"],
+      "exclude": ["中国建筑科学"],
+      "note": "中建校园招聘平台，投递前需先完成集团统一测评"
+    },
+    {
+      "id": "crec",
+      "name": "中国中铁股份有限公司",
+      "url": "https://zhr.crec.cn/",
+      "match": ["中国中铁"],
+      "note": "中国中铁人力资源系统；各工程局独立发布公告，中铁十一局及以后属中国铁建，不在本入口"
+    },
+    {
+      "id": "chinalife",
+      "name": "中国人寿保险（集团）公司",
+      "url": "https://www.chinalife.com.cn/chinalife/zhaopin",
+      "match": ["中国人寿"],
+      "note": "集团招聘官网，寿险/财险/养老险各分公司在同一入口选择机构"
+    },
+    {
+      "id": "cnpc",
+      "name": "中国石油天然气集团有限公司",
+      "url": "https://zhaopin.cnpc.com.cn/",
+      "match": ["中国石油天然气", "中国石油", "中石油"],
+      "note": "中石油招聘平台；与中石化不是同一入口"
+    },
+    {
+      "id": "sinopec",
+      "name": "中国石油化工集团有限公司",
+      "url": "https://job.sinopec.com/",
+      "match": ["中国石油化工", "中国石化", "中石化"],
+      "note": "中石化招聘网站"
+    },
+    {
+      "id": "cmcc",
+      "name": "中国移动通信集团有限公司",
+      "url": "https://job.10086.cn/",
+      "match": ["中国移动"],
+      "note": "中国移动招聘网站，省公司校招统一投递"
+    },
+    {
+      "id": "chnenergy",
+      "name": "国家能源投资集团有限责任公司",
+      "url": "https://zhaopin.chnenergy.com.cn/",
+      "match": ["国家能源集团", "国家能源投资"],
+      "note": "国家能源集团招聘平台；注意与「国家能源局」下属单位无关"
+    },
+    {
+      "id": "cgn",
+      "name": "中国广核集团有限公司",
+      "url": "https://cgn.hotjob.cn/",
+      "match": ["中国广核", "中广核"],
+      "note": "中广核招聘官网"
+    },
+    {
+      "id": "crrc",
+      "name": "中国中车集团有限公司",
+      "url": "http://crrc.hotjob.cn/",
+      "match": ["中国中车", "中车"],
+      "note": "中车招聘官网，各主机厂与研究所分别发布岗位"
+    },
+    {
+      "id": "cnbm",
+      "name": "中国建材集团有限公司",
+      "url": "https://zhaopin.cnbm.com.cn/",
+      "match": ["中国建材", "中建材"],
+      "note": "中国建材集团招聘平台"
+    }
+  ]
+}

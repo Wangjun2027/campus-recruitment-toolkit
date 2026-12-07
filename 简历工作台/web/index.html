@@ -1,0 +1,755 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>简历工作台</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='%234f7bf7'/><stop offset='1' stop-color='%239b5cf6'/></linearGradient></defs><rect width='100' height='100' rx='24' fill='url(%23g)'/><text x='50' y='71' font-size='54' text-anchor='middle' fill='%23fff' font-family='sans-serif'>简</text></svg>">
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="resume.css">
+</head>
+<body>
+
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3.2l1.9 5.1 5.1 1.9-5.1 1.9L12 17.2l-1.9-5.1L5 10.2l5.1-1.9z"/><path d="M18.5 16.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/></symbol>
+    <symbol id="i-doc" viewBox="0 0 24 24"><path d="M7 3.5h7L17.5 7v13.5H7z"/><path d="M14 3.5V7h3.5"/><path d="M9.8 11.2h5.4M9.8 14.6h5.4M9.8 18h3.4"/></symbol>
+    <symbol id="i-library" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="4.6" height="15" rx="1.4"/><rect x="9.7" y="4.5" width="4.6" height="15" rx="1.4"/><path d="M16.4 6.2l3.9 12.9"/></symbol>
+    <symbol id="i-kanban" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="4.8" height="15" rx="1.4"/><rect x="9.9" y="4.5" width="4.8" height="9.5" rx="1.4"/><rect x="16.3" y="4.5" width="4.2" height="6.5" rx="1.4"/></symbol>
+    <symbol id="i-compass" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M14.8 9.2l-1.6 4.1-4.1 1.6 1.6-4.1z"/></symbol>
+    <symbol id="i-brush" viewBox="0 0 24 24"><path d="M14.6 4.9l4.5 4.5-8.4 8.4-5.4.9.9-5.4z"/><path d="M12.8 6.7l4.5 4.5"/><path d="M4.5 20.5c2.3.3 3.7-.6 4.2-2.2"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.8 12S6.3 5.8 12 5.8 21.2 12 21.2 12 17.7 18.2 12 18.2 2.8 12 2.8 12z"/><circle cx="12" cy="12" r="2.8"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v10.5"/><path d="M8 11l4 4 4-4"/><path d="M5 19.5h14"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16.5V6"/><path d="M8 9.5l4-4 4 4"/><path d="M5 19.5h14"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M6.5 9.5l5.5 5.5 5.5-5.5"/></symbol>
+    <symbol id="i-grip" viewBox="0 0 24 24"><circle cx="9" cy="7" r="1.1" fill="currentColor" stroke="none"/><circle cx="15" cy="7" r="1.1" fill="currentColor" stroke="none"/><circle cx="9" cy="12" r="1.1" fill="currentColor" stroke="none"/><circle cx="15" cy="12" r="1.1" fill="currentColor" stroke="none"/><circle cx="9" cy="17" r="1.1" fill="currentColor" stroke="none"/><circle cx="15" cy="17" r="1.1" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5.5" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="18.5" cy="12" r="1.2" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.6l4.6 4.6L19 7.4"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.6"/><circle cx="12" cy="12" r="1" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-briefcase" viewBox="0 0 24 24"><rect x="3" y="7.2" width="18" height="12.3" rx="2.4"/><path d="M8.4 7.2V5.6c0-.9.7-1.6 1.6-1.6h4c.9 0 1.6.7 1.6 1.6v1.6"/><path d="M3 12.4h18"/></symbol>
+    <symbol id="i-cap" viewBox="0 0 24 24"><path d="M3 9l9-4 9 4-9 4z"/><path d="M7 11.6V16c0 1.7 2.2 2.9 5 2.9s5-1.2 5-2.9v-4.4"/><path d="M21 9v5.2"/></symbol>
+    <symbol id="i-code" viewBox="0 0 24 24"><path d="M9 8.2l-4.2 3.8L9 15.8"/><path d="M15 8.2l4.2 3.8L15 15.8"/><path d="M13.4 5.5l-2.8 13"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.9"/><path d="M4.8 20.2c.6-3.6 3.6-5.6 7.2-5.6s6.6 2 7.2 5.6"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.4V12l3.2 1.9"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 20.8s6.2-5.3 6.2-10.1A6.2 6.2 0 0 0 5.8 10.7C5.8 15.5 12 20.8 12 20.8z"/><circle cx="12" cy="10.5" r="2.2"/></symbol>
+    <symbol id="i-mail" viewBox="0 0 24 24"><rect x="3" y="5.5" width="18" height="13" rx="2.4"/><path d="M4 7.5l8 5.4 8-5.4"/></symbol>
+    <symbol id="i-phone" viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2.6"/><path d="M10.6 17.8h2.8"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M7 17L17 7"/><path d="M9.4 7H17v7.6"/></symbol>
+    <symbol id="i-history" viewBox="0 0 24 24"><path d="M3.8 12a8.2 8.2 0 1 0 2.5-5.9"/><path d="M3.6 4.6V9h4.4"/><path d="M12 8v4.4l3 1.8"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.8v2.1M12 19.1v2.1M2.8 12h2.1M19.1 12h2.1M5.5 5.5l1.5 1.5M17 17l1.5 1.5M18.5 5.5L17 7M7 17l-1.5 1.5"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.6A8.6 8.6 0 0 1 9.4 4 8.6 8.6 0 1 0 20 14.6z"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24"><path d="M8.6 7.2L4.2 11.6l4.4 4.4"/><path d="M4.2 11.6h9.6a5.4 5.4 0 0 1 0 10.8h-2"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M19.8 11a8 8 0 1 0-2.2 5.9"/><path d="M19.8 4.6V11h-6.4"/></symbol>
+    <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3.4" y="5.2" width="17.2" height="15.4" rx="2.4"/><path d="M3.4 10h17.2M8.2 3.4v3.4M15.8 3.4v3.4"/></symbol>
+    <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3.6l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/></symbol>
+    <symbol id="i-filter" viewBox="0 0 24 24"><path d="M4 5.5h16l-6.2 7.4v5.9l-3.6-1.8v-4.1z"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2.2"/><path d="M15 9V6.5c0-1.2-1-2.2-2.2-2.2H6.5c-1.2 0-2.2 1-2.2 2.2v6.3c0 1.2 1 2.2 2.2 2.2H9"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.5 7h15M9.5 7V5.2c0-.7.6-1.2 1.2-1.2h2.6c.7 0 1.2.5 1.2 1.2V7"/><path d="M6.5 7l.9 12.2c0 .9.8 1.6 1.7 1.6h5.8c.9 0 1.7-.7 1.7-1.6L17.5 7"/><path d="M10.5 11v6M13.5 11v6"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20l3.6-.8L19 7.8a2.1 2.1 0 0 0-3-3L4.8 16.4z"/><path d="M14.6 6.4l3 3"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 14.4a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2 2 2 0 1 1-4 0 1.7 1.7 0 0 0-2.9-1.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0-1.2-2.9 2 2 0 1 1 0-4 1.7 1.7 0 0 0 1.2-2.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3 1.7 1.7 0 0 0 1-1.5 2 2 0 1 1 4 0 1.7 1.7 0 0 0 2.9 1.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0 1.2 2.9 2 2 0 1 1 0 4 1.7 1.7 0 0 0-1.4 1z"/></symbol>
+    <symbol id="i-layout" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.4"/><path d="M9.4 4.5v15"/><path d="M9.4 11.2h11.1"/></symbol>
+  </defs>
+</svg>
+
+
+<div class="app">
+
+  <aside class="sidebar" id="sidebar">
+    <div class="side-glow"></div>
+    <div class="brand">
+      <div class="brand-logo"><svg class="ic"><use href="#i-spark"/></svg></div>
+      <div class="brand-text">
+        <strong>简历工作台</strong>
+        <span>RESUME STUDIO</span>
+      </div>
+    </div>
+
+    <nav class="nav">
+      <div class="nav-group">
+        <div class="nav-label">工作区</div>
+        <button class="nav-item is-active" data-nav="editor" id="navEditor" title="简历编辑">
+          <svg class="ic ni"><use href="#i-doc"/></svg><span>简历编辑</span><i class="nav-dot"></i>
+        </button>
+        <button class="nav-item" id="btnLibrary" title="简历库">
+          <svg class="ic ni"><use href="#i-library"/></svg><span>简历库</span><em class="nav-badge" id="libBadge" hidden></em>
+        </button>
+        <button class="nav-item" id="btnApplications" title="投递看板">
+          <svg class="ic ni"><use href="#i-kanban"/></svg><span>投递看板</span><em class="nav-badge" id="appBadge" hidden></em>
+        </button>
+      </div>
+
+      <div class="nav-group">
+        <div class="nav-label">求职与输出</div>
+        <button class="nav-item" id="btnJobs" title="岗位发现">
+          <svg class="ic ni"><use href="#i-compass"/></svg><span>岗位发现</span><i class="nav-dot is-new"></i>
+        </button>
+        <button class="nav-item" id="btnLayout" title="排版总览" disabled>
+          <svg class="ic ni"><use href="#i-layout"/></svg><span>排版总览</span>
+        </button>
+        <button class="nav-item" id="btnDesign" title="简历样式" disabled>
+          <svg class="ic ni"><use href="#i-brush"/></svg><span>简历样式</span>
+        </button>
+        <button class="nav-item" id="btnOnline" title="网申填写" disabled>
+          <svg class="ic ni"><use href="#i-edit"/></svg><span>网申填写</span>
+        </button>
+      </div>
+
+      <div class="nav-group nav-group-rail">
+        <div class="nav-label">当前简历</div>
+        <div class="rail-tabs" id="railTabs" role="tablist">
+          <button class="rail-tab active" data-rail-tab="sections" role="tab" aria-selected="true">章节 <span class="rail-tab-count" id="secCount">0</span></button>
+          <button class="rail-tab" data-rail-tab="apps" role="tab" aria-selected="false">投递 <span class="rail-tab-count" id="appCount">0</span></button>
+          <button class="rail-tab" data-rail-tab="versions" role="tab" aria-selected="false">版本 <span class="rail-tab-count" id="verCount">0</span></button>
+        </div>
+
+        <div class="rail-pane" data-rail-pane="sections">
+          <ul class="rail-list" id="sectionList"><li class="rail-empty">尚未载入简历</li></ul>
+        </div>
+
+        <div class="rail-pane" data-rail-pane="apps" hidden>
+          <div class="rail-pane-head">
+            <span>投递记录</span>
+            <button class="icon-btn on-dark rail-add" id="btnAddApplication" title="从岗位库添加投递">＋</button>
+          </div>
+          <ul class="rail-list app-rail" id="applicationList"><li class="rail-empty">还没有投递记录。点右上 ＋ 从岗位库添加。</li></ul>
+        </div>
+
+        <div class="rail-pane" data-rail-pane="versions" hidden>
+          <div class="rail-pane-head"><span>版本快照</span></div>
+          <ul class="rail-list" id="versionList"><li class="rail-empty">还没有快照</li></ul>
+          <button class="btn btn-soft btn-block btn-sm" id="btnSnapshot" disabled>冻结当前版本</button>
+        </div>
+      </div>
+    </nav>
+
+    <div class="side-foot">
+      <div class="side-status"><i class="live-dot"></i><span>本地存储 · 自动保存</span></div>
+      <div class="side-user">
+        <div class="avatar sm" id="sideAvatar">简</div>
+        <div class="su-text">
+          <strong id="sideName">未命名简历</strong>
+          <span id="sideMeta">在下方上传或新建</span>
+        </div>
+      </div>
+      <div class="side-actions">
+        <button class="btn btn-soft btn-block btn-sm" id="btnUpload2">上传新简历</button>
+        <button class="btn btn-ghost btn-block btn-sm" id="btnBlank">空白新建</button>
+      </div>
+      <div class="side-version">LOCAL FIRST · SQLITE</div>
+    </div>
+  </aside>
+
+  <div class="shell">
+
+    <header class="topbar">
+      <div class="tb-left">
+        <button class="icon-btn" id="btnCollapse" aria-label="收起导航"><svg class="ic"><use href="#i-layout"/></svg></button>
+        <div class="crumb"><span>工作区</span><i>/</i><strong id="docTitle">等待载入</strong></div>
+      </div>
+
+      <button class="search-trigger" id="searchTrigger">
+        <svg class="ic"><use href="#i-search"/></svg>
+        <span>搜索入口或执行命令…</span>
+        <kbd>Ctrl K</kbd>
+      </button>
+
+      <div class="tb-right">
+        <button class="icon-btn" id="themeToggle" aria-label="切换主题"><svg class="ic"><use href="#i-moon"/></svg></button>
+        <div class="save-chip" id="saveChip" role="status" aria-live="polite" aria-atomic="true"><i class="dot" id="saveDot"></i><span id="saveText">未打开</span></div>
+        <div class="menu-wrap" id="moreWrap">
+          <button class="icon-btn" id="btnMore" aria-haspopup="menu" aria-expanded="false" aria-label="更多工具"><svg class="ic"><use href="#i-more"/></svg></button>
+          <div class="more-menu" id="moreMenu" role="menu" hidden>
+            <div class="more-menu-label">工具与同步</div>
+            <button class="menu-item" id="btnApiSettings" role="menuitem">API 设置</button>
+            <button class="menu-item" id="btnRaw" role="menuitem" disabled>原始文本</button>
+            <button class="menu-item" id="btnReparse" role="menuitem" disabled>重新解析源文件</button>
+            <button class="menu-item" id="btnModules" role="menuitem" disabled>简历模块</button>
+            <button class="menu-item" id="btnTata" role="menuitem" disabled>同步塔塔</button>
+          </div>
+        </div>
+        <span class="tb-sep"></span>
+        <button class="btn btn-ghost" id="btnPreview" disabled><svg class="ic"><use href="#i-eye"/></svg>预览</button>
+        <div class="menu-wrap export-wrap" id="exportWrap">
+          <button class="btn btn-export" id="btnExport" aria-haspopup="menu" aria-expanded="false" disabled>
+            <svg class="ic"><use href="#i-download"/></svg>
+            导出
+            <svg class="ic export-caret"><use href="#i-chevron"/></svg>
+          </button>
+          <div class="more-menu export-menu" id="exportMenu" role="menu" hidden>
+            <div class="more-menu-label">导出格式</div>
+            <button class="export-option" id="exportDocxBtn" role="menuitem" disabled>
+              <span class="eo-icon"><svg class="ic"><use href="#i-doc"/></svg></span>
+              <span class="eo-text"><b>Word 文档</b><em>.docx · 可继续编辑</em></span>
+              <span class="eo-ext">DOCX</span>
+            </button>
+            <button class="export-option" id="exportPdfBtn" role="menuitem" disabled>
+              <span class="eo-icon"><svg class="ic"><use href="#i-download"/></svg></span>
+              <span class="eo-text"><b>PDF 文件</b><em>.pdf · 固定版式，适合投递</em></span>
+              <span class="eo-ext">PDF</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main class="canvas" id="canvas">
+      <section class="view is-active" data-view="editor">
+
+        <div class="hero glass stagger">
+          <div class="hero-main">
+            <div class="hero-icon"><svg class="ic"><use href="#i-spark"/></svg></div>
+            <div class="hero-text">
+              <div id="docHead">
+                <div class="kicker">Resume · 简历工作台</div>
+                <h1>等待载入一份简历</h1>
+                <div class="sub">从简历库切换、上传 DOCX / PDF，或从空白开始</div>
+              </div>
+              <div class="hero-chips">
+                <span class="chip chip-brand" id="statText">—</span>
+                <span class="chip" id="heroSource">本地存储</span>
+                <span class="chip chip-ok"><svg class="ic"><use href="#i-check"/></svg>改动自动保存</span>
+              </div>
+            </div>
+          </div>
+          <div class="hero-side">
+            <button class="btn btn-ghost" data-click="#btnDesign"><svg class="ic"><use href="#i-brush"/></svg>换版式</button>
+            <button class="btn btn-soft" data-click="#btnPreview"><svg class="ic"><use href="#i-eye"/></svg>预览</button>
+          </div>
+        </div>
+
+        <div class="stats stagger">
+          <article class="stat glass lift">
+            <div class="stat-head">
+              <span class="tile tile-blue"><svg class="ic"><use href="#i-target"/></svg></span>
+              <span class="stat-label">岗位匹配度</span>
+              <span class="delta flat" id="statMatchDelta">待分析</span>
+            </div>
+            <div class="stat-value"><span id="statMatch">—</span><span class="unit">分</span></div>
+            <div class="stat-foot"><span id="statMatchFoot">粘贴 JD 后给出匹配分</span></div>
+          </article>
+          <article class="stat glass lift">
+            <div class="stat-head">
+              <span class="tile tile-violet"><svg class="ic"><use href="#i-doc"/></svg></span>
+              <span class="stat-label">简历章节</span>
+            </div>
+            <div class="stat-value"><span id="statSections">0</span><span class="unit">节</span></div>
+            <div class="stat-foot"><span id="statSectionsFoot">基本信息固定在顶部</span></div>
+          </article>
+          <article class="stat glass lift">
+            <div class="stat-head">
+              <span class="tile tile-teal"><svg class="ic"><use href="#i-code"/></svg></span>
+              <span class="stat-label">经历要点</span>
+            </div>
+            <div class="stat-value"><span id="statBullets">0</span><span class="unit">条</span></div>
+            <div class="stat-foot"><span id="statBulletsFoot">可直接点选生成改写候选</span></div>
+          </article>
+          <article class="stat glass lift">
+            <div class="stat-head">
+              <span class="tile tile-amber"><svg class="ic"><use href="#i-kanban"/></svg></span>
+              <span class="stat-label">投递记录</span>
+            </div>
+            <div class="stat-value"><span id="statApps">0</span><span class="unit">条</span></div>
+            <div class="stat-foot"><span id="statAppsFoot">意向与在途进度</span></div>
+          </article>
+        </div>
+
+        <div class="work-grid stagger">
+          <div class="panel glass editor-panel">
+            <div class="panel-head">
+              <div>
+                <h2>简历正文</h2>
+                <p>直接编辑，停笔 900ms 自动保存</p>
+              </div>
+              <div class="panel-tools">
+                <span class="chip chip-soft" id="editorHint">A4 · 单列</span>
+              </div>
+            </div>
+            <div class="editor-scroll" id="editorScroll" aria-busy="false">
+              <div class="empty" id="emptyState">
+                <div class="drop" id="dropZone">
+                  <span class="tile tile-blue"><svg class="ic"><use href="#i-upload"/></svg></span>
+                  <h2 id="emptyTitle">把简历拖进来</h2>
+                  <p id="emptyDescription">支持 docx / pdf / txt / md。解析后会拆成可编辑条目，原文一字不动保留在「原始文本」里。</p>
+                  <div class="row">
+                    <button class="btn btn-primary" id="btnPick">选择文件</button>
+                    <button class="btn btn-ghost" id="btnBlank2">从空白开始</button>
+                  </div>
+                  <div class="tip">所有文件与数据只存在这台电脑的 data 目录，不上传任何服务器</div>
+                </div>
+              </div>
+              <div class="editor-inner" id="editorInner" hidden>
+                <div id="cards"></div>
+              </div>
+            </div>
+          </div>
+
+          <aside class="work-side">
+            <div class="panel glass insights">
+              <div class="tabbar" id="panelTabs" role="tablist">
+                <button class="tab panel-tab active" data-panel-tab="jd" role="tab" aria-selected="true">职位对齐</button>
+                <button class="tab panel-tab" data-panel-tab="rewrite" role="tab" aria-selected="false">改写建议</button>
+                <button class="tab panel-tab" data-panel-tab="tailor" role="tab" aria-selected="false">AI 定制</button>
+                <button class="tab panel-tab" data-panel-tab="expert" role="tab" aria-selected="false">专家诊断</button>
+              </div>
+
+              <div class="tabpane panel-pane" data-panel-pane="jd">
+                <div class="panel-head compact">
+                  <div><h2>目标岗位</h2><p>整段粘贴 JD，再算匹配度</p></div>
+                  <span class="pill" id="modePill">规则模式</span>
+                </div>
+
+                <div class="jd-source" id="jdSource" hidden>
+                  <div class="jd-source-main">
+                    <span class="jd-source-kicker">来源企业</span>
+                    <a class="jd-company" id="jdCompanyLink" target="_blank" rel="noopener"></a>
+                    <span class="jd-source-title" id="jdSourceTitle"></span>
+                  </div>
+                  <button class="icon-btn jd-add" id="btnSaveApplication" title="保存到投递库">＋</button>
+                </div>
+
+                <details class="jd-details" open>
+                  <summary><span>岗位 JD</span><em>粘贴 / 载入岗位原文</em><svg class="ic"><use href="#i-chevron"/></svg></summary>
+                  <textarea id="jdInput" spellcheck="false" placeholder="把目标岗位的 JD 整段粘进来：岗位职责 + 任职要求。没有 JD 也能先改简历。"></textarea>
+                </details>
+
+                <button class="btn btn-primary btn-block" id="btnAnalyze" disabled>分析匹配度</button>
+                <div id="analysisBox"></div>
+                <p class="fineprint">本地计算 · 不上传简历内容</p>
+              </div>
+
+              <div class="tabpane panel-pane" data-panel-pane="rewrite" hidden>
+                <div class="panel-head compact">
+                  <div><h2>改写建议</h2><p>先点选一条经历要点</p></div>
+                  <span class="pill" id="selPill">未选条目</span>
+                </div>
+                <div class="hint" id="rewriteHint">在左边点选任意一条经历要点，再生成建议。所有建议只是候选，改不改由你决定。</div>
+                <button class="btn btn-primary btn-block" id="btnRewrite" disabled>生成改写建议</button>
+                <div id="rewriteBox"></div>
+                <div class="tip-box">
+                  <svg class="ic"><use href="#i-target"/></svg>
+                  <p>改写只调整表达与信息密度，不会编造经历。所有数字都需要你确认后再导出。</p>
+                </div>
+              </div>
+
+              <div class="tabpane panel-pane" data-panel-pane="tailor" hidden>
+                <div class="panel-head compact">
+                  <div><h2>AI 定制</h2><p>按目标 JD 改写，逐条确认</p></div>
+                  <span class="pill" id="tailorPill">待生成</span>
+                </div>
+                <div class="hint" id="tailorHint">先在“职位对齐”里粘贴 JD，再生成方案。只会改写简历里已有的事实，应用前自动存一份版本快照。</div>
+                <button class="btn btn-primary btn-block" id="btnTailor" disabled>生成定制方案</button>
+                <div id="tailorBox"></div>
+                <div class="tip-box tailor-tip">
+                  <svg class="ic"><use href="#i-target"/></svg>
+                  <p>模型只给候选，不会直接写库。需要你补数字、技能或经历的条目会标为“需补材料”，不能直接应用。</p>
+                </div>
+              </div>
+
+              <div class="tabpane panel-pane" data-panel-pane="expert" hidden>
+                <div class="panel-head compact">
+                  <div><h2>简历修改专家</h2><p>先判断能不能过初筛，再给替换句</p></div>
+                  <span class="pill" id="expertPill">待诊断</span>
+                </div>
+                <div class="hint" id="expertHint">按招聘经理视角看整份简历：结构、成果、岗位相关度、表达和事实风险。JD 可选，没有也能诊断；给出的是能直接替换的句子，应用前自动存版本快照。</div>
+                <button class="btn btn-primary btn-block" id="btnExpert" disabled>开始专家诊断</button>
+                <div id="expertBox"></div>
+                <div class="tip-box tailor-tip">
+                  <svg class="ic"><use href="#i-target"/></svg>
+                  <p>专家只会改写简历里已有的事实。缺证据的地方会标成“需补材料”，不会替你编数字或经历；替换后可在左侧“版本”里恢复。</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="panel glass side-note">
+              <div class="sn-head">
+                <span class="tile tile-blue"><svg class="ic"><use href="#i-settings"/></svg></span>
+                <div><strong>分析引擎</strong><span id="modeText">规则模式</span></div>
+              </div>
+              <p>简历数据存在本机。启用模型后，只把当前简历与 JD 的必要文本发给你配置的 API；接口和 Key 由每位使用者自己填写。</p>
+              <div class="sn-actions">
+                <button class="btn btn-soft btn-sm" id="btnApiSettings2">配置模型 API</button>
+                <span class="hint" id="llmText"></span>
+                <span class="chip chip-soft">本机存储</span>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<div class="more-menu-holder"></div>
+
+<input type="file" id="fileInput" accept=".docx,.pdf,.txt,.md" hidden>
+<input type="file" id="photoInput" accept="image/jpeg,image/png" hidden>
+<div class="modal" id="modalApi" hidden>
+  <div class="modal-box api-modal">
+    <div class="modal-head">
+      <div class="t">模型 API 设置</div>
+      <span class="pill" id="apiStatusPill">未配置</span>
+      <button class="icon-btn x" data-close>×</button>
+    </div>
+    <div class="modal-body">
+      <p class="api-lead">每位使用者填自己的 OpenAI 兼容接口。Key 只写在本机 <code>data/llm.json</code>，不会随代码或页面发出去；换电脑需要重新填。</p>
+
+      <div class="api-presets" id="apiPresets">
+        <span class="api-preset-label">常用地址</span>
+        <button type="button" class="chip chip-soft api-preset" data-base="https://api.deepseek.com/v1" data-model="deepseek-reasoner">DeepSeek</button>
+        <button type="button" class="chip chip-soft api-preset" data-base="https://api.openai.com/v1" data-model="gpt-4.1-mini">OpenAI</button>
+        <button type="button" class="chip chip-soft api-preset" data-base="https://dashscope.aliyuncs.com/compatible-mode/v1" data-model="qwen-plus">通义</button>
+        <button type="button" class="chip chip-soft api-preset" data-base="https://open.bigmodel.cn/api/paas/v4" data-model="glm-4.5">智谱</button>
+        <button type="button" class="chip chip-soft api-preset" data-base="https://ark.cn-beijing.volces.com/api/v3" data-model="doubao-seed-1-6-250615">火山方舟</button>
+      </div>
+
+      <label class="field wide">
+        <span>API 地址（Base URL）</span>
+        <input class="input" id="apiBase" autocomplete="off" spellcheck="false" placeholder="https://api.deepseek.com/v1">
+      </label>
+
+      <label class="field wide">
+        <span>API Key</span>
+        <input class="input" id="apiKey" type="password" autocomplete="new-password" placeholder="sk-...">
+      </label>
+      <div class="api-key-hint" id="apiKeyHint"></div>
+
+      <div class="api-grid">
+        <label class="field">
+          <span>模型</span>
+          <input class="input" id="apiModel" autocomplete="off" spellcheck="false" placeholder="deepseek-reasoner">
+        </label>
+        <label class="field">
+          <span>超时（秒）</span>
+          <input class="input" id="apiTimeout" type="number" min="5" max="300" step="5" value="60">
+        </label>
+      </div>
+
+      <details class="api-advanced">
+        <summary>高级：深度思考 / 附加请求参数</summary>
+        <p class="fineprint">要深度思考，优先把模型填成支持 reasoning 的型号（例如 deepseek-reasoner）。如果服务商要求在请求体里额外传参数，再写到这里；不会覆盖 model 和 messages。</p>
+        <label class="field wide">
+          <span>附加 JSON（可选）</span>
+          <textarea class="area" id="apiExtra" rows="3" spellcheck="false" placeholder='{"reasoning_effort": "high"}'></textarea>
+        </label>
+      </details>
+
+      <div class="api-test" id="apiTestResult" hidden></div>
+
+      <div class="api-actions">
+        <button class="btn btn-soft" id="btnApiTest" type="button">测试连接</button>
+        <button class="btn btn-primary" id="btnApiSave" type="button">保存并启用</button>
+        <button class="btn btn-ghost api-clear" id="btnApiClear" type="button" hidden>清除 Key</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
+
+<div class="palette" id="palette" hidden>
+  <div class="modal-backdrop" data-close-palette></div>
+  <div class="palette-box" role="dialog" aria-modal="true" aria-label="命令面板">
+    <div class="palette-input">
+      <svg class="ic"><use href="#i-search"/></svg>
+      <input id="paletteInput" placeholder="输入入口名称，回车执行…">
+      <kbd>Esc</kbd>
+    </div>
+    <ul class="palette-list" id="paletteList">
+      <li data-cmd="library"><svg class="ic"><use href="#i-library"/></svg><span>简历库</span><em>切换 / 删除简历</em></li>
+      <li data-cmd="apps"><svg class="ic"><use href="#i-kanban"/></svg><span>投递看板</span><em>状态 / 导出</em></li>
+      <li data-cmd="jobs"><svg class="ic"><use href="#i-compass"/></svg><span>岗位发现</span><em>宣讲会 / 校内 / 国企</em></li>
+      <li data-cmd="layout"><svg class="ic"><use href="#i-layout"/></svg><span>排版总览</span><em>章节顺序与版式</em></li>
+      <li data-cmd="design"><svg class="ic"><use href="#i-brush"/></svg><span>简历样式</span><em>切换模板</em></li>
+      <li data-cmd="online"><svg class="ic"><use href="#i-edit"/></svg><span>网申填写</span><em>塔塔字段</em></li>
+      <li data-cmd="preview"><svg class="ic"><use href="#i-eye"/></svg><span>导出预览</span><em>DOCX / PDF</em></li>
+      <li data-cmd="export"><svg class="ic"><use href="#i-download"/></svg><span>导出 DOCX</span><em>下载到本地</em></li>
+      <li data-cmd="snapshot"><svg class="ic"><use href="#i-history"/></svg><span>冻结当前版本</span><em>版本快照</em></li>
+      <li data-cmd="theme"><svg class="ic"><use href="#i-moon"/></svg><span>切换深浅主题</span><em>界面显示</em></li>
+      <li data-cmd="upload"><svg class="ic"><use href="#i-upload"/></svg><span>上传简历</span><em>docx / pdf / txt</em></li>
+      <li data-cmd="blank"><svg class="ic"><use href="#i-plus"/></svg><span>空白新建</span><em>从零开始</em></li>
+    </ul>
+    <div class="palette-foot"><span><kbd>↑</kbd><kbd>↓</kbd> 选择</span><span><kbd>Enter</kbd> 执行</span><span><kbd>Esc</kbd> 关闭</span></div>
+  </div>
+</div>
+
+<div class="modal" id="modalDesign" hidden>
+  <div class="modal-box">
+    <div class="modal-head"><div class="t">简历样式</div><button class="icon-btn x" data-close>×</button></div>
+    <div class="modal-body">
+      <div class="design-grid" id="designGrid"></div>
+      <p class="hint" style="margin-top:16px">模板只改字体、字号、标题样式和页边距，导出的 DOCX 仍是单列、正文无表格；带照片时只在头部加一块无边框的图文区。</p>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="modalModules" hidden>
+  <div class="modal-box">
+    <div class="modal-head"><div class="t">简历模块</div><span class="pill">加到简历</span><button class="icon-btn x" data-close>×</button></div>
+    <div class="modal-body">
+      <div class="module-grid" id="moduleGrid"></div>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="modalLibrary" hidden>
+  <div class="modal-box">
+    <div class="modal-head"><div class="t">简历库</div><span class="pill" id="libCount" hidden></span><button class="icon-btn x" data-close>×</button></div>
+    <div class="modal-body">
+      <div class="lib-toolbar">
+        <button class="btn btn-primary btn-sm" id="libUpload">上传简历</button>
+        <button class="btn btn-ghost btn-sm" id="libBlank">空白新建</button>
+        <span class="hint" style="margin:0">点任意一份切换编辑</span>
+      </div>
+      <div id="libraryBody"></div>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="modalRaw" hidden>
+  <div class="modal-box">
+    <div class="modal-head"><div class="t">原始文本</div><button class="icon-btn x" data-close>×</button></div>
+    <div class="modal-body" id="rawBody"></div>
+  </div>
+</div>
+
+<div class="modal" id="modalPreview" hidden>
+  <div class="modal-box wide">
+    <div class="modal-head">
+      <div class="t">导出预览</div>
+      <span class="pill" id="previewMode">A4 单页</span>
+      <div class="preview-actions">
+        <button class="btn btn-ghost btn-sm" id="previewDocx" type="button">下载 DOCX</button>
+        <button class="btn btn-primary btn-sm" id="previewPdf" type="button">下载 PDF</button>
+      </div>
+      <button class="icon-btn x" data-close>×</button>
+    </div>
+    <div class="modal-body flush" id="previewBody"></div>
+  </div>
+</div>
+
+<div class="modal" id="modalJobs" hidden>
+  <div class="modal-box wide">
+    <div class="modal-head">
+      <div class="t">找岗位<span class="pill" id="jobsMeta">—</span></div>
+      <button class="icon-btn x" data-close>×</button>
+    </div>
+    <div class="jobs-back" id="jobsBack" hidden>
+      <button class="btn btn-ghost btn-sm" id="btnJobsBack" type="button">← 返回国有企业</button>
+      <span class="hint" id="jobsBackHint"></span>
+    </div>
+    <div class="modal-body">
+      <div class="jobs-toolbar">
+        <div class="view-switch" id="jobView" role="group" aria-label="浏览方式">
+          <button class="vs-btn on" data-view="jobs">按岗位</button>
+          <button class="vs-btn" data-view="companies">按公司</button>
+          <button class="vs-btn" data-view="portals">国有企业</button>
+        </div>
+        <select id="jobKind" class="input">
+          <option value="">全部来源</option>
+          <option value="宣讲会">宣讲会（未开始）</option>
+          <option value="宣讲会-已结束">已结束宣讲会</option>
+          <option value="校内">校内岗位</option>
+          <option value="非校内">非校内</option>
+        </select>
+        <select id="jobSort" class="input" aria-label="岗位排序" title="最新：新发布的岗位与临近场次排前面；匹配分：按简历匹配度排">
+          <option value="fresh">最新优先</option>
+          <option value="score">匹配分优先</option>
+        </select>
+        <select id="portalFilter" class="input" hidden>
+          <option value="">全部国企</option>
+          <option value="linked">已配置招聘链接</option>
+          <option value="missing">待补充招聘链接</option>
+        </select>
+        <select id="jobSchool" class="input"></select>
+        <button class="btn btn-ghost btn-sm" id="jobRandom">随机选一所</button>
+        <input id="jobSearch" class="input" placeholder="搜岗位 / 企业 / 专业 / 城市">
+        <button class="btn btn-ghost btn-sm" id="jobSync">同步岗位数据</button>
+      </div>
+      <div class="jobs-summary" id="jobsSummary">正在读取岗位库…</div>
+      <div id="jobsBody"></div>
+      <button class="btn btn-block" id="jobMore" hidden>加载更多</button>
+      <div class="hint" style="margin-top:14px">
+        <b>按公司</b>浏览：公司是一级入口，同一家公司的岗位聚在一起，点开才展开明细；同一岗位在多个学校重复投放的已合并，学校显示为投放范围。<b>按岗位</b>浏览保留逐条平铺。<br>
+        <b>国有企业</b>是独立分类：只列企业，不列学校岗位。打开简历后按「该企业最高分岗位」排序，分数与结论口径同「按公司」视图。已配置招聘链接的条目点击直接打开该企业自己的招聘官网（地址取自 <code>config/soe-portals.json</code>，也可在条目上「补充链接」直接写入）；<b>没配链接的条目点击进入校园招聘</b>，按公司看这家的学校岗位，也可随时补链接改成直达官网。<br>
+        岗位分三类：<b>宣讲会</b>（爬虫抓的宣讲会详情页，带宣讲时间/地点/入口）、<b>校内岗位</b>（学校就业网发布的岗位，扁平岗位记录，无场次/时间/地点）和<b>非校内</b>（企业直接发在高校就业网、不开宣讲会的招聘公告，带学历/专业/薪资/城市）。宣讲会开场后转入<b>已结束宣讲会</b>留档，岗位不会随场次过期消失；三类分开存、分开筛，互不混算。<br>
+        <b>按岗位</b>默认「最新优先」：按日期离今天的天数排，新发布的岗位和临近的宣讲会场次在前，同一天再按匹配分与学历层次；门槛不通过、已散场的宣讲会沉底。工具栏可切成「匹配分优先」；<b>按公司 / 国有企业</b>两个视图的排序口径不变。<br>
+        公司画像（性质 / 行业 / 规模）来自就业网接口的 <code>company_id</code> 关联字段，接口没给的留空，不做推断；「国有企业」分类取岗位库性质字段，并按配置里的集团名归并分公司（两字匹配词只认开头，避免「方中建筑」误挂到中建）。<br>
+        分数口径：专业 45、学历 20、工作地 15、关键词 20；硕士及以上简历投「最低学历为硕士」的岗位加 10 分，投「本科,硕士 / 硕士优先」的岗位加 4 分，投「本科及以上」不加，用于拉开硕士岗和本科岗的排序（加分不改变能不能投的门槛判定，本科简历不加）；门槛按 学历 → 专业 → 英语四六级 依次判定，工作地只作提示，门槛不过记 0 分；按公司浏览时，分数取该公司当前筛选下匹配最高的一条岗位。<br>
+        点「用这份 JD 去分析」会把岗位原文填进右侧，走的是 JD 五维分析，口径不同，分数和这里的排序分不会完全一致。
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="modalApplications" hidden>
+  <div class="modal-box">
+    <div class="modal-head">
+      <div class="t">投递库</div>
+      <span class="pill" id="appModalCount">0 条</span>
+      <button class="icon-btn x" data-close>×</button>
+    </div>
+    <div class="modal-body">
+      <div class="app-filters">
+        <select id="appKind" class="input" title="按来源分类">
+          <option value="">全部来源</option>
+          <option value="宣讲会">宣讲会</option>
+          <option value="校内">校内岗位</option>
+          <option value="非校内">非校内</option>
+        </select>
+        <select id="appStatusFilter" class="input" title="按状态筛选">
+          <option value="">全部状态</option>
+          <option value="意向">意向</option>
+          <option value="已投递">已投递</option>
+          <option value="笔试">笔试</option>
+          <option value="一面">一面</option>
+          <option value="二面">二面</option>
+          <option value="终面">终面</option>
+          <option value="Offer">Offer</option>
+          <option value="已结束">已结束</option>
+        </select>
+        <span class="grow"></span>
+        <button class="btn btn-sm" id="btnExportApps" title="把投递库当前内容导出成 Excel">导出 Excel</button>
+      </div>
+      <div class="jobs-summary" id="appSummary">点企业名打开原文；状态可以直接改，记录可以删。</div>
+      <ul class="app-list" id="appModalList"><li class="rail-empty">还没有投递记录。到「找岗位」点岗位旁的＋添加。</li></ul>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="modalSheet" hidden>
+  <div class="modal-box sheet-modal">
+    <div class="modal-head">
+      <div class="t">导入核对</div>
+      <span class="pill" id="sheetPill">正在校验</span>
+      <span class="hint online-head-hint" id="sheetFile"></span>
+      <button class="icon-btn x" data-close>×</button>
+    </div>
+    <div class="modal-body">
+      <div class="sheet-meta" id="sheetMeta"></div>
+      <div class="sheet-block err" id="sheetErrors" hidden>
+        <div class="sheet-block-head">错误<span class="sheet-count" id="sheetErrCount"></span>
+          <span class="hint">这些行不会被写入，按提示改完再导入</span></div>
+        <ul class="sheet-list" id="sheetErrList"></ul>
+      </div>
+      <div class="sheet-block warn" id="sheetWarns" hidden>
+        <div class="sheet-block-head">提醒<span class="sheet-count" id="sheetWarnCount"></span>
+          <span class="hint">不拦导入，但建议核对</span></div>
+        <ul class="sheet-list" id="sheetWarnList"></ul>
+      </div>
+      <div class="sheet-block" id="sheetDiff" hidden>
+        <div class="sheet-block-head">将写入</div>
+        <ul class="sheet-list" id="sheetDiffList"></ul>
+      </div>
+    </div>
+    <div class="sheet-foot">
+      <span class="hint" id="sheetHint"></span>
+      <button class="btn btn-ghost" data-close type="button">取消</button>
+      <button class="btn btn-primary" id="sheetApply" type="button" disabled>确认导入</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="modalTata" hidden>
+  <div class="modal-box">
+    <div class="modal-head">
+      <div class="t">同步到塔塔</div>
+      <span class="pill" id="tataBridgeState">检测扩展…</span>
+      <button class="icon-btn x" data-close>×</button>
+    </div>
+    <div class="modal-body">
+      <div class="tata-head">
+        <div>
+          <div class="tata-eyebrow">塔塔云端简历名称</div>
+          <div class="tata-name" id="tataName">—</div>
+        </div>
+        <div class="tata-basic" id="tataBasic">—</div>
+      </div>
+      <p class="hint tata-hint">
+        写入的是你塔塔账号里的云端简历库：没有同名简历会新建一份，有同名简历则更新那一份。免费账号份数已满时，会复用并覆盖当前打开的非模板简历，不会新建或删除其他简历。写入完成后，在网申页用塔塔插件选这份简历一键填充。
+      </p>
+      <div class="tata-modules" id="tataModules"></div>
+      <div class="tata-warn" id="tataWarn" hidden></div>
+      <div class="tata-foot">
+        <button class="btn btn-primary" id="tataSyncBtn">写入塔塔</button>
+        <button class="btn btn-ghost" id="tataRetryBtn" hidden>重试</button>
+        <span class="tata-status" id="tataStatus"></span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="modalOnline" hidden>
+  <div class="modal-box online-modal">
+    <div class="modal-head">
+      <div class="t">网申填写</div>
+      <span class="pill">塔塔字段</span>
+      <span class="hint online-head-hint">独立保存，不写入简历章节</span>
+      <button class="icon-btn x" data-close>×</button>
+    </div>
+    <div class="modal-body online-body">
+      <aside class="online-nav" id="onlineNav"></aside>
+      <main class="online-main">
+        <div class="online-title" id="onlineTitle">基本信息</div>
+        <div class="online-fields" id="onlineFields">
+          <div class="hint">正在读取塔塔模板…</div>
+        </div>
+      </main>
+    </div>
+    <div class="online-foot">
+      <span class="hint" id="onlineStatus">独立保存，不进入简历预览和 DOCX</span>
+      <div class="online-foot-actions">
+        <button class="btn btn-ghost btn-sm" id="onlineExport" type="button">导出 Excel</button>
+        <button class="btn btn-ghost btn-sm" id="onlineImport" type="button">导入 Excel</button>
+        <input type="file" id="onlineImportFile" accept=".xlsx" hidden>
+        <button class="btn btn-ghost btn-sm" id="onlinePrefill" type="button">从当前简历带入</button>
+        <button class="btn btn-ghost btn-sm" id="onlineTata" type="button">同步塔塔</button>
+        <button class="btn btn-primary btn-sm" id="onlineDone" type="button">完成</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="modalLayout" hidden>
+  <div class="modal-box layout-modal">
+    <div class="modal-head">
+      <div class="t">排版总览</div>
+      <span class="pill" id="layoutCount">—</span>
+      <span class="layout-note">拖动章节，右侧实时预览</span>
+      <button class="icon-btn x" data-close>×</button>
+    </div>
+    <div class="modal-body layout-body">
+      <div class="layout-editor">
+        <div class="layout-editor-head">
+          <span>简历结构</span>
+          <span class="hint">基本信息固定在顶部</span>
+        </div>
+        <div class="layout-add-row">
+          <select class="input" id="layoutAddSelect"></select>
+          <button class="btn btn-sm" id="layoutAddBtn" type="button">＋ 加章节</button>
+        </div>
+        <ul class="layout-list" id="layoutList"></ul>
+      </div>
+      <div class="layout-preview">
+        <div class="layout-preview-head">
+          <span>版式预览</span>
+          <span class="hint" id="layoutDesign">—</span>
+        </div>
+        <div class="layout-templates" id="layoutTemplates"></div>
+        <div class="layout-preview-stage" id="layoutPreview"></div>
+      </div>
+    </div>
+    <div class="layout-foot">
+      <span class="hint">拖动或点 ↑↓ 调整顺序；「排除」只影响预览、导出和塔塔同步，不会删除内容；× 才会删除。</span>
+      <button class="btn btn-ghost btn-sm" id="layoutDone">完成</button>
+    </div>
+  </div>
+</div>
+
+<script src="render.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

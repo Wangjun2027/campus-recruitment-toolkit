@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>简历</title>
+<link rel="stylesheet" href="resume.css">
+<style>
+  html { background: #e6e2d9; }
+  @media print { html { background: #fff; } }
+  #root { padding: 0; }
+  .boot { font: 10pt/1.7 "Microsoft YaHei", sans-serif; color: #666; padding: 24mm; }
+</style>
+</head>
+<body class="resume-body">
+<div id="root"><div class="boot">正在排版…</div></div>
+<script src="render.js"></script>
+<script>
+(async () => {
+  const q = new URLSearchParams(location.search);
+  const rid = q.get('id') || '';
+  const design = q.get('design') || '';
+  const root = document.getElementById('root');
+  try {
+    await ResumeKit.load();
+    const res = await fetch(`/api/resumes/${encodeURIComponent(rid)}`, { cache: 'no-store' });
+    if (!res.ok) throw new Error(`读取简历失败：HTTP ${res.status}`);
+    const item = await res.json();
+    const data = item.data || {};
+    if (design) data.design = design;
+    const photo = (data.basics || {}).photo;
+    root.innerHTML = ResumeKit.render(data, {
+      photo: photo ? `/api/resumes/${encodeURIComponent(rid)}/photo?v=${encodeURIComponent(photo)}` : '',
+    });
+    document.title = (data.basics || {}).name || item.name || '简历';
+    document.documentElement.dataset.ready = '1';
+  } catch (err) {
+    root.innerHTML = '';
+    const pre = document.createElement('pre');
+    pre.className = 'boot';
+    pre.style.whiteSpace = 'pre-wrap';
+    pre.textContent = '排版失败：' + (err && err.message ? err.message : err);
+    root.appendChild(pre);
+    document.documentElement.dataset.ready = 'error';
+  }
+})();
+</script>
+</body>
+</html>
