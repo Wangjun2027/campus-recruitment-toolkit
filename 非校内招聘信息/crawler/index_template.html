@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>非校内招聘信息库</title>
+<style>
+:root{
+  --bg:#f6f7f9;--card:#fff;--ink:#15181d;--muted:#6b7280;--line:#e4e7eb;
+  --accent:#1f6feb;--accent-soft:#edf3ff;--tag:#f2f4f7;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);
+  font:14px/1.62 -apple-system,"Segoe UI","Microsoft YaHei",system-ui,sans-serif;
+  -webkit-font-smoothing:antialiased}
+.wrap{max-width:1200px;margin:0 auto;padding:30px 20px 70px}
+h1{font-size:21px;font-weight:650;letter-spacing:.2px;margin:0}
+.sub{color:var(--muted);font-size:12.5px;margin-top:4px}
+.bar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:20px 0 2px}
+.tabs{display:inline-flex;background:#fff;border:1px solid var(--line);border-radius:10px;padding:3px}
+.tab{border:0;background:transparent;padding:6px 18px;border-radius:8px;cursor:pointer;
+  font-size:13.5px;color:var(--muted);transition:.15s}
+.tab.on{background:var(--accent);color:#fff}
+input[type=search],select{border:1px solid var(--line);background:#fff;border-radius:9px;
+  padding:8px 12px;font-size:13px;color:var(--ink);outline:none;transition:.15s}
+input[type=search]{flex:1;min-width:230px}
+input[type=search]:focus,select:focus{border-color:var(--accent);box-shadow:0 0 0 3px #1f6feb14}
+.stat{color:var(--muted);font-size:12.5px;margin-left:auto;white-space:nowrap}
+.card{background:var(--card);border:1px solid var(--line);border-radius:13px;
+  padding:16px 18px 14px;margin-top:12px;transition:border-color .15s,box-shadow .15s}
+.card:hover{border-color:#d3dae4;box-shadow:0 4px 16px rgba(22,34,51,.05)}
+.head{display:flex;gap:9px;align-items:baseline;flex-wrap:wrap}
+.head h2{font-size:15px;font-weight:600;margin:0;line-height:1.5}
+.head a{color:inherit;text-decoration:none}
+.head a:hover{color:var(--accent);text-decoration:underline;text-underline-offset:3px}
+.meta{display:flex;gap:8px;flex-wrap:wrap;margin-top:7px;font-size:11.8px;color:var(--muted)}
+.chip{background:var(--tag);border-radius:999px;padding:1px 9px;line-height:1.7}
+.chip.sch{background:var(--accent-soft);color:#1d4fd0}
+.chip.comp{background:#f5f7fa;color:#374151;max-width:100%;overflow:hidden;
+  text-overflow:ellipsis;white-space:nowrap}
+.chip.cohort.explicit{background:#e8f5ec;color:#17663a}
+.chip.cohort.other{background:#fff1e6;color:#9a4a00}
+table{border-collapse:collapse;width:100%;margin-top:11px;font-size:12.6px}
+th,td{border-bottom:1px solid #eff1f4;padding:7px 8px;text-align:left;vertical-align:top}
+th{color:var(--muted);font-weight:500;background:#fafbfc;white-space:nowrap}
+td.c{white-space:nowrap;color:#4b5563}
+td.maj{color:#374151}
+tbody tr:hover td{background:#fcfdff}
+.body{margin-top:11px;color:#3b4252;font-size:12.7px;white-space:pre-wrap;line-height:1.75;
+  background:#fafbfc;border:1px solid #eff1f4;border-radius:9px;padding:11px 13px;display:none}
+.more{border:0;background:transparent;color:var(--accent);cursor:pointer;font-size:12.4px;
+  padding:0;margin-top:9px}
+.empty{padding:70px 0;text-align:center;color:var(--muted);font-size:13.5px}
+.foot{margin-top:30px;color:var(--muted);font-size:12px;line-height:1.9;border-top:1px solid var(--line);padding-top:14px}
+.jobs-n{color:var(--muted);font-size:11.8px;margin-top:9px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>非校内招聘信息库</h1>
+  <div class="sub" id="sub"></div>
+
+  <div class="bar">
+    <div class="tabs" id="tabs"></div>
+    <input type="search" id="q" placeholder="搜岗位 / 单位 / 专业 / 城市">
+    <select id="school"></select>
+    <select id="kind">
+      <option value="">全部</option>
+      <option value="全职">全职</option>
+      <option value="实习">实习</option>
+      <option value="公告">无岗位表公告</option>
+    </select>
+    <select id="cohort">
+      <option value="current">2027届</option>
+      <option value="other">其他届别</option>
+      <option value="social">社招/不限</option>
+      <option value="all">全部届别</option>
+    </select>
+    <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:#6b7280;cursor:pointer">
+      <input type="checkbox" id="onlyJobs" checked style="accent-color:#1f6feb">只看有岗位的
+    </label>
+    <span class="stat" id="stat"></span>
+  </div>
+
+  <div id="list"></div>
+
+  <div class="foot" id="foot"></div>
+</div>
+
+<script>
+const RAW = /*__DATA__*/{};
+
+const state = {prov: (RAW.provinces && RAW.provinces[0] && RAW.provinces[0].name) || "", school: "", kind: "", cohort: "current", q: "", searchJobsOnly: true, hit: [], shown: 0};
+const CURRENT_COHORT = ((RAW.cohort || {}).cohort) || "2027届";
+document.querySelector('#cohort option[value="current"]').textContent = CURRENT_COHORT;
+
+function esc(s){return String(s == null ? "" : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
+function rows(prov){return (RAW.data && RAW.data[prov]) || [];}
+
+function renderTabs(){
+  const el = document.getElementById("tabs");
+  el.innerHTML = (RAW.provinces || []).map(p =>
+    `<button class="tab ${p.name === state.prov ? "on" : ""}" data-p="${esc(p.name)}">${esc(p.name)}</button>`).join("");
+  el.onclick = e => {
+    const b = e.target.closest(".tab"); if(!b) return;
+    state.prov = b.dataset.p; state.school = ""; state.kind = ""; state.q = "";
+    document.getElementById("q").value = "";
+    renderTabs(); renderSchools(); render();
+  };
+}
+
+function schoolsOf(a){ return (a.schools && a.schools.length) ? a.schools : [a.school]; }
+
+function renderSchools(){
+  const sel = document.getElementById("school");
+  const names = [...new Set(rows(state.prov).flatMap(schoolsOf))].sort();
+  sel.innerHTML = `<option value="">全部学校</option>` + names.map(n =>
+    `<option value="${esc(n)}">${esc(n)}</option>`).join("");
+  sel.value = state.school;
+}
+
+function cohortOk(a){
+  const rc = a.recruit_cohort || "";
+  if(state.cohort === "all") return true;
+  if(state.cohort === "current") return rc === CURRENT_COHORT;
+  if(state.cohort === "other") return rc && rc !== CURRENT_COHORT && rc !== "社招/不限";
+  if(state.cohort === "social") return rc === "社招/不限";
+  return true;
+}
+
+function match(a){
+  if(!cohortOk(a)) return false;
+  if(state.school && !schoolsOf(a).includes(state.school)) return false;
+  if(state.searchJobsOnly && !(a.jobs || []).length) return false;
+  if(state.kind){
+    const js = a.jobs || [];
+    if(state.kind === "公告"){ if(!js.some(j => j.keywords === "公告")) return false; }
+    else if(!js.some(j => (j.keywords || "").includes(state.kind))) return false;
+  }
+  if(state.q){
+    const q = state.q.toLowerCase();
+    const hay = [a.title, a.company, a.school, (a.schools || []).join(" "), a.body,
+      ...(a.jobs || []).flatMap(j => [j.title, j.city, j.salary, j.degree,
+        ...(Array.isArray(j.majors) ? j.majors : [j.majors || ""])])]
+      .join(" ").toLowerCase();
+    if(!hay.includes(q)) return false;
+  }
+  return true;
+}
+
+function clip(s, n){ s = s || ""; return s.length > n ? `<span title="${esc(s)}">${esc(s.slice(0, n))}…</span>` : esc(s); }
+
+function jobTable(a){
+  const js = a.jobs || [];
+  if(!js.length) return "";
+  return `<table><thead><tr><th>岗位</th><th>薪资</th><th>学历</th><th>需求专业</th><th>城市</th><th>人数</th></tr></thead><tbody>` +
+    js.map(j => {
+      const majors = Array.isArray(j.majors) ? j.majors.join("、") : (j.majors || "");
+      return `<tr><td>${esc(j.title)}</td><td class="c">${esc(j.salary)}</td>` +
+        `<td class="c">${esc(j.degree)}</td><td class="maj">${clip(majors, 70)}</td>` +
+        `<td class="c">${clip(j.city, 18)}</td><td class="c">${esc(j.headcount)}</td></tr>`;
+    }).join("") + `</tbody></table>`;
+}
+
+function card(a, i){
+  const sch = schoolsOf(a);
+  const chips = [`<span class="chip sch"${sch.length > 1 ? ` title="${esc(sch.join("、"))}"` : ""}>${esc(sch[0])}${sch.length > 1 ? ` 等${sch.length}校` : ""}</span>`];
+  if(a.company) chips.push(`<span class="chip comp">${esc(a.company)}</span>`);
+  if(a.recruit_cohort){
+    const cls = a.recruit_cohort === CURRENT_COHORT ? "explicit" : "other";
+    chips.push(`<span class="chip cohort ${cls}">${esc(a.recruit_cohort)}</span>`);
+  }
+  if(a.date) chips.push(`<span class="chip">${esc(a.date)}</span>`);
+  if(a.expired) chips.push(`<span class="chip">截止 ${esc(a.expired)}</span>`);
+  if(a.views) chips.push(`<span class="chip">浏览 ${esc(a.views)}</span>`);
+  const n = (a.jobs || []).length;
+  return `<div class="card">
+    <div class="head"><h2><a href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.title || "招聘公告")}</a></h2></div>
+    <div class="meta">${chips.join("")}</div>
+    ${jobTable(a)}
+    ${n ? `<div class="jobs-n">共 ${n} 个岗位</div>` : ""}
+    ${a.body ? `<button class="more" data-i="${i}">查看公告正文</button><div class="body" id="b${i}">${esc(a.body)}</div>` : ""}
+  </div>`;
+}
+
+function render(){
+  const list = document.getElementById("list");
+  const all = rows(state.prov);
+  const hit = all.filter(match);
+  const jobs = hit.reduce((s, a) => s + (a.jobs || []).length, 0);
+  const prov = (RAW.provinces || []).find(p => p.name === state.prov) || {};
+  document.getElementById("stat").textContent =
+    `${hit.length} 条公告 / ${jobs} 个岗位（${CURRENT_COHORT} ${hit.filter(a => a.recruit_cohort === CURRENT_COHORT).length} 条；本省共 ${all.length} 条）`;
+  const cohort = RAW.cohort || {};
+  const cohortText = cohort.cohort
+    ? `当前届别：${cohort.cohort}　抓取窗口 ${cohort.window_start} ~ ${cohort.window_end}　`
+    : "";
+  document.getElementById("sub").textContent =
+    cohortText + `数据更新：${prov.updated_at || "-"}　生成：${RAW.generated_at || "-"}`;
+  if(!hit.length){
+    list.innerHTML = `<div class="empty">没有匹配的招聘信息</div>`;
+    document.getElementById("foot").innerHTML = footText();
+    return;
+  }
+  state.hit = hit;
+  state.shown = Math.min(hit.length, 60);
+  list.innerHTML = hit.slice(0, state.shown).map(card).join("") + moreHtml(hit.length);
+  document.getElementById("foot").innerHTML = footText();
+}
+
+function moreHtml(total){
+  return total > 60
+    ? `<div style="text-align:center;margin-top:18px"><button class="more" id="moreBtn">加载更多（已显示 ${state.shown} / ${total}）</button></div>`
+    : "";
+}
+
+function appendMore(){
+  const list = document.getElementById("list");
+  const hit = state.hit || [];
+  const from = state.shown, to = Math.min(hit.length, state.shown + 60);
+  if(from >= to) return;
+  const tmp = document.createElement("div");
+  tmp.innerHTML = hit.slice(from, to).map((a, k) => card(a, from + k)).join("");
+  const btn = document.getElementById("moreBtn");
+  while(tmp.firstChild) list.insertBefore(tmp.firstChild, btn ? btn.parentNode : null);
+  state.shown = to;
+  if(btn){
+    btn.textContent = to < hit.length ? `加载更多（已显示 ${to} / ${hit.length}）` : "已全部显示";
+    if(to >= hit.length) btn.disabled = true;
+  }
+}
+
+function footText(){
+  const pend = (RAW.pending || {})[state.prov] || [];
+  return `<div>只收企业直接发布在就业网上的招聘公告（不含宣讲会 / 双选会，那两类在各省宣讲会项目里）。</div>` +
+    `<div>岗位字段：岗位名 / 薪资 / 学历 / 需求专业 / 城市 / 人数；无岗位表的公告整篇作为一条记录保留，正文可展开。</div>` +
+    `<div>届别口径：标题/正文/岗位字段写明届别的按写明算；没有写的按发布日期归入对应届别。</div>` +
+    `<div>勾掉「只看有岗位的」可以看到没有岗位表的公告（整篇正文当一条记录），以及正文是图片、只剩标题和原文链接的公告。</div>` +
+    (pend.length ? `<div>暂未接入（平台列表由前端异步加载，接口待定位）：${esc(pend.join("、"))}</div>` : "");
+}
+
+document.getElementById("q").addEventListener("input", e => { state.q = e.target.value.trim(); render(); });
+document.getElementById("school").addEventListener("change", e => { state.school = e.target.value; render(); });
+document.getElementById("kind").addEventListener("change", e => { state.kind = e.target.value; render(); });
+document.getElementById("cohort").addEventListener("change", e => { state.cohort = e.target.value; render(); });
+document.getElementById("onlyJobs").addEventListener("change", e => { state.searchJobsOnly = e.target.checked; render(); });
+
+document.getElementById("list").addEventListener("click", e => {
+  if(e.target.closest("#moreBtn")){ appendMore(); return; }
+  const b = e.target.closest(".more"); if(!b) return;
+  const box = document.getElementById("b" + b.dataset.i);
+  if(!box) return;
+  const on = box.style.display === "block";
+  box.style.display = on ? "none" : "block";
+  b.textContent = on ? "查看公告正文" : "收起正文";
+});
+
+renderTabs(); renderSchools(); render();
+</script>
+</body>
+</html>

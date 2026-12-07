@@ -1,0 +1,881 @@
+<!DOCTYPE html>
+<html>
+<head>
+	<meta http-equiv="X-UA-Compatible" content="IE=edge" />
+	<meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
+	<title>华中科技大学就业信息网</title>
+	<meta name="keywords" content="华中科技大学就业信息网,招聘信息,招聘会,宣讲会,空中宣讲会,实习信息,公招信息,基层就业,就业指导,就业政策,生涯规划,生源信息" />
+	<meta name="description" content="华中科技大学就业指导与服务中心负责全校学生就业指导、服务和培训等相关工作。中心的工作理念是：坚持“四个服务”，落实立德树人根本任务，传承红色基因，立足“双一流”建设总体目标，以更高质量、更加卓越、更有理想为战略导向，努力培养德智体美劳全面发展，具有家国情怀和国际竞争力的高素质创新人才和领导者。" />
+	<link rel="stylesheet" type="text/css" href="/css/index.css">
+	<link rel="stylesheet" href="/css/stylecms.css">
+	<link rel="stylesheet" type="text/css" href="/css/font-awesome.min.css">
+	<link rel="stylesheet" type="text/css" href="/css/page1.css">
+	<script type="text/javascript" src="/js/jquery-3.3.1.min.js"></script>
+	<script type="text/javascript" src="/js/responsiveslides.min.js"></script>
+	<script type="text/javascript" src="/js/schedule.js"></script>
+	<script type="text/javascript" src="/js/base.js"></script>
+	<script type="text/javascript">
+		function Tabs1(tabobj, obj) {
+			var tablist = $("#" + tabobj).children();
+			//alert(tablist.length);
+			for (i = 0; i < tablist.length; i++) {
+				//alert(tablist[i].id+"==="+obj.parentNode.id);
+				if (tablist[i].id == obj.parentNode.id) {
+					$("#" + tabobj + "_" + i).attr("class", "l");
+					$("#" + tabobj + "_" + i+" div").attr("class", "on");
+					$("#" + tabobj + "_box_" + i).show();
+				} else {
+					$("#" + tabobj + "_" + i).attr("class", "n");
+					$("#" + tabobj + "_" + i+" div").attr("class", "off");
+					$("#" + tabobj + "_box_" + i).hide();
+				}
+			}
+		}
+	</script>
+</head>
+
+<body>
+<div class="header"><!-- 头部栏 -->
+	<div class="hd-a wp flex mobCopy">
+
+		<div class="btn-link ">
+			<div class="links">
+				<a href="/login" target="_blank">在校生/教职工登录</a>
+
+				<a href="/login" target="_blank">单位用户登录/注册</a>
+			</div>
+		</div>
+
+		<div class="topr flex">
+			<div class="search ">
+				<form action="/searchAll.do"  id="au2a" name="au2a" onsubmit="return  _nl_ys_check()" style="display: inline">
+					<input type="hidden" id="lucenenewssearchkey1049819" name="lucenenewssearchkey" value="">
+					<input type="hidden" id="_lucenesearchtype1049819" name="_lucenesearchtype" value="1">
+					<input type="hidden" id="searchScope1049819" name="searchScope" value="0">
+					<input type="hidden" name="range" id="range" value="1">
+					<input type="hidden" name="order" id="range" value="0">
+					<div class="serinp"><input type="text" class="inp" name="q" id="searchText"></div>
+					<div class="serbtn"><i class="swiper-icons swi-sousuo"></i><input type="submit" class="sub" value=""></div>
+				</form>
+			</div>
+		</div>
+	</div>
+
+	<!-- 主导航 -->
+	<div class="hd-b wp pore">
+		<div class="logo flex-v-center">
+			<!-- 网站logo图片地址请在本组件"内容配置-网站logo"处填写 -->
+			<a href="#" title="华中科技大学主站2022"><img src="/images/logo1.png"></a>
+		</div>
+		<ul class="flex hd-nav ">
+			<li> <a href="/">首  页</a> </li>
+			<li>
+				<a href="/login">在 校 生</a>
+				<div class="sub-nav ">
+					<div class="sub-nav-h ">
+						<a href="/xjssd123123/index.htm">招聘会</a>
+						<a href="/zpxx123123/index.htm">招聘信息</a>
+						<a href="/jyzd123123/index.htm">生涯规划</a>
+						<a href="/jyzc123123/index.htm">就业政策</a>
+						<a href="/bszn123123/index.htm">办事指南</a>
+						<a href="/cyxz/index.htm">常用下载</a>
+
+						<!--						&lt;!&ndash; 宣讲会 &ndash;&gt;-->
+						<!--						<a href="/xjssd123123/index.htm">招聘会</a>-->
+						<!--						-->
+						<!--						&lt;!&ndash; 招聘信息&ndash;&gt;-->
+						<!--						<a href="/zpxx123123/index.htm">招聘信息</a>-->
+						<!--						-->
+						<!--						&lt;!&ndash; 就业指导&ndash;&gt;-->
+						<!--						<a href="/jyzd123123/index.htm">生涯规划</a>-->
+						<!--						-->
+						<!--						&lt;!&ndash; 就业政策&ndash;&gt;-->
+						<!--						<a href="/jyzc123123/index.htm">就业政策</a>-->
+						<!--						-->
+						<!--						&lt;!&ndash; 办事指南&ndash;&gt;-->
+						<!--						<a href="/bszn123123/index.htm">办事指南</a>-->
+						<!--						-->
+						<!--						&lt;!&ndash; 常用下载&ndash;&gt;-->
+						<!--						<a href="/cyxz/index.htm">常用下载</a>-->
+						<!--						-->
+					</div>
+				</div>
+			</li>
+
+			<li> <a href="/login">单位用户</a>
+				<div class="sub-nav ">
+					<div class="sub-nav-h ">
+						<!-- 本科生生源概况-->
+						<a href="/bjssygk23213.htm">华中科技大学2027届毕业生生源信息</a>
+						<a href="/dwbszn213/index.htm">办事指南</a>
+						<a href="/zpdwjj213.htm">宣讲会预约流程</a>
+						<a href="/zpcdjj1232132.htm">招聘场地简介</a>
+						<a href="/download/260457.htm">就业系统使用指南</a>
+						<a href="/cjwt.htm">常见问题</a>
+					</div>
+					<!--					<div class="sub-nav-h ">-->
+					<!--						&lt;!&ndash; 本科生生源概况&ndash;&gt;-->
+					<!--						<a href="/bjssygk23213.htm">华中科技大学2027届毕业生生源信息</a>-->
+					<!--						-->
+
+					<!--						&lt;!&ndash; 办事指南&ndash;&gt;-->
+					<!--						<a href="/dwbszn213/index.htm">办事指南</a>-->
+					<!--						-->
+
+					<!--						&lt;!&ndash; 宣讲会预约流程&ndash;&gt;-->
+					<!--						<a href="/zpdwjj213.htm">宣讲会预约流程</a>-->
+					<!--						-->
+
+					<!--						&lt;!&ndash; 招聘场地简介&ndash;&gt;-->
+					<!--						<a href="/zpcdjj1232132.htm">招聘场地简介</a>-->
+					<!--						-->
+
+					<!--						&lt;!&ndash; 就业系统使用指南&ndash;&gt;-->
+					<!--						<a href="http://job.hust.edu.cn/download/260457.htm">就业系统使用指南</a>-->
+					<!--						-->
+
+					<!--						&lt;!&ndash; 常见问题&ndash;&gt;-->
+					<!--						<a href="/cjwt.htm">常见问题</a>-->
+					<!--						-->
+					<!--					</div>-->
+				</div>
+			</li>
+
+
+			<li> <a href="/login">教 职 工</a></li>
+
+			<li> <a href="/jyzd123123/index.htm">生涯规划</a>
+				<div class="sub-nav ">
+					<div class="sub-nav-h ">
+						<a href="/xxtg123/index.htm">信息提供</a>
+						<a href="/zycp123/index.htm">职业测评</a>
+						<a href="/sykc123/index.htm">生涯课程</a>
+						<a href="/syfd123/index.htm">生涯辅导</a>
+						<a href="/syzj123/index.htm">生涯讲座</a>
+						<a href="/sysj123/index.htm">生涯实践</a>
+						<a href="/dzgzxyddfq123/index.htm">到祖国最需要的地方去</a>
+						<a href="/jydx123/index.htm">就业典型</a>
+
+						<!--						&lt;!&ndash; 信息提供&ndash;&gt;-->
+						<!--						<a href=""></a>-->
+						<!--						-->
+						<!--						&lt;!&ndash; 职业评测&ndash;&gt;-->
+						<!--						<a href="/zypc213/index.htm">职业评测</a>-->
+						<!--						-->
+						<!--						&lt;!&ndash; 生涯课程&ndash;&gt;-->
+						<!--						<a href=""></a>-->
+						<!--						-->
+						<!--						&lt;!&ndash; 生涯辅导&ndash;&gt;-->
+						<!--						<a href=""></a>-->
+						<!--						-->
+						<!--						&lt;!&ndash; 生涯讲座&ndash;&gt;-->
+						<!--						<a href=""></a>-->
+						<!--						-->
+						<!--						&lt;!&ndash; 生涯实践&ndash;&gt;-->
+						<!--						<a href=""></a>-->
+						<!--						-->
+						<!--						&lt;!&ndash; 到祖国最需要的地方去&ndash;&gt;-->
+						<!--						<a href=""></a>-->
+						<!--						-->
+						<!--						&lt;!&ndash; 	就业典型&ndash;&gt;-->
+						<!--						<a href=""></a>-->
+						<!--						-->
+					</div>
+				</div>
+			</li>
+
+			<li> <a href="/bjssygk23213.htm">生源信息</a></li>
+
+			<li> <a href="/bszn123123.htm">办事指南</a>
+				<div class="sub-nav ">
+					<div class="sub-nav-h ">
+						<a href="/bszn123123.htm" target="_blank">在校生办事指南</a>
+						<a href="/dwbszn213/index.htm" target="_blank">单位用户办事指南</a>
+					</div>
+				</div>
+			</li>
+			<li> <a href="/gywm123.htm">关于我们</a></li>
+		</ul>
+	</div>
+</div>
+
+
+<!--<div id="hd01" class="header">-->
+<!--	&lt;!&ndash; 顶部 &ndash;&gt;-->
+<!--	<div class="top clearfix">-->
+<!--		<p class="L-float">欢迎您访问华中科技大学大学生就业信息网</p>-->
+<!--		<p class="R-float">-->
+<!--			<a href="#">设为首页</a><span>|</span>-->
+<!--			<a href="#">收藏本站</a><span>|</span>-->
+<!--			<a href="/gywm123.jspx">关于我们</a>-->
+<!--		</p>-->
+<!--	</div>-->
+<!--	<div class="main">-->
+<!--		&lt;!&ndash; 标志 &ndash;&gt;-->
+<!--		<div class="logo">-->
+<!--			<a href="/"><img src="/images/logo.png" alt="华中科技大学大学生就业信息网"/></a>-->
+<!--		</div>-->
+<!--		&lt;!&ndash; 搜索 &ndash;&gt;-->
+<!--		<form action="/searchAll.do" target="_blank">-->
+<!--		<div class="search">-->
+<!--			<input name="q" type="text" value="请输入关键词" onfocus="if(this.value=='请输入关键词')this.value=''" onblur="if(this.value=='')this.value='请输入关键词'" maxlength="50" autocomplete="off"/>-->
+<!--			<input type="submit" value="查询"/>-->
+<!--		</div>-->
+<!--		</form>-->
+<!--		<div class="scan"><img src="/images/QR-code.png" alt=""/></div>-->
+<!--		<div class="clear"></div>-->
+<!--	</div>-->
+<!--	&lt;!&ndash; 导航 &ndash;&gt;-->
+<!--	<ul class="clearfix nav">-->
+<!--		<li class="student">-->
+<!--			<div class="item">-->
+<!--				<h3>在校生</h3>-->
+<!--				<img src="/images/icon_01.png"/>-->
+<!--				<p style="padding-top:20px;"><a href="/logins.jspx">统一身份认证</a></p>-->
+<!--			</div>-->
+<!--			<ul class="clearfix nav-1">-->
+<!--				<li>-->
+<!--				&lt;!&ndash; 宣讲会 &ndash;&gt;-->
+<!--					<div class="item"><span>●</span><a href="/xjssd123123/index.htm">招聘会</a></div>-->
+<!--				-->
+<!--					<ul class="clearfix nav-2">-->
+<!--					&lt;!&ndash; 宣讲会信息 &ndash;&gt;-->
+<!--						<li><div class="item"><span>●</span><a href="/searchJob.do?type=0&fbsj=0">招聘会</a></div></li>-->
+<!--					-->
+<!--					&lt;!&ndash; 医科宣讲会信息&ndash;&gt;-->
+<!--						<li><div class="item"><span>●</span><a href="/searchJob.do?type=1&fbsj=0">医科招聘会</a></div></li>-->
+<!--						-->
+<!--					&lt;!&ndash; 空中宣讲会&ndash;&gt;-->
+<!--						<li><div class="item"><span>●</span><a href=""></a></div></li>-->
+<!--					-->
+<!--					</ul>-->
+<!--				</li>-->
+<!--				<li>-->
+<!--				&lt;!&ndash; 招聘信息&ndash;&gt;-->
+<!--					<div class="item"><span>●</span><a href="/zpxx123123/index.htm">招聘信息</a></div>-->
+<!--				-->
+<!--					<ul class="clearfix nav-2">-->
+<!--				&lt;!&ndash; 招聘信息&ndash;&gt;-->
+<!--						<li><div class="item"><span>●</span><a href="/searchJob.do?type=2&fbsj=">招聘信息</a></div></li>-->
+<!--				-->
+<!--				&lt;!&ndash; 医科招聘信息&ndash;&gt;-->
+<!--						<li><div class="item"><span>●</span><a href="/searchJob.do?type=3&fbsj=">医科招聘信息</a></div></li>-->
+<!--				-->
+<!--				&lt;!&ndash; 实习生招聘信息&ndash;&gt;-->
+<!--						<li><div class="item"><span>●</span><a href="/searchJob.do?type=4&fbsj=">实习生信息</a></div></li>-->
+<!--				-->
+<!--					</ul>-->
+<!--				</li>-->
+<!--				<li>-->
+<!--				&lt;!&ndash; 就业指导&ndash;&gt;-->
+<!--					<div class="item"><span>●</span><a href="/jyzd123123/index.htm">生涯规划</a></div>-->
+<!--				-->
+<!--					<ul class="clearfix nav-2">-->
+<!--						&lt;!&ndash; 信息提供&ndash;&gt;-->
+<!--						<li><div class="item"><span>●</span><a href=""></a></div></li>-->
+<!--						-->
+<!--						&lt;!&ndash; 职业评测&ndash;&gt;-->
+<!--						<li><div class="item"><span>●</span><a href="/zypc213/index.htm">职业评测</a></div></li>-->
+<!--						-->
+<!--						&lt;!&ndash; 生涯课程&ndash;&gt;-->
+<!--						<li><div class="item"><span>●</span><a href=""></a></div></li>-->
+<!--						-->
+<!--						&lt;!&ndash; 生涯辅导&ndash;&gt;-->
+<!--						<li><div class="item"><span>●</span><a href=""></a></div></li>-->
+<!--						-->
+<!--						&lt;!&ndash; 生涯讲座&ndash;&gt;-->
+<!--						<li><div class="item"><span>●</span><a href=""></a></div></li>-->
+<!--						-->
+<!--						&lt;!&ndash; 生涯实践&ndash;&gt;-->
+<!--						<li><div class="item"><span>●</span><a href=""></a></div></li>-->
+<!--						-->
+<!--						&lt;!&ndash; 到祖国最需要的地方去&ndash;&gt;-->
+<!--						<li><div class="item"><span>●</span><a href=""></a></div></li>-->
+<!--						-->
+<!--						&lt;!&ndash; 	就业典型&ndash;&gt;-->
+<!--						<li><div class="item"><span>●</span><a href=""></a></div></li>-->
+<!--						-->
+<!--				&lt;!&ndash; 预约职业咨询&ndash;&gt;-->
+<!--						<li><div class="item"><span>●</span><a href="http://job.hust.edu.cn/notice/319215.htm">预约职业咨询</a></div></li>-->
+<!--				-->
+<!--				&lt;!&ndash; 就业导报&ndash;&gt;	-->
+<!--						<li><div class="item"><span>●</span><a href="/jydb12312312/index.htm">就业导报</a></div></li>-->
+<!--				-->
+<!--				&lt;!&ndash; 求职技巧&ndash;&gt;	-->
+<!--						<li><div class="item"><span>●</span><a href="/qzjj123/index.htm">求职技巧</a></div></li>-->
+<!--				-->
+<!--				&lt;!&ndash; 访谈实录&ndash;&gt;-->
+<!--						<li><div class="item"><span>●</span><a href="/ftsl123/index.htm">访谈实录</a></div></li>-->
+<!--				-->
+
+<!--				</ul>-->
+<!--				</li>-->
+<!--				<li>-->
+<!--				&lt;!&ndash; 就业政策&ndash;&gt;-->
+<!--					<div class="item"><span>●</span><a href="/jyzc123123/index.htm">就业政策</a></div>-->
+<!--				-->
+<!--					<ul class="clearfix nav-2">-->
+<!--				&lt;!&ndash; 国家政策&ndash;&gt;-->
+<!--						<li><div class="item"><span>●</span><a href="/gjzc123/index.htm">国家政策</a></div></li>-->
+<!--				-->
+<!--				&lt;!&ndash; 地方政策&ndash;&gt;-->
+<!--						<li><div class="item"><span>●</span><a href="/dfzc123/index.htm">地方政策</a></div></li>-->
+<!--				-->
+<!--				&lt;!&ndash; 学校政策&ndash;&gt;-->
+<!--						<li><div class="item"><span>●</span><a href="/xxzc123/index.htm">学校政策</a></div></li>-->
+<!--				-->
+<!--					</ul>-->
+<!--				</li>-->
+<!--				&lt;!&ndash; 办事指南&ndash;&gt;-->
+<!--				<li><div class="item"><span>●</span><a href="/bszn123123/index.htm">办事指南</a></div></li>-->
+<!--				-->
+<!--				&lt;!&ndash; 常用下载&ndash;&gt;-->
+<!--				<li><div class="item"><span>●</span><a href="/cyxz/index.htm">常用下载</a></div></li>-->
+<!--				-->
+<!--			</ul>-->
+<!--		</li>-->
+<!--		<li class="enterprise">-->
+<!--			<div class="item">-->
+<!--			&lt;!&ndash; 用户单位&ndash;&gt;-->
+<!--				<h3>单位用户</h3>-->
+<!--			-->
+<!--				<img src="/images/icon_02.png"/>-->
+<!--				<p><a href="/member/index.jspx">登 录</a><a href="/register.jspx">立即注册</a></p>-->
+<!--			</div>-->
+<!--			<ul class="clearfix nav-1">-->
+<!--				-->
+<!--				&lt;!&ndash; 本科生生源概况&ndash;&gt;-->
+<!--						<li><div class="item"><span>●</span><a href="/bjssygk23213.htm">华中科技大学2027届毕业生生源信息</a></div></li>-->
+<!--				-->
+<!--				-->
+<!--                                &lt;!&ndash; 办事指南&ndash;&gt;-->
+<!--				<li><div class="item"><span>●</span><a href="/dwbszn213/index.htm">办事指南</a></div></li>-->
+<!--				-->
+<!--				&lt;!&ndash; 招聘流程&ndash;&gt;-->
+<!--				<li><div class="item"><span>●</span><a href="/zpdwjj213.htm">宣讲会预约流程</a></div></li>-->
+<!--				-->
+<!--				&lt;!&ndash; 招聘场地简介&ndash;&gt;-->
+<!--				<li><div class="item"><span>●</span><a href="/zpcdjj1232132.htm">招聘场地简介</a></div></li>-->
+<!--				-->
+<!--				&lt;!&ndash; 就业系统使用指南&ndash;&gt;-->
+<!--				<li><div class="item"><span>●</span><a href="http://job.hust.edu.cn/download/260457.htm">就业系统使用指南</a></div></li>-->
+<!--				-->
+<!--                                &lt;!&ndash; 常见问题&ndash;&gt;-->
+<!--				<li><div class="item"><span>●</span><a href="/cjwt.htm">常见问题</a></div></li>-->
+<!--				-->
+<!--			</ul>-->
+<!--		</li>-->
+<!--		<li class="teacher">-->
+<!--			<div class="item">-->
+<!--				<h3>教职工</h3>-->
+<!--				<img src="/images/icon_01.png"/>-->
+<!--				<p style="padding-top:20px;"><a href="/logins.jspx">统一身份认证</a></p>-->
+<!--				-->
+<!--			</div>-->
+<!--		</li>-->
+<!--	</ul>-->
+<!--</div>--><!-- 头部 -->
+
+<div class="bg bgimg" style="background-image: url(/images/szdwbg.jpg);"></div>
+<div class="pagewp pore zi3 flex-v-center">
+	<div class="txt">
+		<h4><em class="bel">Job Posting</em><span>招聘信息</span></h4>
+	</div>
+	<div class="posi">
+		<a href="/">首页</a> &gt;
+		<a href="/zxs123/index.htm">在校生</a> &gt;
+		<a href="/zpxx123123/index.htm">招聘信息</a>
+	</div>
+</div>
+
+<!-- 内容 -->
+<div class="nymain nytzgg  overhide">
+	<div class="wp">
+		
+<div class="nyleft l" style="visibility: visible; animation-name:;" >
+					
+		  <!-- 招聘信息   左边菜单-->
+		<!-- 招聘信息-->
+		<div class="left_menus flex">
+			<span>招聘信息</span><i class="swiper-icons swi-downb trans"></i>
+		</div>
+		<ul class="nyleftList">
+			<!-- 招聘信息-->
+			<li><a href="/searchJob.do?type=2&fbsj=">招聘信息<i><svg version="1.1" x="0px" y="0px" viewBox="0 0 18.4 15" style="enable-background:new 0 0 18.4 15;" xml:space="preserve"><path d="M10.9,14.9c-0.2,0-0.5-0.1-0.6-0.3C10.1,14.5,10,14.2,10,14c0-0.2,0.1-0.5,0.3-0.6l4.9-4.9H1c-0.5,0-0.9-0.4-0.9-0.9c0-0.5,0.4-0.9,0.9-0.9h14.2l-5-5C10.1,1.5,10,1.3,10,1c0-0.2,0.1-0.5,0.3-0.6c0.2-0.2,0.4-0.3,0.6-0.3c0.2,0,0.5,0.1,0.6,0.3L18,6.9c0.2,0.2,0.3,0.4,0.3,0.7c0,0.2-0.1,0.5-0.3,0.7l-6.4,6.4C11.4,14.8,11.2,14.9,10.9,14.9z"></path></svg></i></a></li>
+			<!-- 基层就业 -->
+			<li><a href="/searchJob.do?type=6&fbsj=">基层就业<i><svg version="1.1" x="0px" y="0px" viewBox="0 0 18.4 15" style="enable-background:new 0 0 18.4 15;" xml:space="preserve"><path d="M10.9,14.9c-0.2,0-0.5-0.1-0.6-0.3C10.1,14.5,10,14.2,10,14c0-0.2,0.1-0.5,0.3-0.6l4.9-4.9H1c-0.5,0-0.9-0.4-0.9-0.9c0-0.5,0.4-0.9,0.9-0.9h14.2l-5-5C10.1,1.5,10,1.3,10,1c0-0.2,0.1-0.5,0.3-0.6c0.2-0.2,0.4-0.3,0.6-0.3c0.2,0,0.5,0.1,0.6,0.3L18,6.9c0.2,0.2,0.3,0.4,0.3,0.7c0,0.2-0.1,0.5-0.3,0.7l-6.4,6.4C11.4,14.8,11.2,14.9,10.9,14.9z"></path></svg></i></a></li>
+			<!-- 医科招聘信息-->
+			<li><a href="/searchJob.do?type=3&fbsj=">医科招聘信息<i><svg version="1.1" x="0px" y="0px" viewBox="0 0 18.4 15" style="enable-background:new 0 0 18.4 15;" xml:space="preserve"><path d="M10.9,14.9c-0.2,0-0.5-0.1-0.6-0.3C10.1,14.5,10,14.2,10,14c0-0.2,0.1-0.5,0.3-0.6l4.9-4.9H1c-0.5,0-0.9-0.4-0.9-0.9c0-0.5,0.4-0.9,0.9-0.9h14.2l-5-5C10.1,1.5,10,1.3,10,1c0-0.2,0.1-0.5,0.3-0.6c0.2-0.2,0.4-0.3,0.6-0.3c0.2,0,0.5,0.1,0.6,0.3L18,6.9c0.2,0.2,0.3,0.4,0.3,0.7c0,0.2-0.1,0.5-0.3,0.7l-6.4,6.4C11.4,14.8,11.2,14.9,10.9,14.9z"></path></svg></i></a></li>
+			<!-- 实习生招聘信息-->
+			<li><a href="/searchJob.do?type=4&fbsj=">实习生信息<i><svg version="1.1" x="0px" y="0px" viewBox="0 0 18.4 15" style="enable-background:new 0 0 18.4 15;" xml:space="preserve"><path d="M10.9,14.9c-0.2,0-0.5-0.1-0.6-0.3C10.1,14.5,10,14.2,10,14c0-0.2,0.1-0.5,0.3-0.6l4.9-4.9H1c-0.5,0-0.9-0.4-0.9-0.9c0-0.5,0.4-0.9,0.9-0.9h14.2l-5-5C10.1,1.5,10,1.3,10,1c0-0.2,0.1-0.5,0.3-0.6c0.2-0.2,0.4-0.3,0.6-0.3c0.2,0,0.5,0.1,0.6,0.3L18,6.9c0.2,0.2,0.3,0.4,0.3,0.7c0,0.2-0.1,0.5-0.3,0.7l-6.4,6.4C11.4,14.8,11.2,14.9,10.9,14.9z"></path></svg></i></a></li>
+
+		</ul>
+						          					
+				</div>
+		<div class="nyright r">
+
+			<div class="zzlist">
+				<dl style="margin-bottom: 5px">
+					<dt><span>招聘信息</span></dt>
+				</dl>
+			</div>
+			<ul class="nytzlist wow">
+				<li>
+					<h4><a href="/zpinfo1/2470000.htm">长江证券2027届校园招聘</a>
+					</h4><time>[2026-11-20]</time>
+				</li>
+				<li>
+					<h4><a href="/zpinfo1/2469999.htm">海尔全球AI研究院2027届全球校园招聘正式启动</a>
+					</h4><time>[2026-11-20]</time>
+				</li>
+				<li>
+					<h4><a href="/zpinfo1/2469997.htm">江苏财会职业学院2026年长期公开招聘高层次人才公告</a>
+					</h4><time>[2026-11-20]</time>
+				</li>
+				<li>
+					<h4><a href="/zpinfo1/2469762.htm">电商独角兽-掌上先机/慧策-校园招聘</a>
+					</h4><time>[2026-11-20]</time>
+				</li>
+				<li>
+					<h4><a href="/jcfw/2469996.htm">关于查询辽宁省2027年度定向选调应届优秀大学毕业生笔试成绩的通</a>
+					</h4><time>[2026-11-20]</time>
+				</li>
+				<li>
+					<h4><a href="/zpinfo1/2469995.htm">宿迁市宿豫区教育系统公开招聘教育人才26名（事业编制）</a>
+					</h4><time>[2026-11-19]</time>
+				</li>
+				<li>
+					<h4><a href="/zpinfo1/2469937.htm">浙江大学杭州国际科创中心2026全球人才招聘</a>
+					</h4><time>[2026-11-19]</time>
+				</li>
+				<li>
+					<h4><a href="/zpinfo1/2469935.htm">湖南未来教育校招公告（首年15万保薪）</a>
+					</h4><time>[2026-11-19]</time>
+				</li>
+				<li>
+					<h4><a href="/zpinfo1/2469771.htm">虹科2027届秋季校园招聘补录</a>
+					</h4><time>[2026-11-19]</time>
+				</li>
+				<li>
+					<h4><a href="/zpinfo1/2469763.htm">山东省农村信用社联合社2027年度信息科技类应届毕业生招聘</a>
+					</h4><time>[2026-11-19]</time>
+				</li>
+				<li>
+					<h4><a href="/zpinfo1/2469768.htm">晓禾教育2026年秋季校园招聘</a>
+					</h4><time>[2026-11-19]</time>
+				</li>
+				<li>
+					<h4><a href="/zpinfo1/2469767.htm">聚光成储  步履昇辉 | 东方日升2027届全球校园招聘</a>
+					</h4><time>[2026-11-19]</time>
+				</li>
+				<li>
+					<h4><a href="/zpinfo1/2469503.htm">中国科学技术大学诚聘特任副研究员（特任高级工程师）暨博士后</a>
+					</h4><time>[2026-11-19]</time>
+				</li>
+				<li>
+					<h4><a href="/zpinfo1/2469766.htm">北京鉴知技术有限公司2027年校园招聘</a>
+					</h4><time>[2026-11-19]</time>
+				</li>
+				<li>
+					<h4><a href="/zpinfo1/2469494.htm">成都安可提科技有限公司校园招聘</a>
+					</h4><time>[2026-11-19]</time>
+				</li>
+				<li>
+					<h4><a href="/zpinfo1/2469764.htm">杭州市地铁集团“创造营计划”2027届管培生招聘公告</a>
+					</h4><time>[2026-11-19]</time>
+				</li>
+				<li>
+					<h4><a href="/zpinfo1/2469760.htm">贵州航天凯山石油仪器有限公司2026届-2027届校招</a>
+					</h4><time>[2026-11-18]</time>
+				</li>
+				<li>
+					<h4><a href="/zpinfo1/2469759.htm">石头科技27届校招简章</a>
+					</h4><time>[2026-11-18]</time>
+				</li>
+				<li>
+					<h4><a href="/zpinfo1/2469758.htm">广东农信2027年度校园招聘公告</a>
+					</h4><time>[2026-11-18]</time>
+				</li>
+				<li>
+					<h4><a href="/zpinfo1/2469757.htm">北京城市排水集团有限责任公司（含北京子公司） 2027年校园</a>
+					</h4><time>[2026-11-18]</time>
+				</li>
+			</ul>
+
+			<div class="pages">
+				<ul class="pagination" style="width:100%; text-align:right;">
+					共45443条记录&nbsp;&nbsp;
+<a href="index.htm">首页</a>&nbsp;&nbsp;
+上一页
+			
+				 <li  class="active"><a>1</a></li>
+									<li><a href="index_2.htm">2</a></li>
+									<li><a href="index_3.htm">3</a></li>
+									<li  class="active"><a href="index_4.htm">...</a></li>
+				 <li><a href="index_2273.htm">2273</a></li>
+<a href="index_2.htm">下一页</a>&nbsp;&nbsp;
+<a href="index_2273.htm">末页</a>
+
+
+
+
+
+
+
+
+
+
+				</ul>
+			</div>
+		</div>
+
+<!--<div class="plate list R-float">-->
+
+<!--			-->
+<!--			<div class="plate-body">-->
+<!--				<ul class="info clearfix">-->
+<!--					-->
+<!--					<li>-->
+<!--					-->
+<!--						<img src="/images/sml-dot.jpg" />-->
+<!--						<p>-->
+<!--							<a href="/zpinfo1/2470000.htm" class=''>长江证券2027届校园招聘</a>-->
+<!--							<span>[2026-11-20]</span>-->
+<!--						</p>-->
+<!--						-->
+<!--					</li>-->
+<!--					-->
+<!--					<li>-->
+<!--					-->
+<!--						<img src="/images/sml-dot.jpg" />-->
+<!--						<p>-->
+<!--							<a href="/zpinfo1/2469999.htm" class=''>海尔全球AI研究院2027届全球校园招聘正式启动</a>-->
+<!--							<span>[2026-11-20]</span>-->
+<!--						</p>-->
+<!--						-->
+<!--					</li>-->
+<!--					-->
+<!--					<li>-->
+<!--					-->
+<!--						<img src="/images/sml-dot.jpg" />-->
+<!--						<p>-->
+<!--							<a href="/zpinfo1/2469997.htm" class=''>江苏财会职业学院2026年长期公开招聘高层次人才公告</a>-->
+<!--							<span>[2026-11-20]</span>-->
+<!--						</p>-->
+<!--						-->
+<!--					</li>-->
+<!--					-->
+<!--					<li>-->
+<!--					-->
+<!--						<img src="/images/sml-dot.jpg" />-->
+<!--						<p>-->
+<!--							<a href="/zpinfo1/2469762.htm" class=''>电商独角兽-掌上先机/慧策-校园招聘</a>-->
+<!--							<span>[2026-11-20]</span>-->
+<!--						</p>-->
+<!--						-->
+<!--					</li>-->
+<!--					-->
+<!--					<li>-->
+<!--					-->
+<!--						<img src="/images/sml-dot.jpg" />-->
+<!--						<p>-->
+<!--							<a href="/jcfw/2469996.htm" class=''>关于查询辽宁省2027年度定向选调应届优秀大学毕业生笔试成绩的通</a>-->
+<!--							<span>[2026-11-20]</span>-->
+<!--						</p>-->
+<!--						-->
+<!--					</li>-->
+<!--					-->
+<!--					<li>-->
+<!--					-->
+<!--						<img src="/images/sml-dot.jpg" />-->
+<!--						<p>-->
+<!--							<a href="/zpinfo1/2469995.htm" class=''>宿迁市宿豫区教育系统公开招聘教育人才26名（事业编制）</a>-->
+<!--							<span>[2026-11-19]</span>-->
+<!--						</p>-->
+<!--						-->
+<!--					</li>-->
+<!--					-->
+<!--					<li>-->
+<!--					-->
+<!--						<img src="/images/sml-dot.jpg" />-->
+<!--						<p>-->
+<!--							<a href="/zpinfo1/2469937.htm" class=''>浙江大学杭州国际科创中心2026全球人才招聘</a>-->
+<!--							<span>[2026-11-19]</span>-->
+<!--						</p>-->
+<!--						-->
+<!--					</li>-->
+<!--					-->
+<!--					<li>-->
+<!--					-->
+<!--						<img src="/images/sml-dot.jpg" />-->
+<!--						<p>-->
+<!--							<a href="/zpinfo1/2469935.htm" class=''>湖南未来教育校招公告（首年15万保薪）</a>-->
+<!--							<span>[2026-11-19]</span>-->
+<!--						</p>-->
+<!--						-->
+<!--					</li>-->
+<!--					-->
+<!--					<li>-->
+<!--					-->
+<!--						<img src="/images/sml-dot.jpg" />-->
+<!--						<p>-->
+<!--							<a href="/zpinfo1/2469771.htm" class=''>虹科2027届秋季校园招聘补录</a>-->
+<!--							<span>[2026-11-19]</span>-->
+<!--						</p>-->
+<!--						-->
+<!--					</li>-->
+<!--					-->
+<!--					<li>-->
+<!--					-->
+<!--						<img src="/images/sml-dot.jpg" />-->
+<!--						<p>-->
+<!--							<a href="/zpinfo1/2469763.htm" class=''>山东省农村信用社联合社2027年度信息科技类应届毕业生招聘</a>-->
+<!--							<span>[2026-11-19]</span>-->
+<!--						</p>-->
+<!--						-->
+<!--					</li>-->
+<!--					-->
+<!--					<li>-->
+<!--					-->
+<!--						<img src="/images/sml-dot.jpg" />-->
+<!--						<p>-->
+<!--							<a href="/zpinfo1/2469768.htm" class=''>晓禾教育2026年秋季校园招聘</a>-->
+<!--							<span>[2026-11-19]</span>-->
+<!--						</p>-->
+<!--						-->
+<!--					</li>-->
+<!--					-->
+<!--					<li>-->
+<!--					-->
+<!--						<img src="/images/sml-dot.jpg" />-->
+<!--						<p>-->
+<!--							<a href="/zpinfo1/2469767.htm" class=''>聚光成储  步履昇辉 | 东方日升2027届全球校园招聘</a>-->
+<!--							<span>[2026-11-19]</span>-->
+<!--						</p>-->
+<!--						-->
+<!--					</li>-->
+<!--					-->
+<!--					<li>-->
+<!--					-->
+<!--						<img src="/images/sml-dot.jpg" />-->
+<!--						<p>-->
+<!--							<a href="/zpinfo1/2469503.htm" class=''>中国科学技术大学诚聘特任副研究员（特任高级工程师）暨博士后</a>-->
+<!--							<span>[2026-11-19]</span>-->
+<!--						</p>-->
+<!--						-->
+<!--					</li>-->
+<!--					-->
+<!--					<li>-->
+<!--					-->
+<!--						<img src="/images/sml-dot.jpg" />-->
+<!--						<p>-->
+<!--							<a href="/zpinfo1/2469766.htm" class=''>北京鉴知技术有限公司2027年校园招聘</a>-->
+<!--							<span>[2026-11-19]</span>-->
+<!--						</p>-->
+<!--						-->
+<!--					</li>-->
+<!--					-->
+<!--					<li>-->
+<!--					-->
+<!--						<img src="/images/sml-dot.jpg" />-->
+<!--						<p>-->
+<!--							<a href="/zpinfo1/2469494.htm" class=''>成都安可提科技有限公司校园招聘</a>-->
+<!--							<span>[2026-11-19]</span>-->
+<!--						</p>-->
+<!--						-->
+<!--					</li>-->
+<!--					-->
+<!--					<li>-->
+<!--					-->
+<!--						<img src="/images/sml-dot.jpg" />-->
+<!--						<p>-->
+<!--							<a href="/zpinfo1/2469764.htm" class=''>杭州市地铁集团“创造营计划”2027届管培生招聘公告</a>-->
+<!--							<span>[2026-11-19]</span>-->
+<!--						</p>-->
+<!--						-->
+<!--					</li>-->
+<!--					-->
+<!--					<li>-->
+<!--					-->
+<!--						<img src="/images/sml-dot.jpg" />-->
+<!--						<p>-->
+<!--							<a href="/zpinfo1/2469760.htm" class=''>贵州航天凯山石油仪器有限公司2026届-2027届校招</a>-->
+<!--							<span>[2026-11-18]</span>-->
+<!--						</p>-->
+<!--						-->
+<!--					</li>-->
+<!--					-->
+<!--					<li>-->
+<!--					-->
+<!--						<img src="/images/sml-dot.jpg" />-->
+<!--						<p>-->
+<!--							<a href="/zpinfo1/2469759.htm" class=''>石头科技27届校招简章</a>-->
+<!--							<span>[2026-11-18]</span>-->
+<!--						</p>-->
+<!--						-->
+<!--					</li>-->
+<!--					-->
+<!--					<li>-->
+<!--					-->
+<!--						<img src="/images/sml-dot.jpg" />-->
+<!--						<p>-->
+<!--							<a href="/zpinfo1/2469758.htm" class=''>广东农信2027年度校园招聘公告</a>-->
+<!--							<span>[2026-11-18]</span>-->
+<!--						</p>-->
+<!--						-->
+<!--					</li>-->
+<!--					-->
+<!--					<li>-->
+<!--					-->
+<!--						<img src="/images/sml-dot.jpg" />-->
+<!--						<p>-->
+<!--							<a href="/zpinfo1/2469757.htm" class=''>北京城市排水集团有限责任公司（含北京子公司） 2027年校园</a>-->
+<!--							<span>[2026-11-18]</span>-->
+<!--						</p>-->
+<!--						-->
+<!--					</li>-->
+<!--					-->
+<!--					</ul>-->
+<!--				<ul class="pagination" style="width:100%; text-align:right;">-->
+<!--					共45443条记录&nbsp;&nbsp;
+<a href="index.htm">首页</a>&nbsp;&nbsp;
+上一页
+			
+				 <li  class="active"><a>1</a></li>
+									<li><a href="index_2.htm">2</a></li>
+									<li><a href="index_3.htm">3</a></li>
+									<li  class="active"><a href="index_4.htm">...</a></li>
+				 <li><a href="index_2273.htm">2273</a></li>
+<a href="index_2.htm">下一页</a>&nbsp;&nbsp;
+<a href="index_2273.htm">末页</a>
+
+
+
+
+
+
+
+
+
+-->
+<!--				</ul>-->
+<!--			</div>-->
+<!--			-->
+<!--		</div>-->
+<!--		<div class="clear"></div>-->
+	</div>
+</div>
+<!-- 内容 -->
+<!-- 尾部 -->
+<div class="footer clearfix">
+	<div class="up">
+		<div class="main" style="overflow: hidden;">
+			<div class="logo">
+				<img src='/images/logo1.png'/>
+			</div>
+			<div class="list" style="width:400px;">
+				<ul>
+					<li>就业指导与服务中心</li>
+					<li>工作日 上午：08：00~12：00 下午：14：30~17：30</li>
+					<li>用人单位服务：  027-87542328、87543914</li>
+					<li>学生事务咨询：  027-87541745</li>
+					<li>传  真：  027-87559426   邮  箱：  job@hust.edu.cn</li>
+					<li>地  址：  大学生活动中心A座一楼</li>
+				</ul>
+			</div>
+			<div class="list" style="width:400px;">
+				<ul>
+					<li>医科办公室</li>
+					<li>工作日 上午：08：00~12：00 下午：14：30~17：30</li>
+					<li>电  话：  027-83692913</li>
+					<li>传  真：  027-83692924</li>
+					<li>邮  箱：  tjjyb@126.com</li>
+					<li>地  址：  医学院行政楼三楼307室</li>
+				</ul>
+			</div>
+			<div class="weixin">
+				<img src="/images/QR-code.png">
+				<p>华中科技大学<br>就业指导与服务中心</p>
+			</div>
+
+		</div>
+	</div>
+	<div class="down">
+
+		<div class="main" style="overflow: hidden;">
+			<div style="float:left">
+				版权所有 © 华中科技大学就业指导与服务中心
+			</div>
+			<div style="float:right">
+				技术支持：武汉金教信息技术有限公司
+			</div>
+		</div>
+	</div>
+</div>
+
+<!--<div id="ft01" class="footer">-->
+<!--	<div class="contact">-->
+<!--		<div class="foot">-->
+<!--			<div class="unit">-->
+<!--				<h2>大学生就业指导中心</h2>-->
+<!--				<p>-->
+<!--					<span>工作日</span>-->
+<!--					<span>上午：</span>08：00~12：00-->
+<!--					<span>下午：</span>14：30~17：30-->
+<!--				</p>-->
+<!--				<p><span>电&nbsp;&nbsp;话：</span>&nbsp;&nbsp;027-87542328、87543914</p>-->
+<!--				<p><span>邮&nbsp;&nbsp;箱：</span>&nbsp;&nbsp;job@hust.edu.cn</p>-->
+<!--				<p><span>地&nbsp;&nbsp;址：</span>&nbsp;&nbsp;大学生活动中心A座一楼</p>-->
+<!--			</div>-->
+<!--			<div class="unit"></div>-->
+<!--			<div class="unit">-->
+<!--				<h2>医科办公室</h2>-->
+<!--				<p>-->
+<!--					<span>工作日</span>-->
+<!--					<span>上午：</span>08：00~12：00-->
+<!--					<span>下午：</span>14：30~17：30-->
+<!--				</p>-->
+<!--				<p>-->
+<!--					<span>电&nbsp;&nbsp;话：</span>&nbsp;&nbsp;027-83692913-->
+<!--					<span>传&nbsp;&nbsp;真：</span>&nbsp;&nbsp;027-83692924-->
+<!--				</p>-->
+<!--				<p><span>邮&nbsp;&nbsp;箱：</span>&nbsp;&nbsp;tjjyb@126.com</p>-->
+<!--				<p><span>地&nbsp;&nbsp;址：</span>&nbsp;&nbsp;医学院办公楼三楼302室</p>-->
+<!--			</div>-->
+<!--			<div class="clear"></div>-->
+<!--		</div>-->
+<!--	</div>-->
+<!--	<div class="copyright">-->
+<!--		<div class="foot">-->
+<!--			<p class="support">-->
+<!--				大学生就业管理系统 | -->
+<!--				<a href="/admin/cms/index.do">管理</a><br>-->
+<!--				技术支持：武汉金教信息技术有限公司-->
+<!--			</p>-->
+<!--			<p class="ownership">-->
+<!--				-->
+<!--				版权所有 © 华中科技大学就业指导中心 -->
+<!--			</p>-->
+<!--			<div class="clear"></div>-->
+<!--		</div>-->
+<!--	</div>-->
+<!--</div>--><!-- 尾部 -->
+
+<script>
+	$(function(){
+		$('#totop').click(function(){
+			$("html,body").stop().animate({scrollTop: 0});
+		});
+	});
+</script>
+<script>
+	var _hmt = _hmt || [];
+	(function() {
+		var hm = document.createElement("script");
+		hm.src = "https://hm.baidu.com/hm.js?d776a6ba4e29b544e77078167dd2344b";
+		var s = document.getElementsByTagName("script")[0];
+		s.parentNode.insertBefore(hm, s);
+	})();
+</script>
+</body>
+</html>
