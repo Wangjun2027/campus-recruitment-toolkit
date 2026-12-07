@@ -1,5 +1,7 @@
 # 就业工具链
 
+[![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/License-PolyForm%20Noncommercial%201.0.0-blue.svg)](LICENSE)
+
 校招岗位采集与简历投递的一套本地工具：三省（湖南 / 湖北 / 江西）高校就业网的宣讲会、双选会、校内岗位、非校内招聘公告爬虫，加上一个跑在本机的简历工作台。
 
 **授权：PolyForm Noncommercial License 1.0.0（SPDX：`PolyForm-Noncommercial-1.0.0`），仅限非商业用途。** 完整条款见 [LICENSE](LICENSE)。白话版：个人学习、研究、自用求职，以及慈善、教育、公立科研、公共卫生、环保、政府机构使用都可以；企业内部生产经营、付费服务与 SaaS、倒卖抓取数据不行，商业授权需另行联系作者。
