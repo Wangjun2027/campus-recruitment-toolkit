@@ -1,0 +1,19 @@
+# 运行产物（每次刷新重新生成，不入库）
+data.json
+failed.json
+index.html
+*.tmp
+.crawler.lock
+run.log
+run.log.*
+
+# 构建产物
+dist/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# 测试与缓存
+.pytest_cache/
