@@ -2,7 +2,7 @@
 """湖北高校校内岗位爬虫入口。
 
 抓取、合并、原子写、单实例锁、备份与页面渲染的实现都在
-``<仓库根目录>\\jobkit\\campus.py``，三个省共用一份；本文件只把省份配置传进去。
+``jobkit\\campus.py``，三个省共用一份；本文件只把省份配置传进去。
 入口命令保持不变：``python crawler.py --whu-pages 4``。
 """
 from __future__ import annotations

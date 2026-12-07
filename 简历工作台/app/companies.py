@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """公司维度的读写：从岗位库索引取公司身份与画像，并做跨校岗位合并。
 
-岗位库索引由 `<仓库根目录>\\jobkit` 构建（`python -m jobkit.build`），产物是
+岗位库索引由 `<仓库根目录>\jobkit` 构建（`python -m jobkit.build`），产物是
 `岗位库/companies.json`；同目录的 `companies-lite.json` 是只含公司画像与
 publish_id 的轻量投影，工作台读它（40MB → 10MB 量级）。
 这里只读索引，不重复实现去重与归一——两套规则各写一份，迟早会给出两个不同的

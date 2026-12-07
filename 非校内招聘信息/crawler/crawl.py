@@ -2177,7 +2177,7 @@ def _start_log():
 
 
 def update_jobkit_index() -> bool:
-    """跑完更新 <仓库根目录>\\岗位库\\companies.json（工作台公司画像/国企分类依赖它）。"""
+    """跑完更新 <仓库根目录>\岗位库\\companies.json（工作台公司画像/国企分类依赖它）。"""
     cmd = [sys.executable, "-m", "jobkit.build", "--no-page"]
     print("\n更新岗位库索引：" + " ".join(cmd))
     try:

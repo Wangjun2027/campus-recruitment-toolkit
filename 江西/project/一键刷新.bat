@@ -4,7 +4,7 @@ title Campus Talk Crawler - Jiangxi
 chcp 65001 >nul
 
 set "PY="
-set "VENV=<仓库根目录>\简历工作台\.venv\Scripts\python.exe"
+set "VENV=%~dp0..\..\简历工作台\.venv\Scripts\python.exe"
 if exist "%VENV%" set "PY=%VENV%"
 if not defined PY (
     where python >nul 2>nul

@@ -2,7 +2,7 @@
 chcp 65001 >nul
 setlocal
 cd /d "%~dp0"
-set "PY=<仓库根目录>\简历工作台\.venv\Scripts\python.exe"
+set "PY=%~dp0..\简历工作台\.venv\Scripts\python.exe"
 if not exist "%PY%" set "PY=python"
 echo 正在刷新非校内招聘信息库...
 "%PY%" "crawler\crawl.py" %*
