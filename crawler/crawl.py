@@ -87,6 +87,7 @@ from jobkit.expiry import drop_expired  # noqa: E402
 from jobkit.fsutil import (  # noqa: E402
     FileLock, atomic_write_json, atomic_write_text, backup_json,
 )
+from salary_fallback import extract_salary  # noqa: E402  正文叙述式薪资兜底
 
 LOCK_PATH = os.path.join(ROOT, ".crawler.lock")
 LOG_PATH = os.path.join(ROOT, "run.log")
@@ -1482,6 +1483,9 @@ def refine_jobs(jobs, body):
             m = KV["salary"].search(body)
             if m:
                 j["salary"] = m.group(1).strip()
+            else:
+                # 叙述式公告：『薪酬』小标题下写“本科5500元/月，硕士6500元/月”
+                j["salary"] = extract_salary(body)
         if not (j.get("city") or "").strip():
             m = KV["city"].search(body)
             if m:
