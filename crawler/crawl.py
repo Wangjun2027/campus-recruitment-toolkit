@@ -1340,6 +1340,14 @@ def crawl_school(src, cutoff, max_pages, failed=None):
 # ---------------------------------------------------------------- 正文补学历/专业
 
 DEGREE_WORDS = ("博士研究生", "博士", "硕士研究生", "硕士", "研究生", "本科", "大专", "专科")
+# 城市名被表头错位写进 majors 时用来剔除
+_CITY_WORDS = {
+    "北京", "上海", "天津", "重庆", "广州", "深圳", "杭州", "南京", "武汉", "成都",
+    "西安", "长沙", "郑州", "合肥", "济南", "青岛", "苏州", "无锡", "宁波", "厦门",
+    "福州", "南昌", "昆明", "贵阳", "南宁", "海口", "太原", "石家庄", "沈阳", "大连",
+    "长春", "哈尔滨", "兰州", "银川", "西宁", "乌鲁木齐", "拉萨", "呼和浩特",
+    "佛山", "东莞", "珠海", "中山", "惠州", "汕头", "全国",
+}
 KV = {
     "name": re.compile(r"(?:职位名称|岗位名称|招聘职位|招聘岗位|岗位名称及要求)[\s】」』]*[:：]"),
     "salary": re.compile(r"(?:薪资范围|薪资待遇|薪酬待遇|薪资|月薪|年薪)[\s】」』]*[:：]\s*([^\n]{1,40})"),
@@ -1490,6 +1498,12 @@ def refine_jobs(jobs, body):
             m = KV["city"].search(body)
             if m:
                 j["city"] = m.group(1).strip()
+        # 表头错位时“工作地点/城市”列会串进专业，城市名不是专业，直接剔掉
+        majors = j.get("majors") or []
+        if majors:
+            kept = [m for m in majors if m not in _CITY_WORDS and not re.fullmatch(r"[\u4e00-\u9fa5]{2,4}市", m)]
+            if len(kept) != len(majors):
+                j["majors"] = kept
         out.append(j)
     return out
 
