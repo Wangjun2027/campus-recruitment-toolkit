@@ -1,0 +1,9 @@
+[tool.ruff]
+target-version = "py310"
+line-length = 120
+exclude = ["dist", "data.json", "index.html"]
+
+[tool.ruff.lint]
+# 只检查会直接导致运行错误的未定义/重复定义名字；
+# 标题清洗的大量正则和中文注释不适合用 E501 之类的规则强行卡。
+select = ["F821", "F811", "F822"]

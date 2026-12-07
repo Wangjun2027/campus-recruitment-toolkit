@@ -1,0 +1,568 @@
+# -*- coding: utf-8 -*-
+"""
+高校校招宣讲会 / 双选会聚合爬虫
+架构：配置驱动 + 引擎插件 + 多进程并发
+加新学校：跑 `python detector.py <URL>` 探测，然后在 config.py 加一行（宣讲会 + 双选会各一行）
+"""
+
+import os
+import re
+import sys
+import csv
+import time
+import shutil
+import random
+import atexit
+import logging
+import argparse
+import traceback
+from datetime import datetime
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from multiprocessing import cpu_count
+
+try:
+    from playwright.sync_api import sync_playwright
+except ImportError:  # 纯逻辑回归测试不需要浏览器内核，缺依赖时不要让 import 就失败
+    sync_playwright = None
+
+from config import (SCHOOLS, MAX_PAGES, MAX_DAYS_FUTURE, RETRY_ON_ERROR,
+                    CONCURRENCY, REQUEST_DELAY, DEBUG_DUMP, HEADLESS,
+                    PAGE_WAIT_MS, ITEMS_PER_PAGE, SITE_URL)
+from engines import ENGINES
+from crawler_core.merge import merge_failed, merge_rows
+from crawler_core.records import _norm_time, clean_name, guess_year, parse_records
+from crawler_core.render import build_dist as _build_dist
+from crawler_core.render import gen_html as _gen_html
+from crawler_core.storage import _load_json, _write_json, _write_text
+
+# ---------------- 路径（跨平台，不写死盘符） ----------------
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DEBUG_DIR = os.path.join(BASE_DIR, "debug")
+if DEBUG_DUMP:
+    try:
+        os.makedirs(DEBUG_DIR, exist_ok=True)
+    except OSError:
+        # debug/ 被同名文件占用时不让整个程序在导入阶段崩掉
+        pass
+
+# ---------------- UA 池 ----------------
+UA_POOL = [
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 Edg/120.0.0.0",
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:121.0) Gecko/20100101 Firefox/121.0",
+]
+
+# ---------------- 日志 ----------------
+# Windows 多进程用 spawn，子进程会重新 import 本模块。“清空旧日志”和绑定文件处理器
+# 只在主进程 main() 里做一次；worker 子进程只追加、不清空。
+log = logging.getLogger("crawler")
+_LOG_FMT = logging.Formatter("%(asctime)s [%(levelname)s] %(message)s")
+_LOG_PATH = os.path.join(BASE_DIR, "run.log")
+
+
+def _attach_file_handler():
+    if not any(isinstance(h, logging.FileHandler) for h in log.handlers):
+        fh = logging.FileHandler(_LOG_PATH, encoding="utf-8")
+        fh.setFormatter(_LOG_FMT)
+        log.addHandler(fh)
+    log.setLevel(logging.INFO)
+
+
+def _attach_console_handler():
+    # Windows 用 spawn 启动子进程，子进程会重新 import 本模块，父进程的控制台处理器不会被继承；
+    # 只在 worker 里加文件处理器会导致整场爬取在控制台一片空白。这里统一补上。
+    if not any(isinstance(h, logging.StreamHandler) and not isinstance(h, logging.FileHandler)
+               for h in log.handlers):
+        sh = logging.StreamHandler(sys.stdout)
+        sh.setFormatter(_LOG_FMT)
+        log.addHandler(sh)
+    log.setLevel(logging.INFO)
+
+
+def setup_logging(reset=False):
+    # 保留上一次运行日志：长期使用时排查“上一次为什么失败”往往比本次日志更有用。
+    if reset and os.path.exists(_LOG_PATH) and os.path.getsize(_LOG_PATH) > 0:
+        try:
+            shutil.copy2(_LOG_PATH, _LOG_PATH + ".1")
+        except OSError:
+            pass
+    if reset:
+        with open(_LOG_PATH, "w", encoding="utf-8"):
+            pass
+    _attach_file_handler()
+    _attach_console_handler()
+
+
+# ---------------- 单实例锁 ----------------
+# 同一目录同时跑两个爬虫会互相覆盖 data.json / index.html / dist，甚至把 run.log 清空。
+# 用操作系统文件锁保证同一时间只有一个实例；进程退出（含崩溃）时锁由系统自动释放。
+_LOCK_FILE = os.path.join(BASE_DIR, ".crawler.lock")
+_LOCK_HANDLE = None
+
+
+def _acquire_lock():
+    global _LOCK_HANDLE
+    try:
+        f = open(_LOCK_FILE, "a+b")
+        # a+b 模式下 tell() 初始值不可靠，用 SEEK_END 判断文件是否为空
+        f.seek(0, os.SEEK_END)
+        if f.tell() == 0:
+            f.write(b"0")
+            f.flush()
+        f.seek(0)
+        if os.name == "nt":
+            import msvcrt
+            try:
+                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError:
+                f.close()
+                return False
+        _LOCK_HANDLE = f
+        return True
+    except OSError:
+        # 锁文件所在目录不可写等极端情况：不阻断正常爬取
+        return True
+
+
+def _release_lock():
+    global _LOCK_HANDLE
+    f, _LOCK_HANDLE = _LOCK_HANDLE, None
+    if not f:
+        return
+    try:
+        if os.name == "nt":
+            import msvcrt
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+    except OSError:
+        pass
+    try:
+        f.close()
+    except OSError:
+        pass
+
+
+atexit.register(_release_lock)
+
+
+# ---------------- 单校爬取（worker 进程内调用） ----------------
+_WORKER_STATE = {"pw": None, "browser": None, "launch_error": ""}
+
+
+def _launch_browser(pw):
+    """按 msedge → chrome → 自带 chromium 顺序启动，全部失败才抛异常。"""
+    last = None
+    for channel in ("msedge", "chrome", None):
+        try:
+            if channel:
+                return pw.chromium.launch(headless=HEADLESS, channel=channel)
+            return pw.chromium.launch(headless=HEADLESS)
+        except Exception as e:  # 装没装 Edge/Chrome 是环境差异，不是业务错误
+            last = e
+    raise RuntimeError(f"无法启动浏览器（msedge / chrome / chromium 均失败）: {last}")
+
+
+def _ensure_browser():
+    """复用同一进程里的 Playwright 与浏览器，避免每所学校都冷启动一次。"""
+    if _WORKER_STATE["launch_error"]:
+        raise RuntimeError(_WORKER_STATE["launch_error"])
+    if sync_playwright is None:
+        raise RuntimeError("未安装 playwright，无法抓取：pip install playwright && playwright install chromium")
+    browser = _WORKER_STATE["browser"]
+    if browser and browser.is_connected():
+        return browser
+    if _WORKER_STATE["pw"] is None:
+        _WORKER_STATE["pw"] = sync_playwright().start()
+    try:
+        _WORKER_STATE["browser"] = _launch_browser(_WORKER_STATE["pw"])
+    except Exception as e:
+        _WORKER_STATE["launch_error"] = str(e)
+        raise
+    return _WORKER_STATE["browser"]
+
+
+def _close_worker():
+    browser, pw = _WORKER_STATE.get("browser"), _WORKER_STATE.get("pw")
+    _WORKER_STATE["browser"] = _WORKER_STATE["pw"] = None
+    try:
+        if browser:
+            browser.close()
+    except Exception:
+        pass
+    try:
+        if pw:
+            pw.stop()
+    except Exception:
+        pass
+
+
+atexit.register(_close_worker)
+
+
+def _init_worker():
+    """进程池初始化：补上子进程的日志处理器（父进程的 handler 不会被 spawn 继承）。"""
+    _attach_file_handler()
+    _attach_console_handler()
+
+
+# ---------------- 单校爬取（worker 进程内调用） ----------------
+def _result_error(msg):
+    return {"rows": [], "status": "error", "error": msg,
+            "raw_total": 0, "pages": 0, "empty_reason": ""}
+
+
+def _crawl_once(school, engine, url):
+    """跑一遍完整分页。返回 (记录列表, 原始条目数, 翻到第几页)。"""
+    browser = _ensure_browser()
+    ua = random.choice(UA_POOL)
+    ctx = browser.new_context(user_agent=ua, viewport={"width": 1366, "height": 900})
+    rows, raw_total, pages = [], 0, 0
+    try:
+        page = ctx.new_page()
+        page.goto(url, wait_until="domcontentloaded", timeout=20000)
+        try:
+            page.wait_for_load_state("networkidle", timeout=6000)
+        except Exception:
+            pass
+        page.wait_for_timeout(PAGE_WAIT_MS)
+
+        if DEBUG_DUMP:
+            try:
+                safe = re.sub(r"[\\/:*?\"<>|]", "_", school["name"])
+                with open(os.path.join(DEBUG_DIR, f"{safe}_p1.html"), "w", encoding="utf-8") as f:
+                    f.write(page.content())
+            except Exception:
+                pass
+
+        seen = set()
+        empty_streak = 0
+
+        for pg in range(1, MAX_PAGES + 1):
+            raw_items = engine["extract"](page)
+            raw_total += len(raw_items)
+            pages = pg
+            records = parse_records(raw_items, school)
+
+            valid = 0
+            for r in records:
+                key = (r["name"], r["date"], r["time"])
+                if key in seen:
+                    continue
+                seen.add(key)
+                rows.append(r)
+                valid += 1
+
+            if valid == 0:
+                empty_streak += 1
+                if empty_streak >= 2:
+                    break
+            else:
+                empty_streak = 0
+
+            if not engine["next"](page):
+                break
+    finally:
+        try:
+            ctx.close()
+        except Exception:
+            pass
+    return rows, raw_total, pages
+
+
+def _classify_result(school, rows, raw_total):
+    """把单校抓取结果归类。抽到 0 条时，只有显式 allow_empty 的来源才视为正常空列表。"""
+    if rows:
+        return "ok", ""
+    if raw_total == 0:
+        if school.get("allow_empty"):
+            return "empty", "该来源当前没有记录（allow_empty）"
+        return "suspect", "一条都没抽取到（可能是空列表，也可能页面改版/选择器失效/需要登录）"
+    return "empty", f"抽取 {raw_total} 条，0 条落在未来 {MAX_DAYS_FUTURE} 天窗口内"
+
+
+def crawl_school(school):
+    """爬一所学校。返回 dict，不向外抛异常，保证单校失败不影响整批。
+
+    status: ok（有数据）/ empty（无未来场次或确认空列表）/ suspect（一条都没抽到）/ error（异常）
+    """
+    _attach_file_handler()
+    _attach_console_handler()
+    t0 = time.time()
+
+    try:
+        name = school["name"]
+        engine_key = school["engine"]
+        base = school["base"]
+        list_path = school["list_path"]
+    except KeyError as e:
+        return _result_error(f"配置缺少字段: {e}")
+
+    engine = ENGINES.get(engine_key)
+    if not engine:
+        return _result_error(f"未知引擎: {engine_key}")
+
+    url = base.rstrip("/") + list_path
+    # 礼貌延迟放在请求之前：同一 worker 里相邻两所学校的请求才会有间隔。
+    # 原来放在函数末尾，请求早已结束，对降低请求频率没有任何作用。
+    time.sleep(random.uniform(0.5, REQUEST_DELAY))
+    log.info(f"爬 {name} ...")
+
+    last_err = None
+    tb = ""
+    for attempt in range(1, RETRY_ON_ERROR + 1):
+        try:
+            rows, raw_total, pages = _crawl_once(school, engine, url)
+        except Exception as e:
+            last_err = e
+            tb = traceback.format_exc()
+            log.warning(f"  {name} 第 {attempt}/{RETRY_ON_ERROR} 次失败: {type(e).__name__}: {e}")
+            if attempt < RETRY_ON_ERROR:
+                time.sleep(2 * attempt)
+            continue
+
+        elapsed = time.time() - t0
+        status, reason = _classify_result(school, rows, raw_total)
+        log.info(f"  {name} 完成: {len(rows)} 条 / 原始 {raw_total} 条 / {pages} 页, {elapsed:.1f}s")
+        return {"rows": rows, "status": status, "error": "",
+                "raw_total": raw_total, "pages": pages, "empty_reason": reason}
+
+    log.error(f"  {name} 失败: {type(last_err).__name__}: {last_err}\n{tb}")
+    return {"rows": [], "status": "error", "error": f"{type(last_err).__name__}: {last_err}",
+            "raw_total": 0, "pages": 0, "empty_reason": ""}
+
+
+# ---------------- HTML 输出 ----------------
+TEMPLATE_PATH = os.path.join(BASE_DIR, "templates", "index.html")
+
+
+def _load_template():
+    try:
+        with open(TEMPLATE_PATH, encoding="utf-8") as f:
+            return f.read()
+    except OSError as e:
+        raise RuntimeError(f"缺少页面模板 {TEMPLATE_PATH}: {e}") from e
+
+
+HTML_TEMPLATE = _load_template()
+
+
+def gen_html(rows, updated_at):
+    return _gen_html(rows, updated_at, HTML_TEMPLATE, ITEMS_PER_PAGE)
+
+
+# ---------------- 公开静态部署产物（dist/） ----------------
+DIST_DIR = os.path.join(BASE_DIR, "dist")
+
+
+def build_dist(html, rows, updated_iso):
+    return _build_dist(html, rows, updated_iso, DIST_DIR, SITE_URL, BASE_DIR)
+
+
+# ---------------- 主流程 ----------------
+
+
+def validate_settings():
+    """校验 config.py 里的全局参数，避免 0 页、0 次重试这类配置把整批跑成空结果。"""
+    problems = []
+    for name, value, minimum in (
+            ("MAX_PAGES", MAX_PAGES, 1), ("RETRY_ON_ERROR", RETRY_ON_ERROR, 1),
+            ("CONCURRENCY", CONCURRENCY, 1), ("ITEMS_PER_PAGE", ITEMS_PER_PAGE, 1),
+            ("PAGE_WAIT_MS", PAGE_WAIT_MS, 0), ("MAX_DAYS_FUTURE", MAX_DAYS_FUTURE, 1)):
+        if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+            problems.append(f"{name} 必须是 >= {minimum} 的整数（当前 {value!r}）")
+    if isinstance(REQUEST_DELAY, bool) or not isinstance(REQUEST_DELAY, (int, float)) \
+            or REQUEST_DELAY < 0:
+        problems.append(f"REQUEST_DELAY 必须是非负数（当前 {REQUEST_DELAY!r}）")
+    return problems
+
+
+def validate_schools(schools):
+    """在启动浏览器之前校验配置，把 KeyError / 拼错的引擎挡在门外。"""
+    problems = []
+    seen = set()
+    for i, s in enumerate(schools, 1):
+        if not isinstance(s, dict):
+            problems.append(f"第 {i} 项不是字典: {s!r}")
+            continue
+        missing = [k for k in ("name", "base", "list_path", "engine")
+                   if not isinstance(s.get(k), str) or not s.get(k).strip()]
+        if missing:
+            problems.append(f"第 {i} 项缺少字段或不是字符串: {', '.join(missing)}")
+            continue
+        name = s["name"].strip()
+        if name in seen:
+            problems.append(f"名称重复: {name}")
+        seen.add(name)
+        if not s["base"].startswith(("http://", "https://")):
+            problems.append(f"{name}: base 必须以 http(s):// 开头")
+        if not s["list_path"].startswith("/"):
+            problems.append(f"{name}: list_path 必须以 / 开头")
+        if s["engine"] not in ENGINES:
+            problems.append(f"{name}: 未知引擎 {s['engine']}，可选: {sorted(ENGINES)}")
+    return problems
+
+
+def main():
+    parser = argparse.ArgumentParser(description="高校校招宣讲会 / 双选会聚合爬虫")
+    parser.add_argument("--retry-failed", action="store_true", help="只重试上次失败的学校")
+    parser.add_argument("--only", metavar="关键词", help="只爬名称包含该关键词的学校（调试用）")
+    parser.add_argument("--export-csv", action="store_true", help="额外导出 CSV")
+    args = parser.parse_args()
+
+    # 先抢锁再清日志：否则第二个实例会把正在运行的那个实例的 run.log 截断
+    if not _acquire_lock():
+        print("另一个爬虫实例正在运行（.crawler.lock），本次退出，避免两个进程互相覆盖数据。")
+        return 3
+
+    setup_logging(reset=True)
+    log.info("=" * 50)
+    log.info("开始爬取")
+
+    problems = validate_settings()
+    if problems:
+        for p in problems:
+            log.error(f"配置错误: {p}")
+        log.error("全局参数有误，已中止（未启动浏览器）")
+        return 2
+
+    failed_path = os.path.join(BASE_DIR, "failed.json")
+    failed_prev = _load_json(failed_path, {})
+    if not isinstance(failed_prev, dict):
+        failed_prev = {}
+
+    if args.only:
+        targets = [s for s in SCHOOLS if args.only in s["name"]]
+        if not targets:
+            log.error(f"--only “{args.only}” 没有匹配到任何学校")
+            return 2
+        log.info(f"只爬 {len(targets)} 所: {', '.join(s['name'] for s in targets)}")
+    elif args.retry_failed:
+        if not failed_prev:
+            log.info("上次运行没有失败的学校，无需重试")
+            return 0
+        targets = [s for s in SCHOOLS if s["name"] in failed_prev]
+        if not targets:
+            log.info("failed.json 里的学校已不在 SCHOOLS 配置中，清空后退出")
+            _write_json(failed_path, {})
+            return 0
+        log.info(f"重试 {len(targets)} 所上次失败的学校")
+    else:
+        targets = SCHOOLS
+
+    if not targets:
+        log.info("没有匹配的学校，结束")
+        return 0
+
+    problems = validate_schools(targets)
+    if problems:
+        for p in problems:
+            log.error(f"配置错误: {p}")
+        log.error("配置有误，已中止（未启动浏览器）")
+        return 2
+
+    full_run = not (args.only or args.retry_failed)
+    n_workers = min(CONCURRENCY, len(targets), cpu_count())
+    log.info(f"并发数: {n_workers}")
+
+    results = {}
+    if n_workers <= 1:
+        for school in targets:
+            try:
+                results[school["name"]] = crawl_school(school)
+            except Exception as e:
+                log.exception(f"{school['name']} 单进程异常: {e}")
+                results[school["name"]] = _result_error(
+                    f"单进程异常: {type(e).__name__}: {e}")
+    else:
+        with ProcessPoolExecutor(max_workers=n_workers, initializer=_init_worker) as ex:
+            futures = {ex.submit(crawl_school, s): s for s in targets}
+            for fut in as_completed(futures):
+                school = futures[fut]
+                try:
+                    results[school["name"]] = fut.result()
+                except Exception as e:
+                    # worker 整个挂掉时只影响这一所，其它学校已返回的结果不受影响
+                    log.exception(f"{school['name']} 子进程异常: {e}")
+                    results[school["name"]] = _result_error(
+                        f"子进程异常: {type(e).__name__}: {e}")
+
+    all_rows = []
+    failed_now, suspect_now, empty_now = {}, {}, {}
+    for school in targets:
+        r = results.get(school["name"]) or _result_error("未返回结果")
+        all_rows.extend(r["rows"])
+        if r["status"] == "error":
+            failed_now[school["name"]] = r["error"]
+        elif r["status"] == "suspect":
+            suspect_now[school["name"]] = r["empty_reason"]
+        elif r["status"] == "empty":
+            empty_now[school["name"]] = r["empty_reason"]
+
+    # 合并历史数据：只有“真失败”和“一条都没抽到”的学校沿用旧记录；
+    # 抽到条目、但都不在未来窗口的学校以本次空结果为准，否则旧场次会一直挂着。
+    data_path = os.path.join(BASE_DIR, "data.json")
+    prev = _load_json(data_path, {})
+    prev_rows = prev.get("data", []) if isinstance(prev, dict) else []
+    if not isinstance(prev_rows, list):
+        prev_rows = []
+    target_names = {s["name"] for s in targets}
+    keep_old_for = set(failed_now) | set(suspect_now)
+    all_rows = merge_rows(prev_rows, all_rows, target_names, keep_old_for, full_run)
+
+    active_names = {s["name"] for s in SCHOOLS}
+    failed_out = merge_failed(failed_prev, failed_now, target_names, active_names)
+    _write_json(failed_path, failed_out)
+
+    updated_at = datetime.now().strftime("%Y-%m-%d %H:%M")
+    updated_iso = datetime.now().isoformat()
+    _write_json(data_path, {"updated_at": updated_iso, "count": len(all_rows), "data": all_rows})
+
+    if args.export_csv:
+        csv_path = os.path.join(BASE_DIR, "校招场次汇总.csv")
+        with open(csv_path, "w", encoding="utf-8-sig", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=["date", "time", "name", "loc", "kind", "source", "tags", "url"])
+            w.writeheader()
+            for r in all_rows:
+                w.writerow({
+                    "date": r.get("date", ""), "time": r.get("time", ""),
+                    "name": r.get("name", ""), "loc": r.get("loc", ""),
+                    "kind": r.get("kind", ""), "source": r.get("source", ""),
+                    "tags": "、".join(r.get("tags") or []), "url": r.get("url", ""),
+                })
+        log.info(f"CSV 已导出: {csv_path}")
+
+    html = gen_html(all_rows, updated_at)
+    out_path = os.path.join(BASE_DIR, "index.html")
+    _write_text(out_path, html)
+
+    try:
+        build_dist(html, all_rows, updated_iso)
+    except Exception as e:
+        # 根目录页面已经写好，dist 失败不能把整次运行判成失败
+        log.warning(f"生成 dist/ 失败（根目录 index.html / data.json 不受影响）: "
+                    f"{type(e).__name__}: {e}")
+
+    log.info(f"共 {len(all_rows)} 条")
+    if failed_now:
+        log.warning(f"抓取失败 {len(failed_now)} 所: {', '.join(failed_now.keys())}")
+        log.warning("可用 `python crawler.py --retry-failed` 只重试这些学校")
+    if suspect_now:
+        log.warning(f"一条都没抽到 {len(suspect_now)} 所（疑似空列表或选择器失效，已保留旧数据）: "
+                    f"{', '.join(suspect_now.keys())}")
+    if empty_now:
+        log.info(f"无未来场次 {len(empty_now)} 所: {', '.join(empty_now.keys())}")
+    other_failed = set(failed_out) - set(failed_now)
+    if other_failed:
+        log.info(f"failed.json 里另有 {len(other_failed)} 所历史失败学校本次未重试")
+    log.info(f"已生成: {out_path}")
+    log.info("=" * 50)
+
+    # 全部学校都异常 / 一条都没抽到时用非 0 退出码，方便外部脚本发现问题
+    if not any(r["status"] in ("ok", "empty") for r in results.values()):
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
