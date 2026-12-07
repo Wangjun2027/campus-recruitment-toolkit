@@ -1,0 +1,10 @@
+# 运行产物（每次刷新重新生成，不入库）
+jobs.json
+companies.json
+index.html
+jobs.备份-*.json
+detail_cache.json
+*.tmp
+.crawler.lock
+run.log
+__pycache__/
