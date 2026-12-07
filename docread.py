@@ -23,6 +23,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+from html.parser import HTMLParser
 from pathlib import Path
 
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
@@ -155,7 +156,7 @@ def collect_media(html, page_url, content_html=None):
     PDF 从整页找（附件常挂在正文容器外），按锚文本相关性排序；
     图片只从正文容器找，避免把站标、二维码、导航图当正文。
     """
-    pdfs, seen = [], set()
+    pdfs, docs, seen = [], [], set()
     anchor_html = html or ""
     if content_html and content_html not in anchor_html:
         anchor_html += "\n" + content_html
@@ -167,7 +168,20 @@ def collect_media(html, page_url, content_html=None):
         if not absolute.startswith(("http://", "https://")):
             # 有些正文是从 Word 粘过来的，图片仍指向作者机器的 file:///C:/...
             continue
+        if re.search(r"\{\{|\}\}|\$\{", absolute):
+            # 武大等站点的附件位是 Vue 模板占位符 {{position.fileURL}}，不是真链接
+            continue
         path = urllib.parse.urlparse(absolute).path.lower()
+        if path.endswith(".docx"):
+            if absolute in seen:
+                continue
+            if re.search(r"报名表|登记表|承诺书|信息表|回执|模板|申请表|汇总表", label):
+                continue
+            if not re.search(r"招聘|岗位|简章|需求|公告|计划|职位", label + absolute):
+                continue
+            seen.add(absolute)
+            docs.append(absolute)
+            continue
         is_pdf = path.endswith(".pdf")
         if not is_pdf:
             # 明确是别的附件类型（报名表 xlsx/docx、压缩包、图片）就不要当 PDF 下载
@@ -215,7 +229,22 @@ def collect_media(html, page_url, content_html=None):
             continue
         seen_img.add(absolute)
         images.append(absolute)
-    return {"pdf": [u for _, u in pdfs[:3]], "images": images[:8]}
+    # 正文里以附件链接形式挂的图片（href 指向 .jpg/.png），很多招聘简章就是一张长图
+    for m in _A_RE.finditer(region):
+        href, label = m.group(1).strip(), _clean_cell(m.group(2))
+        if not href or href.startswith(("javascript:", "mailto:", "#", "tel:")):
+            continue
+        absolute = urllib.parse.urljoin(page_url, _unescape(href))
+        path = urllib.parse.urlparse(absolute).path.lower()
+        if not path.endswith((".jpg", ".jpeg", ".png", ".webp")):
+            continue
+        if absolute in seen_img or _IMG_SKIP_RE.search(absolute):
+            continue
+        if re.search(r"二维码|logo|图标|校徽|头像|banner", label, re.I):
+            continue
+        seen_img.add(absolute)
+        images.append(absolute)
+    return {"pdf": [u for _, u in pdfs[:3]], "images": images[:8], "docx": docs[:3]}
 
 
 def is_login_wall(html):
@@ -350,6 +379,63 @@ def _pdf_tables(raw):
     return tables
 
 
+def read_docx(raw, url=""):
+    """DOCX → {text, jobs, tables}。不依赖 python-docx，直接解 zip 里的 document.xml。"""
+    import zipfile
+    from xml.etree import ElementTree as ET
+
+    ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+    with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+        xml = zf.read("word/document.xml")
+    root = ET.fromstring(xml)
+    body = root.find("w:body", ns)
+    lines, tables = [], []
+    if body is not None:
+        for node in body:
+            if node.tag.endswith("}p"):
+                text = "".join(t.text or "" for t in node.iter() if t.tag.endswith("}t")).strip()
+                if text:
+                    lines.append(text)
+            elif node.tag.endswith("}tbl"):
+                rows = []
+                for tr in node.findall("w:tr", ns):
+                    cells = []
+                    for tc in tr.findall("w:tc", ns):
+                        cells.append(" ".join(
+                            "".join(t.text or "" for t in p.iter() if t.tag.endswith("}t")).strip()
+                            for p in tc.findall("w:p", ns)).strip())
+                    if any(cells):
+                        rows.append(cells)
+                if rows:
+                    tables.append(rows)
+    return {"text": "\n".join(lines), "jobs": jobs_from_tables(tables, url), "tables": len(tables)}
+
+
+def _merge_into_jobs(old_jobs, doc_jobs):
+    """按岗位名把附件/表格里的字段补进已有岗位，只填空缺，不覆盖原值。"""
+    def norm(s):
+        return re.sub(r"[\s\u3000·•\-—_/（）()]+", "", str(s or ""))
+
+    used = set()
+    for job in old_jobs:
+        t = norm(job.get("title"))
+        if len(t) < 2:
+            continue
+        for i, dj in enumerate(doc_jobs):
+            if i in used:
+                continue
+            dt = norm(dj.get("title"))
+            if not dt:
+                continue
+            if not (t == dt or (len(dt) >= 2 and (t in dt or dt in t))):
+                continue
+            for f in ("majors", "headcount", "degree", "salary", "city", "require"):
+                if not job.get(f) and dj.get(f):
+                    job[f] = dj[f]
+            used.add(i)
+            break
+
+
 def read_pdf(raw, url=""):
     """PDF → {text, jobs, pages, ocr, tables}。"""
     text, total_pages = _pdf_text(raw)
@@ -367,16 +453,72 @@ def read_pdf(raw, url=""):
 # ---------------------------------------------------------------- 岗位表
 
 _HEADER_MAP = (
-    ("title", re.compile(r"岗位名称|招聘岗位|需求岗位|职位名称")),
+    ("title", re.compile(r"岗位名称|招聘岗位|需求岗位|职位名称|招聘职位")),
     ("title", re.compile(r"^(岗位|职位)$")),
     ("headcount", re.compile(r"招聘人数|需求人数|计划人数|招聘数量|人数|名额")),
     ("degree", re.compile(r"学历|学位")),
     ("majors", re.compile(r"专业")),
     ("descript", re.compile(r"岗位职责|工作内容|职责")),
-    ("require", re.compile(r"招聘要求|岗位要求|任职要求|其他要求|其他条件|条件")),
+    ("require", re.compile(r"招聘要求|岗位要求|任职要求|相关要求|工作要求|任职资格|其他要求|其他条件|条件")),
     ("salary", re.compile(r"薪资|薪酬|待遇|年薪|月薪|工资")),
     ("city", re.compile(r"工作地点|地点|城市")),
 )
+
+
+class _TableParser(HTMLParser):
+    """把 HTML 里的 <table> 还原成二维单元格文本。"""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.tables: list[list[list[str]]] = []
+        self._depth = 0
+        self._rows: list[list[str]] | None = None
+        self._row: list[str] | None = None
+        self._buf: list[str] | None = None
+
+    def handle_starttag(self, tag, attrs):
+        tag = tag.lower()
+        if tag == "table":
+            self._depth += 1
+            if self._depth == 1:
+                self._rows = []
+        elif self._depth == 1 and tag == "tr":
+            self._row = []
+        elif self._depth == 1 and tag in ("td", "th") and self._row is not None:
+            self._buf = []
+
+    def handle_data(self, data):
+        if self._buf is not None:
+            self._buf.append(data)
+
+    def handle_endtag(self, tag):
+        tag = tag.lower()
+        if tag == "table":
+            if self._depth == 1 and self._rows:
+                self.tables.append(self._rows)
+            self._depth = max(0, self._depth - 1)
+            if self._depth == 0:
+                self._rows = None
+        elif self._depth == 1 and tag in ("td", "th") and self._buf is not None:
+            text = re.sub(r"\s+", " ", " ".join(self._buf)).strip()
+            self._row.append(text)
+            self._buf = None
+        elif self._depth == 1 and tag == "tr" and self._row is not None:
+            if any(self._row):
+                self._rows.append(self._row)
+            self._row = None
+
+
+def tables_from_html(html: str) -> list[list[list[str]]]:
+    if not html or "<table" not in html.lower():
+        return []
+    parser = _TableParser()
+    try:
+        parser.feed(html)
+        parser.close()
+    except Exception:  # noqa: BLE001
+        return parser.tables
+    return parser.tables
 
 
 def _norm_header(cell):
@@ -412,6 +554,15 @@ def _majors_from_require(text):
 
 _MAJOR_STOP = re.compile(r"相关专业|相关|专业$|等$|本科|硕士|博士|大专|学历|学位|要求|不限")
 
+# 表头错位时“工作地点”列会被当成专业，先把城市名挡掉，避免把“上海/北京”写进 majors
+_CITY_WORDS = {
+    "北京", "上海", "天津", "重庆", "广州", "深圳", "杭州", "南京", "武汉", "成都",
+    "西安", "长沙", "郑州", "合肥", "济南", "青岛", "苏州", "无锡", "宁波", "厦门",
+    "福州", "南昌", "昆明", "贵阳", "南宁", "海口", "太原", "石家庄", "沈阳", "大连",
+    "长春", "哈尔滨", "兰州", "银川", "西宁", "乌鲁木齐", "拉萨", "呼和浩特",
+    "佛山", "东莞", "珠海", "中山", "惠州", "汕头", "全国",
+}
+
 
 def _majors_from_cell(text):
     """PDF 单元格里专业常被排成“生物医学 材料 机械电子 …”或带顿号，统一拆。"""
@@ -421,6 +572,8 @@ def _majors_from_cell(text):
     for part in parts:
         name = re.sub(r"等.*$|相关.*$", "", part).strip("。.：:（）()")
         if len(name) < 2 or _MAJOR_STOP.search(name) or name in out:
+            continue
+        if name in _CITY_WORDS or re.fullmatch(r"[\u4e00-\u9fa5]{2,4}市", name):
             continue
         out.append(name)
     return out
@@ -463,8 +616,8 @@ def jobs_from_tables(tables, url=""):
                       else _split_majors(majors_text)) if majors_text else _majors_from_require(require)
             degree = _degrees(cell("degree") + " " + require)
             headcount = cell("headcount")
-            m = re.search(r"\d+", headcount)
-            headcount = m.group(0) if m else headcount
+            m = re.search(r"\d+\s*[-~—–－至]\s*\d+", headcount) or re.search(r"\d+", headcount)
+            headcount = re.sub(r"\s+", "", m.group(0)) if m else headcount
             jobs.append({
                 "title": title[:80],
                 "salary": cell("salary")[:60],
@@ -550,6 +703,29 @@ def _cache_put(cache_dir, kind, url, data):
 
 # ---------------------------------------------------------------- 主入口
 
+def _merge_jobs(jobs: list[dict], limit: int = MAX_PDF_JOBS) -> list[dict]:
+    """按岗位名合并 PDF 表和 HTML 表抽出的岗位，保留字段更全的一条。"""
+    merged: dict[str, dict] = {}
+    score_fields = ("degree", "majors", "headcount", "require", "descript", "salary", "city")
+    for job in jobs:
+        key = re.sub(r"\s+", "", job.get("title") or "")
+        if not key:
+            continue
+        old = merged.get(key)
+        if old is None:
+            merged[key] = job
+            continue
+        new_score = sum(bool(job.get(f)) for f in score_fields)
+        old_score = sum(bool(old.get(f)) for f in score_fields)
+        if new_score > old_score:
+            merged[key] = job
+        else:
+            for f in score_fields:
+                if not old.get(f) and job.get(f):
+                    old[f] = job[f]
+    return list(merged.values())[:limit]
+
+
 def enrich_detail(detail, html, url, content_html=None, fetch_bytes=None, cache_dir=None):
     """把 PDF/图片里的正文和岗位并进 detail。
 
@@ -571,6 +747,8 @@ def enrich_detail(detail, html, url, content_html=None, fetch_bytes=None, cache_
     media = collect_media(html, url, content_html)
     body = str(detail.get("body") or "").strip()
     pdf_jobs = []
+    # 公告正文里的 HTML 岗位表（武大/华科常见），先按表头还原成结构化岗位
+    html_jobs = jobs_from_tables(tables_from_html(content_html or html), url)
 
     def get(url_, cap):
         if fetch_bytes:
@@ -601,6 +779,31 @@ def enrich_detail(detail, html, url, content_html=None, fetch_bytes=None, cache_
         except Exception as exc:  # noqa: BLE001
             errors.append(f"PDF {pdf_url} {type(exc).__name__}: {exc}")
 
+    docx_jobs = []
+    for doc_url in media["docx"]:
+        try:
+            cached = _cache_get(cache_dir, "docx", doc_url)
+            if cached is None:
+                raw = get(doc_url, MAX_PDF_BYTES)
+                if not raw.lstrip()[:2] == b"PK":
+                    raise ValueError("下载内容不是 DOCX")
+                data = read_docx(raw, doc_url)
+                _cache_put(cache_dir, "docx", doc_url, data)
+            else:
+                data = cached
+            text = str(data.get("text") or "").strip()
+            jobs = data.get("jobs") or []
+            if text:
+                name = urllib.parse.unquote(urllib.parse.urlparse(doc_url).path.rsplit("/", 1)[-1])
+                body = _append_chunk(body, f"【附件 DOCX：{name}】\n{text}")
+                stats["docx"] = stats.get("docx", 0) + 1
+                stats["docx_chars"] = stats.get("docx_chars", 0) + len(text)
+            if jobs:
+                docx_jobs.extend(jobs)
+                stats["docx_jobs"] = stats.get("docx_jobs", 0) + len(jobs)
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"DOCX {doc_url} {type(exc).__name__}: {exc}")
+
     for img_url in media["images"][:MAX_IMAGES]:
         try:
             cached = _cache_get(cache_dir, "image", img_url)
@@ -619,18 +822,24 @@ def enrich_detail(detail, html, url, content_html=None, fetch_bytes=None, cache_
             errors.append(f"图片 {img_url} {type(exc).__name__}: {exc}")
 
     detail["body"] = body[:MAX_BODY]
+    doc_jobs = _merge_jobs(pdf_jobs + docx_jobs + html_jobs)
+    stats["html_jobs"] = len(html_jobs)
     old_jobs = detail.get("jobs") or []
     generic = (len(old_jobs) == 1
                and (str(old_jobs[0].get("keywords") or "") == "公告"
                     or _same_title(old_jobs[0].get("title") or "", detail.get("title") or "")))
-    if pdf_jobs:
-        # PDF 岗位表通常只有岗位名/人数/学历/专业，没有“岗位职责”列；
+    if doc_jobs and old_jobs and not generic:
+        # 老流程拿到的是职位列表（岗位名在），但人数/学历/专业常缺；
+        # 附件表里正好有这些列，按岗位名补空，不新增重复岗位。
+        _merge_into_jobs(old_jobs, doc_jobs)
+    if doc_jobs:
+        # 岗位表通常只有岗位名/人数/学历/专业，没有“岗位职责”列；
         # 不补的话工作台点开岗位后正文是空的，只剩一行学历要求。
-        for job in pdf_jobs:
+        for job in doc_jobs:
             if not str(job.get("descript") or "").strip():
                 job["descript"] = detail["body"][:4000]
-    if pdf_jobs and (not old_jobs or generic):
-        detail["jobs"] = pdf_jobs
+    if doc_jobs and (not old_jobs or generic):
+        detail["jobs"] = doc_jobs
     elif generic and detail["body"] and len(detail["body"]) > len(str(old_jobs[0].get("descript") or "")):
         old_jobs[0]["descript"] = detail["body"][:4000]
     elif not old_jobs and detail["body"]:
